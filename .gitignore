@@ -36,3 +36,10 @@
 
 .DS_Store
 /vendor/bundle
+
+# Local development artifacts (dev TLS certs, editor, snapshots, logs)
+*.pem
+*.code-workspace
+codedb.snapshot
+test_failes.log
+/.claude/

@@ -16,6 +16,19 @@ class V2EndpointsTest < ActionDispatch::IntegrationTest
     assert_includes json.keys, "topPlayers"
   end
 
+  test "national leaderboard ranks users by points" do
+    leader = User.create!(email: "leader@example.com", password: "password123", username: "leader")
+    achievement = Achievement.create!(name: "Test", description: "d", criteria: { "any" => true }, points: 50)
+    UserAchievement.create!(user: leader, achievement: achievement, progress: { "p" => 1 })
+
+    get "/v2/leaderboard/national", headers: @headers
+    assert_response :success
+    json = JSON.parse(response.body)
+
+    assert_equal leader.id, User.find_by(username: json["topPlayers"].first["nickname"]).id
+    assert_operator json["topPlayers"].first["points"], :>=, json["currentUser"]["points"]
+  end
+
   test "should get image bank" do
     get "/v2/images/bank", headers: @headers
     assert_response :success

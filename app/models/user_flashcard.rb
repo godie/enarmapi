@@ -5,7 +5,8 @@ class UserFlashcard < ApplicationRecord
   validates :status, presence: true
   validates :user_id, uniqueness: { scope: :flashcard_id }
 
-  scope :due, -> { where("next_review <= ?", Time.current) }
+  # Cards never reviewed have next_review = NULL; treat them as due now.
+  scope :due, -> { where("next_review IS NULL OR next_review <= ?", Time.current) }
 
   # Simple SM-2 Algorithm adaptation
   def review(quality)
