@@ -34,6 +34,10 @@ gem "rack-cors"
 
 gem "will_paginate"
 gem "gemini-ai"
+gem "google-id-token"
+
+# Facebook API Client
+gem "koala"
 
 # MySQL para development, test y production. Ver docs/POSTGRESQL_MIGRATION.md para volver a PostgreSQL.
 gem "mysql2", "~> 0.5"
