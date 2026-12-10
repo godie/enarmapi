@@ -19,14 +19,11 @@ module Auth
       raise TokenVerificationError, "Token es requerido" if token.blank?
       raise TokenVerificationError, "Configuración de Google OAuth incompleta. Contacta al administrador." if expected_client_id.blank?
 
+      # The gem raises (never returns nil), so rescue its errors by name instead.
       payload = @validator.check(token, expected_client_id)
-
-      unless payload
-        error_message = @validator.error || "Verificación de token fallida"
-        raise TokenVerificationError, error_message
-      end
-
       extract_user_info(payload)
+    rescue GoogleIDToken::ValidationError, GoogleIDToken::CertificateError => e
+      raise TokenVerificationError, e.message
     end
 
     private

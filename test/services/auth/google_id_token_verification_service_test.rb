@@ -53,13 +53,22 @@ class Auth::GoogleIdTokenVerificationServiceTest < ActiveSupport::TestCase
 
   test "raises when the validator rejects the token" do
     validator = mock("validator")
-    validator.stubs(:check).returns(nil)
-    validator.stubs(:error).returns("bad token")
+    validator.stubs(:check).raises(GoogleIDToken::AudienceMismatchError, "Token audience mismatch")
     @service.instance_variable_set(:@validator, validator)
 
     error = assert_raises(Auth::GoogleIdTokenVerificationService::TokenVerificationError) do
       @service.verify("token", expected_client_id: "client-id")
     end
-    assert_equal "bad token", error.message
+    assert_equal "Token audience mismatch", error.message
+  end
+
+  test "raises TokenVerificationError for an expired token" do
+    validator = mock("validator")
+    validator.stubs(:check).raises(GoogleIDToken::ExpiredTokenError, "Token signature is expired")
+    @service.instance_variable_set(:@validator, validator)
+
+    assert_raises(Auth::GoogleIdTokenVerificationService::TokenVerificationError) do
+      @service.verify("token", expected_client_id: "client-id")
+    end
   end
 end
