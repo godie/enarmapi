@@ -64,4 +64,6 @@ group :test do
   gem "webmock"
   gem "mocha"
   gem "minitest"
+  # minitest 6 extracted Minitest::Mock into its own gem
+  gem "minitest-mock"
 end
