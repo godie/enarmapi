@@ -12,7 +12,7 @@ env:
 
 jobs:
   scan_ruby:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
@@ -28,7 +28,7 @@ jobs:
         run: bin/brakeman --no-pager --except EOLRuby
 
   lint:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -43,7 +43,7 @@ jobs:
         run: bin/rubocop -f github
 
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
 
     services:
       mysql:
