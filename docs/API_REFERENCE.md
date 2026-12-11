@@ -799,3 +799,122 @@ Image validation rules for update are the same as create:
 ```json
 { "errors": ["Campo X no puede estar en blanco"] }
 ```
+
+---
+
+## API de Achievements (crear, editar, eliminar)
+
+Los logros se pueden **listar** sin autenticación. **Crear, actualizar y eliminar** requieren usuario **admin** (token JWT de un usuario con `role: admin`).
+
+### Endpoints
+
+| Método | Ruta | Auth | Descripción |
+|--------|------|------|-------------|
+| GET | `/achievements` | No | Lista todos los logros |
+| POST | `/achievements` | Admin | Crea un logro |
+| PATCH/PUT | `/achievements/:id` | Admin | Actualiza un logro |
+| DELETE | `/achievements/:id` | Admin | Elimina un logro |
+
+### Crear un logro (POST /achievements)
+
+Cuerpo JSON (todos los campos del `achievement` son obligatorios salvo `icon_url`):
+
+- **name** (string): nombre único del logro.
+- **description** (string): descripción.
+- **icon_url** (string, opcional): URL de una imagen para el logro (cualquier URL de imagen válida; por ahora da igual si en la UI se sube archivo o se pega URL, el backend solo guarda la URL final).
+- **points** (integer): puntos que otorga.
+- **criteria** (objeto): criterio para desbloquear. Ejemplos:
+  - Por exámenes completados: `{ "type": "exams_completed", "count": 5 }`
+  - Por precisión en categoría: `{ "type": "category_accuracy", "category_id": 1, "accuracy_threshold": 80, "min_exams_in_category": 2 }`
+
+**Ejemplo con curl:**
+
+```bash
+# 1. Login como admin y guardar el token
+TOKEN=$(curl -s -X POST http://localhost:3000/users/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"password"}' | jq -r '.token')
+
+# 2. Crear logro
+curl -X POST http://localhost:3000/achievements \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "achievement": {
+      "name": "Estudiante Constante",
+      "description": "Completa 3 exámenes en total.",
+      "icon_url": "constant.png",
+      "points": 30,
+      "criteria": { "type": "exams_completed", "count": 3 }
+    }
+  }'
+```
+
+**Respuesta 201:** JSON del logro creado (sin `created_at`/`updated_at`).  
+**401:** No autorizado (falta token).  
+**403:** No admin.  
+**422:** Errores de validación (ej. `name` repetido, campos obligatorios faltantes).
+
+### Actualizar un logro (PATCH /achievements/:id)
+
+Solo se envían los atributos a cambiar.
+
+```bash
+curl -X PATCH http://localhost:3000/achievements/1 \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"achievement": {"name": "Nuevo nombre", "points": 20}}'
+```
+
+### Eliminar un logro (DELETE /achievements/:id)
+
+```bash
+curl -X DELETE http://localhost:3000/achievements/1 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Respuesta: **204 No Content** si se eliminó correctamente.
+
+### Tests
+
+Los endpoints de create/update/destroy están cubiertos en:
+
+- `test/controllers/achievements_controller_test.rb`: creación con admin, rechazo sin auth, actualización y borrado como admin.
+
+Para ejecutar solo esos tests:
+
+```bash
+bundle exec rails test test/controllers/achievements_controller_test.rb
+```
+
+### Prompt para Lovable: formulario de logros con criteria
+
+Copia y pega este bloque en Lovable para que el formulario "Nuevo logro" / "Editar logro" envíe el payload que espera la API (objeto `criteria` según el tipo de criterio).
+
+---
+
+**Prompt para Lovable:**
+
+Modifica el formulario de crear/editar logro para que envíe exactamente este payload a la API:
+
+- **URL:** `POST /achievements` (crear) y `PATCH /achievements/:id` (editar).
+- **Headers:** `Content-Type: application/json` y `Authorization: Bearer <token>` (token del usuario admin).
+- **Body (crear):** un objeto con clave `achievement` que tenga:
+  - `name` (string, obligatorio)
+  - `description` (string, obligatorio)
+  - `icon_url` (string, opcional): URL de la imagen del logro (si el usuario sube imagen, primero subirla a tu storage y usar la URL resultante aquí)
+  - `points` (number, obligatorio)
+  - `criteria` (objeto, obligatorio): depende del "Tipo de criterio" seleccionado:
+
+  1. **Exámenes completados** (tipo `exams_completed`):  
+     `criteria = { type: "exams_completed", count: <número del campo "Cantidad requerida"> }`
+
+  2. **Precisión en categoría** (tipo `category_accuracy`):  
+     `criteria = { type: "category_accuracy", category_id: <id de la categoría elegida>, accuracy_threshold: <porcentaje>, min_exams_in_category: <mínimo de exámenes en esa categoría> }`  
+     (Necesitas un selector de categoría que devuelva el `id` de la categoría; el backend tiene `GET /categories` para listarlas.)
+
+- El backend hoy solo evalúa estos dos tipos (`exams_completed` y `category_accuracy`). En el dropdown "Tipo de criterio" puedes mostrar solo esos dos, o más opciones y mapear las no implementadas a uno de estos por ahora.
+- El campo "Categoría" de la UI (Progreso, exploración, etc.) puede quedarse solo para filtro/etiqueta; por ahora no lo envíes en el body (el API no lo tiene).
+- El toggle "Logro activo" puedes dejarlo en la UI pero no lo envíes al API por ahora (o siempre envía `active: true` si más adelante el backend lo soporta).
+
+Al editar, envía en el body solo los campos que cambien, dentro de `achievement` (por ejemplo `{ achievement: { name: "...", criteria: { ... } } }`).

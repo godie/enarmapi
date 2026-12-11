@@ -2,26 +2,30 @@ class V2LeaderboardController < ApplicationController
   before_action :authenticate_user!
 
   def national
-    # En un entorno real, esto podría estar cacheado o usar una tabla de rankings
-    # Para esta implementación, calculamos on-the-fly ordenando por total_points
+    # total_points does two aggregates per user; load them in bulk to avoid 2N+1 queries.
+    achievement_points = UserAchievement.joins(:achievement).group(:user_id).sum("achievements.points")
+    correct_answers = UserAnswer.correct.group(:user_id).count
 
-    users_with_points = User.all.sort_by(&:total_points).reverse
+    scored = User.all.map { |user|
+      [ user, achievement_points[user.id].to_i + correct_answers[user.id].to_i ]
+    }.sort_by { |_user, points| -points }
 
-    top_players = users_with_points.take(100).each_with_index.map do |user, index|
+    top_players = scored.take(100).each_with_index.map do |(user, points), index|
       {
         rank: index + 1,
         nickname: user.username || user.name || "DoctorX",
-        points: user.total_points,
+        points: points,
         avatar: "https://via.placeholder.com/150"
       }
     end
 
-    current_user_rank = users_with_points.index(Current.user) + 1 rescue nil
+    current_points = achievement_points[Current.user.id].to_i + correct_answers[Current.user.id].to_i
+    current_user_rank = scored.index { |user, _points| user.id == Current.user.id } + 1
 
     render json: {
       currentUser: {
         rank: current_user_rank,
-        points: Current.user.total_points,
+        points: current_points,
         avatar: "https://via.placeholder.com/150",
         nickname: Current.user.username || Current.user.name || "DoctorX"
       },

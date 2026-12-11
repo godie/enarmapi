@@ -81,8 +81,22 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should login google player" do
-    post google_login_players_url, params: { google_id: "google123", email: "google@example.com", name: "Google User" }, as: :json
+    service = mock("google_service")
+    service.stubs(:verify).returns(
+      google_id: "google123",
+      email: "google@example.com",
+      name: "Google User",
+      email_verified: true
+    )
+    Auth::GoogleIdTokenVerificationService.stubs(:new).returns(service)
+
+    post google_login_players_url, params: { google_id_token: "google_token_123" }, as: :json
     assert_response :created
     assert_includes response.parsed_body, "token"
+  end
+
+  test "should reject google login without token" do
+    post google_login_players_url, params: {}, as: :json
+    assert_response :bad_request
   end
 end

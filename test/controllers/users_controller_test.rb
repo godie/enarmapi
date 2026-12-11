@@ -116,8 +116,10 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   test "should login existing user with facebook and link facebook_id" do
     user = User.create!(username: "fbuser", email: "fbuser@example.com", password: "password123")
 
+    stub_facebook_verification("fb_123", email: user.email, name: "FB User")
+
     post facebook_login_users_url,
-         params: { facebook_id: "fb_123", email: user.email, name: "FB User" },
+         params: { facebook_access_token: "fb_token_123" },
          as: :json
 
     assert_response :ok
@@ -128,9 +130,11 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should create user with facebook login when user does not exist" do
+    stub_facebook_verification("fb_new_1", email: "newfb@example.com", name: "Nuevo FB")
+
     assert_difference("User.count", 1) do
       post facebook_login_users_url,
-           params: { facebook_id: "fb_new_1", email: "newfb@example.com", name: "Nuevo FB" },
+           params: { facebook_access_token: "fb_token_new" },
            as: :json
     end
 
@@ -139,6 +143,23 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "newfb@example.com", response_json["email"]
     assert response_json["token"].present?
     assert_equal "fb_new_1", User.find_by(email: "newfb@example.com")&.facebook_id
+  end
+
+  test "should reject facebook login without token" do
+    post facebook_login_users_url, params: {}, as: :json
+    assert_response :bad_request
+  end
+
+  test "should reject facebook login when token verification fails" do
+    service = mock("facebook_service")
+    service.stubs(:verify).raises(Auth::FacebookTokenVerificationService::TokenVerificationError, "inválido")
+    Auth::FacebookTokenVerificationService.stubs(:new).returns(service)
+
+    post facebook_login_users_url,
+         params: { facebook_access_token: "bad_token" },
+         as: :json
+
+    assert_response :unauthorized
   end
 
   test "GET me/contributions returns current user contributions when authenticated" do
@@ -152,5 +173,18 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   test "GET me/contributions returns unauthorized without token" do
     get me_contributions_users_url, as: :json
     assert_response :unauthorized
+  end
+
+  private
+
+  def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook")
+    service = mock("facebook_service")
+    service.stubs(:verify).returns(
+      facebook_id: facebook_id,
+      email: email,
+      name: name,
+      email_verified: true
+    )
+    Auth::FacebookTokenVerificationService.stubs(:new).returns(service)
   end
 end

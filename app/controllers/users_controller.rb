@@ -73,13 +73,44 @@ class UsersController < ApplicationController
   end
 
   # POST /google_login
+  # Params: { google_id_token: "<token from Google>" } or { id_token: "<token from Google>" }
+  # The token is verified server-side using Google's public keys.
   def google_login
-    social_login(provider: :google, provider_id_key: :google_id)
+    # Accept both google_id_token (new format) and id_token (from frontend @react-oauth/google)
+    google_token = params[:google_id_token] || params[:id_token] || params.dig(:user, :google_id_token) || params.dig(:user, :id_token)
+
+    if google_token.blank?
+      render json: { error: "google_id_token (o id_token) es requerido para autenticación con Google." }, status: :bad_request
+      return
+    end
+
+    verify_google_token_and_authenticate(google_token)
+  rescue Auth::GoogleIdTokenVerificationService::TokenVerificationError => e
+    Rails.logger.warn "Google token verification failed: #{e.message}"
+    render json: { error: "Token de Google inválido: #{e.message}" }, status: :unauthorized
+  rescue StandardError => e
+    Rails.logger.error "Google login error: #{e.class} - #{e.message}"
+    render json: { error: "Error en autenticación con Google" }, status: :internal_server_error
   end
 
   # POST /facebook_login
+  # Params: { facebook_access_token: "<token from Facebook>" }
+  # The token is verified server-side using Facebook Graph API.
   def facebook_login
-    social_login(provider: :facebook, provider_id_key: :facebook_id)
+    facebook_token = params[:facebook_access_token] || params[:access_token] || params.dig(:user, :facebook_access_token) || params.dig(:user, :access_token)
+
+    if facebook_token.blank?
+      render json: { error: "facebook_access_token es requerido para autenticación con Facebook." }, status: :bad_request
+      return
+    end
+
+    verify_facebook_token_and_authenticate(facebook_token)
+  rescue Auth::FacebookTokenVerificationService::TokenVerificationError => e
+    Rails.logger.warn "Facebook token verification failed: #{e.message}"
+    render json: { error: "Token de Facebook inválido: #{e.message}" }, status: :unauthorized
+  rescue StandardError => e
+    Rails.logger.error "Facebook login error: #{e.class} - #{e.message}"
+    render json: { error: "Error en autenticación con Facebook" }, status: :internal_server_error
   end
 
   private
@@ -109,24 +140,36 @@ class UsersController < ApplicationController
     }
   end
 
-  def social_login(provider:, provider_id_key:)
-    provider_id = params[provider_id_key]
-    email = params[:email]
-    name = params[:name]
+  def verify_google_token_and_authenticate(google_token)
+    user_info = Auth::GoogleIdTokenVerificationService.new.verify(google_token)
 
-    user = User.find_by(provider_id_key => provider_id) || User.find_by(email: email)
+    unless user_info[:email_verified]
+      render json: { error: "Email no verificado por Google" }, status: :unauthorized
+      return
+    end
+
+    find_or_create_social_user(user_info, provider_field: :google_id)
+  end
+
+  # No email_verified gate here on purpose: Facebook only returns the email when
+  # the user granted it (and it is verified); gating would break login for users
+  # who deny the email permission, who still log in via facebook_id.
+  def verify_facebook_token_and_authenticate(facebook_token)
+    user_info = Auth::FacebookTokenVerificationService.new.verify(facebook_token)
+    find_or_create_social_user(user_info, provider_field: :facebook_id)
+  end
+
+  def find_or_create_social_user(user_info, provider_field:)
+    provider_id = user_info[provider_field]
+    user = User.find_by(provider_field => provider_id) || User.find_by(email: user_info[:email])
 
     if user
-      user.update(provider_id_key => provider_id) if user[provider_id_key].blank? && provider_id.present?
+      user.update(provider_field => provider_id) if user[provider_field].blank?
       render json: user_json(user), status: :ok
     else
-      user_attributes = {
-        email: email,
-        name: name,
-        role: :player,
-        provider_id_key => provider_id
-      }
-      user = User.new(user_attributes)
+      attributes = { email: user_info[:email], name: user_info[:name], role: :player }
+      attributes[provider_field] = provider_id
+      user = User.new(attributes)
       user.password = SecureRandom.hex(10)
 
       if user.save
