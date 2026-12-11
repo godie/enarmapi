@@ -141,52 +141,35 @@ class UsersController < ApplicationController
   end
 
   def verify_google_token_and_authenticate(google_token)
-    verification_service = Auth::GoogleIdTokenVerificationService.new
-    user_info = verification_service.verify(google_token)
+    user_info = Auth::GoogleIdTokenVerificationService.new.verify(google_token)
 
     unless user_info[:email_verified]
       render json: { error: "Email no verificado por Google" }, status: :unauthorized
       return
     end
 
-    user = User.find_by(google_id: user_info[:google_id]) || User.find_by(email: user_info[:email])
-
-    if user
-      user.update(google_id: user_info[:google_id]) if user.google_id.blank?
-      render json: user_json(user), status: :ok
-    else
-      user = User.new(
-        email: user_info[:email],
-        name: user_info[:name],
-        google_id: user_info[:google_id],
-        role: :player
-      )
-      user.password = SecureRandom.hex(10)
-
-      if user.save
-        render json: user_json(user), status: :created
-      else
-        render json: user.errors, status: :unprocessable_entity
-      end
-    end
+    find_or_create_social_user(user_info, provider_field: :google_id)
   end
 
+  # No email_verified gate here on purpose: Facebook only returns the email when
+  # the user granted it (and it is verified); gating would break login for users
+  # who deny the email permission, who still log in via facebook_id.
   def verify_facebook_token_and_authenticate(facebook_token)
-    verification_service = Auth::FacebookTokenVerificationService.new
-    user_info = verification_service.verify(facebook_token)
+    user_info = Auth::FacebookTokenVerificationService.new.verify(facebook_token)
+    find_or_create_social_user(user_info, provider_field: :facebook_id)
+  end
 
-    user = User.find_by(facebook_id: user_info[:facebook_id]) || User.find_by(email: user_info[:email])
+  def find_or_create_social_user(user_info, provider_field:)
+    provider_id = user_info[provider_field]
+    user = User.find_by(provider_field => provider_id) || User.find_by(email: user_info[:email])
 
     if user
-      user.update(facebook_id: user_info[:facebook_id]) if user.facebook_id.blank?
+      user.update(provider_field => provider_id) if user[provider_field].blank?
       render json: user_json(user), status: :ok
     else
-      user = User.new(
-        email: user_info[:email],
-        name: user_info[:name],
-        facebook_id: user_info[:facebook_id],
-        role: :player
-      )
+      attributes = { email: user_info[:email], name: user_info[:name], role: :player }
+      attributes[provider_field] = provider_id
+      user = User.new(attributes)
       user.password = SecureRandom.hex(10)
 
       if user.save
