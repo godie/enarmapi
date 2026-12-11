@@ -6,8 +6,15 @@ module Auth
   class GoogleIdTokenVerificationService
     class TokenVerificationError < StandardError; end
 
+    # The gem caches Google's public keys; keep one validator per process so we
+    # do not fetch the certs on every login. Thread-safe enough: worst case a
+    # couple of instances are built once at boot.
+    def self.validator
+      @validator ||= GoogleIDToken::Validator.new
+    end
+
     def initialize
-      @validator = GoogleIDToken::Validator.new(expiry: 300)
+      @validator = self.class.validator
     end
 
     # Verifies the Google ID token and returns the payload with user info.
