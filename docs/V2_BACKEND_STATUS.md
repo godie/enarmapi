@@ -17,20 +17,17 @@ Verificación del contrato V2 frente a lo que consume el frontend (`enarmweb`).
 | `GET /v2/coupons/me` | `V2CouponsController#me` | ✅ |
 | `POST /v2/ai/generate-flashcards` | `V2AiController#generate_flashcards` | ⚠️ ver abajo |
 
-## Faltantes (el frontend ya los consume)
+## Unificación del prefijo `/v2/` (issue #129)
 
-### `GET /users/:id/public-profile`
-El frontend lo llama desde `UserService.getPublicProfile` (pantalla `V2PublicProfile`).
-No existe la ruta ni la acción. El ítem del lado de `enarmweb` dice `/v2/users/:id/public-profile`,
-pero el servicio del frontend usa `users/:id/public-profile` (sin prefijo `v2/`). Definir la ruta final.
+Todo endpoint V2 nuevo vive bajo `/v2/`. Rutas implementadas:
 
-### `POST /payments/create-checkout-session`
-El frontend lo llama desde `PaymentService.createCheckoutSession` (pantalla `V2Checkout`).
-No existe ruta, controlador ni gem `stripe`. Implementación desde cero.
+| Endpoint | Controlador | Estado |
+|----------|-------------|--------|
+| `GET /v2/users/:id/public-profile` | `V2UsersController#public_profile` | ✅ stats + logros del usuario |
+| `GET /v2/admin/stats` | `V2AdminController#stats` | ✅ contadores globales (admin) |
+| `POST /v2/payments/create-checkout-session` | `V2PaymentsController#create_checkout_session` | ⚠️ ruta lista, responde `501`; falta proveedor (#126) |
 
-### `GET /v2/admin/stats`
-El frontend lo llama desde `UserService.getAdminStats` (pantalla `V2AdminDashboard`).
-No existe. El listado de usuarios (`GET /users`, admin) sí existe.
+El frontend (`enarmweb`) tiene sus servicios alineados a estas mismas rutas.
 
 ## Por aclarar: AI Flashcard Generator
 
@@ -44,7 +41,5 @@ Decidir el contrato: el backend devuelve sugerencias sin persistir, o el fronten
 ---
 
 Pendientes de backend, con su issue de seguimiento en GitHub:
-1. `GET /users/:id/public-profile`
-2. `POST /payments/create-checkout-session`
-3. `GET /v2/admin/stats`
-4. Contrato de `POST /v2/ai/generate-flashcards`
+1. Integrar el proveedor de pagos en `POST /v2/payments/create-checkout-session` (#126).
+2. Contrato de `POST /v2/ai/generate-flashcards` (#128).

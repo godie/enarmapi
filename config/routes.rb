@@ -8,6 +8,9 @@ Rails.application.routes.draw do
   post "v2/flashcards", to: "v2_flashcards#create"
   get "v2/knowledge-base", to: "v2_knowledge_base#index"
   get "v2/errors/summary", to: "v2_errors#summary"
+  get "v2/users/:id/public-profile", to: "v2_users#public_profile"
+  get "v2/admin/stats", to: "v2_admin#stats"
+  post "v2/payments/create-checkout-session", to: "v2_payments#create_checkout_session"
 
   # Nuevas rutas unificadas
   resources :users do
