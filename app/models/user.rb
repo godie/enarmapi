@@ -23,6 +23,8 @@ class User < ApplicationRecord
   has_many :flashcards, through: :user_flashcards
   has_many :user_coupons, dependent: :destroy
   has_many :coupons, through: :user_coupons
+  has_many :subscriptions, dependent: :destroy
+  has_many :password_reset_tokens, dependent: :destroy
 
   # Validaciones
   validates :email, presence: true, uniqueness: { case_sensitive: false }, format: { with: VALID_EMAIL_REGEX }
