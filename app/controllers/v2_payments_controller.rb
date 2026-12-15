@@ -38,7 +38,7 @@ class V2PaymentsController < ApplicationController
   rescue StripeService::UnknownPlan
     render json: { error: "Plan desconocido" }, status: :bad_request
   rescue StripeService::NotConfigured
-    render json: { error: "Pagos no configurados" }, status: :service_unavailable
+    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
     Rails.logger.error("Stripe checkout error: #{e.message}")
     render json: { error: "No se pudo iniciar el pago" }, status: :bad_gateway

@@ -724,7 +724,9 @@ Image validation rules for update are the same as create:
     via `POST /v2/flashcards` (that would duplicate them).
   - `save=false`: returns the suggestions without persisting them, for clients that let the
     user edit before saving (e.g. the flashcard creator form).
-- Status codes: `200`, `400`, `401`, `422`
+- Status codes: `200`, `400`, `401`, `422`, `503`
+- `503`: the AI service is not configured yet (`GOOGLE_API_KEY` missing). Response:
+  `{ "error": "La generacion con IA todavia no esta disponible", "available": false }`
 - Example response (`200`):
 ```json
 [
@@ -739,6 +741,52 @@ Image validation rules for update are the same as create:
 ]
 ```
 
+## Password Reset
+
+### POST `/users/password/forgot`
+- Purpose: Request a password reset email.
+- Required headers: `Content-Type: application/json`
+- Body: `email`
+- Status codes: `200`
+- Notes: always returns `200` with the same message, whether or not the email is
+  registered, so it does not leak which emails exist. The token is valid for 30
+  minutes and can only be used once. Requires SMTP to be configured
+  (`SMTP_ADDRESS`, `SMTP_USERNAME`, `SMTP_PASSWORD`); if the delivery fails it is
+  logged, not raised.
+- Example response (`200`):
+```json
+{
+  "message": "Si el correo está registrado, recibirás las instrucciones para restablecer tu contraseña."
+}
+```
+
+### POST `/users/password/reset`
+- Purpose: Set a new password using a reset token.
+- Required headers: `Content-Type: application/json`
+- Body: `token`, `password`, `password_confirmation`
+- Status codes: `200`, `400` (invalid/expired/used token), `422` (password invalid)
+- Example response (`200`):
+```json
+{
+  "message": "Tu contraseña fue actualizada. Ya puedes iniciar sesión."
+}
+```
+
+### GET `/users/password/reset/validate`
+- Purpose: Check whether a reset token is still valid.
+- Required headers: none
+- Query params: `token`
+- Status codes: `200`
+- Example response (`200`):
+```json
+{ "valid": true }
+```
+
+### GET `/reset-password`
+- Purpose: Redirect from the emailed link to the web app.
+- Query params: `token`
+- Status codes: `302` (redirect to `{APP_URL}/reset-password?token=...`)
+
 ### POST `/v2/payments/create-checkout-session`
 - Purpose: Create a Stripe Checkout session for a subscription.
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
@@ -746,6 +794,7 @@ Image validation rules for update are the same as create:
 - Notes: the price is defined server-side (`StripeService::PLANS`) and charged in MXN.
   The client never sends an amount.
 - Status codes: `200`, `400` (unknown plan), `401`, `502` (Stripe error), `503` (not configured)
+- `503`: Stripe is not configured yet. Response: `{ "error": "Los pagos todavía no están disponibles", "available": false }`
 - Example response (`200`):
 ```json
 {

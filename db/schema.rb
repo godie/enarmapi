@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_03_14_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_03_15_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.json "criteria"
@@ -144,6 +144,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_03_14_000001) do
     t.datetime "updated_at", null: false
     t.index ["receiver_id"], name: "index_messages_on_receiver_id"
     t.index ["sender_id"], name: "index_messages_on_sender_id"
+  end
+
+  create_table "password_reset_tokens", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "token_digest", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "used_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["token_digest"], name: "index_password_reset_tokens_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_password_reset_tokens_on_user_id"
   end
 
   create_table "questions", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
@@ -292,6 +303,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_03_14_000001) do
   add_foreign_key "exams", "categories"
   add_foreign_key "flashcards", "categories"
   add_foreign_key "flashcards", "users"
+  add_foreign_key "password_reset_tokens", "users"
   add_foreign_key "questions", "categories"
   add_foreign_key "questions", "clinical_cases"
   add_foreign_key "specialist_profiles", "users"

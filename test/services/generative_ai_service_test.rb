@@ -5,6 +5,9 @@ require "json" # Needed for JSON.parse
 class GenerativeAiServiceTest < ActiveSupport::TestCase
   # This setup block runs before each test
   setup do
+    # El servicio exige GOOGLE_API_KEY configurada.
+    GenerativeAiService.stubs(:configured?).returns(true)
+
     # Define a mock client object that responds to generate_content
     @mock_gemini_client = Minitest::Mock.new
 

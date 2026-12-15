@@ -3,6 +3,7 @@ require_relative "../services/generative_ai_service"
 
 class AiController < ApplicationController
     before_action :authenticate_admin!
+    before_action :ensure_ai_available
 
     def generate_question
         prompt = params[:prompt]
@@ -91,7 +92,20 @@ class AiController < ApplicationController
                 }
             }
         }), status: :created
+    rescue GenerativeAiService::NotConfigured => e
+        render json: { error: e.message, available: false }, status: :service_unavailable
     rescue => e
         render json: { error: e.message }, status: :unprocessable_entity
+    end
+
+    private
+
+    # Sin GOOGLE_API_KEY la IA no esta disponible. Se responde 503 con un
+    # mensaje generico en vez de un error interno.
+    def ensure_ai_available
+        return if GenerativeAiService.configured?
+
+        Rails.logger.info("AI endpoint #{action_name}: servicio no configurado")
+        render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
     end
 end

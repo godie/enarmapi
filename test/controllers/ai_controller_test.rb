@@ -6,6 +6,9 @@ class AiControllerTest < ActionDispatch::IntegrationTest
 
   setup do
     @auth_headers = admin_auth_headers(users(:admin))
+    # El servicio de IA requiere GOOGLE_API_KEY; sin ella los endpoints
+    # responden 503 con un mensaje de "no disponible".
+    GenerativeAiService.stubs(:configured?).returns(true)
   end
 
   test "should get generate_question" do
@@ -85,5 +88,14 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     json_response = JSON.parse(@response.body)
     assert_equal "Mocked Exam", json_response["name"]
     assert_equal 2, json_response["exam_questions"].length
+  end
+
+  test "returns 503 when the AI service is not configured" do
+    GenerativeAiService.stubs(:configured?).returns(false)
+
+    post "/ai/generate_question", params: { prompt: "test" }, headers: @auth_headers
+
+    assert_response :service_unavailable
+    assert_equal false, json_response["available"]
   end
 end

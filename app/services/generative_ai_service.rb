@@ -2,7 +2,19 @@ require "gemini-ai"
 require "base64"
 
 class GenerativeAiService
+    # El servicio de IA no esta disponible hasta que se configure la API key.
+    # Se usa un mensaje generico para no filtrar el error real al cliente.
+    class NotConfigured < StandardError; end
+
+    MESSAGE = "La generacion con IA todavia no esta disponible"
+
+    def self.configured?
+        ENV["GOOGLE_API_KEY"].present?
+    end
+
     def self.client(model: "gemini-1.5-flash")
+        raise NotConfigured, MESSAGE unless configured?
+
         Gemini.new(
             credentials: {
                 service: "generative-language-api",

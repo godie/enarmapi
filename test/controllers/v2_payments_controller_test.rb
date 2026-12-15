@@ -39,7 +39,7 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
       headers: player_auth_headers(@user)
 
     assert_response :service_unavailable
-    assert_equal "Pagos no configurados", json_response["error"]
+    assert_equal "Los pagos todavía no están disponibles", json_response["error"]
   end
 
   test "returns 502 when stripe fails" do

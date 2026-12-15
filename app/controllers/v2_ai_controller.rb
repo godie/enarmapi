@@ -27,6 +27,9 @@ class V2AiController < ApplicationController
     suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
 
     render json: (persist? ? save_flashcards(suggestions) : suggestions)
+  rescue GenerativeAiService::NotConfigured => e
+    Rails.logger.info("generate_flashcards: servicio de IA no configurado")
+    render json: { error: e.message, available: false }, status: :service_unavailable
   rescue => e
     # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
     Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
