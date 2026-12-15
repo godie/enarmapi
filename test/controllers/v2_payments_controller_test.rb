@@ -1,0 +1,60 @@
+require "test_helper"
+
+class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
+  fixtures :users
+
+  setup do
+    @user = users(:player_one)
+  end
+
+  test "creates a checkout session and returns the url" do
+    session = mock(url: "https://checkout.stripe.com/c/pay/cs_test_123", id: "cs_test_123")
+    StripeService.expects(:create_checkout_session).returns(session)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly", successUrl: "https://app.test/ok", cancelUrl: "https://app.test/ko" },
+      headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_123", json_response["url"]
+    assert_equal "cs_test_123", json_response["session_id"]
+  end
+
+  test "returns 400 for an unknown plan" do
+    StripeService.stubs(:create_checkout_session).raises(StripeService::UnknownPlan)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "plan_inventado" },
+      headers: player_auth_headers(@user)
+
+    assert_response :bad_request
+    assert_equal "Plan desconocido", json_response["error"]
+  end
+
+  test "returns 503 when stripe is not configured" do
+    StripeService.stubs(:create_checkout_session).raises(StripeService::NotConfigured)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal "Pagos no configurados", json_response["error"]
+  end
+
+  test "returns 502 when stripe fails" do
+    StripeService.stubs(:create_checkout_session).raises(Stripe::StripeError.new("boom"))
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :bad_gateway
+  end
+
+  test "requires authentication" do
+    post "/v2/payments/create-checkout-session", params: { planId: "premium_monthly" }
+
+    assert_response :unauthorized
+  end
+end

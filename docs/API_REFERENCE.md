@@ -713,6 +713,56 @@ Image validation rules for update are the same as create:
 
 ## AI Endpoints (Admin)
 
+### POST `/v2/ai/generate-flashcards`
+- Purpose: Generate flashcards with AI.
+- Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- Body: `topic` (required), `count` (1-20, default 5), `difficulty` (default "intermedio"), `save` (boolean, default `true`)
+- Access: any authenticated user (not admin-only).
+- Behavior:
+  - `save=true` (default): saves each flashcard with `status: "waiting_approval"`, links it to the
+    current user, and returns the saved flashcards. The client must **not** save them again
+    via `POST /v2/flashcards` (that would duplicate them).
+  - `save=false`: returns the suggestions without persisting them, for clients that let the
+    user edit before saving (e.g. the flashcard creator form).
+- Status codes: `200`, `400`, `401`, `422`
+- Example response (`200`):
+```json
+[
+  {
+    "id": 42,
+    "front": "¿Cuál es el mecanismo de la resistencia a la insulina?",
+    "back": "Defecto de la señal de insulina en Muscle, hígado y tejido adiposo.",
+    "status": "waiting_approval",
+    "category_id": null,
+    "user_id": 7
+  }
+]
+```
+
+### POST `/v2/payments/create-checkout-session`
+- Purpose: Create a Stripe Checkout session for a subscription.
+- Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- Body: `planId` (required, e.g. `premium_monthly`), `successUrl`, `cancelUrl` (optional).
+- Notes: the price is defined server-side (`StripeService::PLANS`) and charged in MXN.
+  The client never sends an amount.
+- Status codes: `200`, `400` (unknown plan), `401`, `502` (Stripe error), `503` (not configured)
+- Example response (`200`):
+```json
+{
+  "url": "https://checkout.stripe.com/c/pay/cs_test_xxx",
+  "session_id": "cs_test_xxx"
+}
+```
+
+### POST `/v2/payments/webhook`
+- Purpose: Receive Stripe subscription events (signature verified).
+- Required headers: `Stripe-Signature`
+- Status codes: `200`, `400`, `502`
+- Example response (`200`):
+```json
+{ "received": true }
+```
+
 ### POST `/ai/generate_question`
 - Purpose: Generate a medical question from prompt.
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`

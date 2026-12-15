@@ -15,7 +15,7 @@ Verificación del contrato V2 frente a lo que consume el frontend (`enarmweb`).
 | `GET /v2/knowledge-base` | `V2KnowledgeBaseController#index` | ✅ |
 | `GET /v2/errors/summary` | `V2ErrorsController#summary` | ✅ |
 | `GET /v2/coupons/me` | `V2CouponsController#me` | ✅ |
-| `POST /v2/ai/generate-flashcards` | `V2AiController#generate_flashcards` | ⚠️ ver abajo |
+| `POST /v2/ai/generate-flashcards` | `V2AiController#generate_flashcards` | ✅ contrato acordado (b) |
 
 ## Unificación del prefijo `/v2/` (issue #129)
 
@@ -25,21 +25,38 @@ Todo endpoint V2 nuevo vive bajo `/v2/`. Rutas implementadas:
 |----------|-------------|--------|
 | `GET /v2/users/:id/public-profile` | `V2UsersController#public_profile` | ✅ stats + logros del usuario |
 | `GET /v2/admin/stats` | `V2AdminController#stats` | ✅ contadores globales (admin) |
-| `POST /v2/payments/create-checkout-session` | `V2PaymentsController#create_checkout_session` | ⚠️ ruta lista, responde `501`; falta proveedor (#126) |
+| `POST /v2/payments/create-checkout-session` | `V2PaymentsController#create_checkout_session` | ✅ Stripe (MXN) |
+| `POST /v2/payments/webhook` | `V2PaymentsController#webhook` | ✅ eventos de Stripe |
 
 El frontend (`enarmweb`) tiene sus servicios alineados a estas mismas rutas.
 
-## Por aclarar: AI Flashcard Generator
+## AI Flashcard Generator — contrato acordado (issue #128, opción b)
 
-`POST /v2/ai/generate-flashcards` acepta `{ topic, count, difficulty }`, pero:
-- requiere rol **admin** (`before_action :authenticate_admin!`), y
-- **guarda** las flashcards con `status: "waiting_approval"` en vez de devolver sugerencias.
+`POST /v2/ai/generate-flashcards` acepta `{ topic, count, difficulty, save }`.
 
-El frontend espera un array de sugerencias y guarda cada una con `POST /v2/flashcards`.
-Decidir el contrato: el backend devuelve sugerencias sin persistir, o el frontend asume el guardado.
+- **Rol**: cualquier usuario autenticado (ya no exige admin).
+- **`save=true`** (default): el backend guarda las flashcards con `status: "waiting_approval"`,
+  las asocia al usuario y devuelve las flashcards ya guardadas. El frontend **no** debe
+  volver a guardarlas con `POST /v2/flashcards` (eso duplicaba las tarjetas).
+- **`save=false`**: devuelve sugerencias sin persistir, para que el usuario las edite
+  antes de guardarlas desde el formulario (`V2FlashcardCreator` usa este modo).
+
+## Pagos con Stripe (issue #126)
+
+`POST /v2/payments/create-checkout-session` crea la sesión de checkout real.
+
+- **Proveedor**: Stripe. La cuenta es de México: cobra tarjetas mexicanas
+  (Visa/Mastercard/Amex) en MXN. Ver <https://stripe.com/mx/pricing>.
+- El monto lo define el servidor (`StripeService::PLANS`); el cliente solo manda el `planId`.
+- Devuelve `{ url, session_id }`; el frontend redirige con `window.location.href = url`.
+- `POST /v2/payments/webhook` recibe los eventos de Stripe (firma verificada) y
+  actualiza el estado de la suscripción.
+- ENV requeridas: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `APP_URL`
+  (opcional: `STRIPE_PRICE_PREMIUM_MONTHLY` para reutilizar un Price de Stripe).
 
 ---
 
 Pendientes de backend, con su issue de seguimiento en GitHub:
-1. Integrar el proveedor de pagos en `POST /v2/payments/create-checkout-session` (#126).
-2. Contrato de `POST /v2/ai/generate-flashcards` (#128).
+1. Configurar `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `APP_URL` en el entorno y
+   apuntar el webhook de Stripe a `POST /v2/payments/webhook`.
+2. Aprobar flashcards con `status: "waiting_approval"` (no hay endpoint de aprobación todavía).

@@ -36,6 +36,9 @@ gem "will_paginate"
 gem "gemini-ai"
 gem "google-id-token"
 
+# Pagos (Stripe MX: tarjetas mexicanas en MXN)
+gem "stripe", "~> 21.1"
+
 # Facebook API Client
 gem "koala"
 

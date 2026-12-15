@@ -2,9 +2,78 @@ class V2PaymentsController < ApplicationController
   before_action :authenticate_user!
 
   # POST /v2/payments/create-checkout-session
-  # TODO: implementar la sesion de checkout con el proveedor de pagos.
-  # Ver godie/enarmapi#126: falta decidir proveedor (Stripe no opera en Mexico).
+  # Crea la sesion de checkout en Stripe. El frontend recibe { url } y redirige.
   def create_checkout_session
-    render json: { error: "Pagos no configurados" }, status: :not_implemented
+    session = StripeService.create_checkout_session(
+      user: Current.user,
+      plan_id: params[:planId] || params[:plan_id],
+      success_url: success_url,
+      cancel_url: cancel_url
+    )
+
+    render json: { url: session.url, session_id: session.id }
+  rescue StripeService::UnknownPlan
+    render json: { error: "Plan desconocido" }, status: :bad_request
+  rescue StripeService::NotConfigured
+    render json: { error: "Pagos no configurados" }, status: :service_unavailable
+  rescue Stripe::StripeError => e
+    Rails.logger.error("Stripe checkout error: #{e.message}")
+    render json: { error: "No se pudo iniciar el pago" }, status: :bad_gateway
+  end
+
+  # POST /v2/payments/webhook
+  # Stripe notifica el estado de la suscripcion. Requiere la firma verificada.
+  def webhook
+    payload = request.body.read
+    signature = request.headers["Stripe-Signature"]
+    event = Stripe::Webhook.construct_event(payload, signature, StripeService.webhook_secret)
+
+    case event.type
+    when "checkout.session.completed"
+      handle_completed(event.data.object)
+    when "customer.subscription.updated", "customer.subscription.deleted"
+      handle_subscription_update(event.data.object)
+    end
+
+    render json: { received: true }, status: :ok
+  rescue JSON::ParserError, Stripe::SignatureVerificationError => e
+    Rails.logger.warn("Webhook invalido: #{e.message}")
+    render json: { error: "Payload invalido" }, status: :bad_request
+  rescue Stripe::StripeError => e
+    Rails.logger.error("Webhook error: #{e.message}")
+    render json: { error: "Error del proveedor" }, status: :bad_gateway
+  end
+
+  private
+
+  def handle_completed(checkout_session)
+    user = User.find_by(id: checkout_session.metadata["user_id"])
+    return unless user
+
+    Subscription.find_or_initialize_by(stripe_subscription_id: checkout_session.subscription).tap do |subscription|
+      subscription.user = user
+      subscription.plan = checkout_session.metadata["plan"]
+      subscription.stripe_customer_id = checkout_session.customer
+      subscription.status = "active"
+      subscription.save!
+    end
+  end
+
+  def handle_subscription_update(stripe_subscription)
+    subscription = Subscription.find_by(stripe_subscription_id: stripe_subscription.id)
+    return unless subscription
+
+    subscription.status = stripe_subscription.status
+    subscription.current_period_end = Time.at(stripe_subscription.current_period_end) if stripe_subscription.current_period_end
+    subscription.save!
+  end
+
+  # El frontend manda successUrl/cancelUrl; si faltan se usan los de APP_URL.
+  def success_url
+    params[:successUrl].presence || "#{StripeService.app_url}/dashboard?payment=success"
+  end
+
+  def cancel_url
+    params[:cancelUrl].presence || "#{StripeService.app_url}/checkout?payment=cancelled"
   end
 end

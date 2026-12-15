@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_03_13_222726) do
+ActiveRecord::Schema[8.1].define(version: 2026_03_14_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.json "criteria"
@@ -167,6 +167,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_03_13_222726) do
     t.index ["user_id"], name: "index_specialist_profiles_on_user_id"
   end
 
+  create_table "subscriptions", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "plan", null: false
+    t.string "stripe_customer_id"
+    t.string "stripe_subscription_id"
+    t.string "status", default: "incomplete", null: false
+    t.datetime "current_period_end"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
+    t.index ["user_id"], name: "index_subscriptions_on_user_id"
+  end
+
   create_table "topics", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "title"
@@ -282,6 +295,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_03_13_222726) do
   add_foreign_key "questions", "categories"
   add_foreign_key "questions", "clinical_cases"
   add_foreign_key "specialist_profiles", "users"
+  add_foreign_key "subscriptions", "users"
   add_foreign_key "user_achievements", "achievements"
   add_foreign_key "user_achievements", "users"
   add_foreign_key "user_answers", "answers"
