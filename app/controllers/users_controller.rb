@@ -67,8 +67,19 @@ class UsersController < ApplicationController
 
   # GET /users/me/contributions - clinical cases contributed by the current user
   def contributions
-    cases = @current_user.clinical_cases.order(created_at: :desc)
-    render json: { contributions: cases }
+    cases = @current_user.clinical_cases.includes(:category).order(created_at: :desc)
+    render json: {
+      contributions: cases.map { |c|
+        {
+          id: c.id,
+          name: c.name,
+          description: c.description,
+          status: c.status,
+          category_name: c.category&.name,
+          created_at: c.created_at
+        }
+      }
+    }
   end
 
   # POST /google_login

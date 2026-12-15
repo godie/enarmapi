@@ -3,6 +3,27 @@ class V2PaymentsController < ApplicationController
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
   skip_before_action :authenticate_user!, only: [ :webhook ]
 
+  # GET /v2/payments/subscription
+  # Suscripcion activa del usuario (la crea el webhook de Stripe).
+  def subscription
+    subscription = Current.user.subscriptions.order(created_at: :desc).first
+
+    if subscription.nil?
+      return render json: { subscription: nil, has_subscription: false }
+    end
+
+    render json: {
+      has_subscription: true,
+      subscription: {
+        id: subscription.id,
+        plan: subscription.plan,
+        status: subscription.status,
+        current_period_end: subscription.current_period_end,
+        created_at: subscription.created_at
+      }
+    }
+  end
+
   # POST /v2/payments/create-checkout-session
   # Crea la sesion de checkout en Stripe. El frontend recibe { url } y redirige.
   def create_checkout_session
