@@ -16,6 +16,15 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_kind_of Array, json
   end
 
+  test "index does not expose password_digest" do
+    get messages_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    JSON.parse(response.body).each do |user|
+      assert_not user.key?("password_digest"), "GET /messages leaked password_digest"
+    end
+  end
+
   test "should get unauthorized on index without token" do
     get messages_url, as: :json
     assert_response :unauthorized

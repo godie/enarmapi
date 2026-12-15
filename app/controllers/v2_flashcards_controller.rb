@@ -45,12 +45,13 @@ class V2FlashcardsController < ApplicationController
   private
 
   def flashcard_params
-    # Mapear specialtyId a category_id
-    p = params.permit(:front, :back, :specialtyId, :tags)
+    # Mapear specialtyId/specialty_id a category_id. El frontend manda
+    # specialty_id (V2FlashcardCreator) y specialtyId (otros consumidores).
+    p = params.permit(:front, :back, :specialtyId, :specialty_id, :tags)
     {
       front: p[:front],
       back: p[:back],
-      category_id: p[:specialtyId],
+      category_id: p[:specialtyId].presence || p[:specialty_id],
       tags: p[:tags]
     }
   end

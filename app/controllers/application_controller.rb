@@ -1,8 +1,26 @@
 class ApplicationController < ActionController::API
   include SetCurrentRequestDetails
 
+  # Orden importante: Rails busca el handler MAS RECIENTE declarado primero.
+  # StandardError va primero para que los handlers especificos de abajo ganen.
+  rescue_from StandardError, with: :render_internal_error
+
   rescue_from ActionController::ParameterMissing do |exception|
     render json: { error: exception.message }, status: :bad_request
+  end
+
+  rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
+
+  # Los 500 deben devolver JSON: el frontend distingue el error del servidor
+  # de un fallo de red. El detalle se queda en el log, no en la respuesta.
+  # Ver enarmapi#141.
+  def render_internal_error(exception)
+    Rails.logger.error("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
+    render json: { error: "Error interno del servidor" }, status: :internal_server_error
+  end
+
+  def render_not_found(exception)
+    render json: { error: exception.message }, status: :not_found
   end
 
   def authenticate_user!

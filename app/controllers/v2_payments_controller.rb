@@ -1,5 +1,7 @@
 class V2PaymentsController < ApplicationController
   before_action :authenticate_user!
+  # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
+  skip_before_action :authenticate_user!, only: [ :webhook ]
 
   # POST /v2/payments/create-checkout-session
   # Crea la sesion de checkout en Stripe. El frontend recibe { url } y redirige.

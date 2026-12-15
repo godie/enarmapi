@@ -57,6 +57,17 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     # Add more assertions if needed, e.g., checking for specific user fields
   end
 
+  test "index does not expose password_digest or social provider ids" do
+    get users_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    JSON.parse(response.body).each do |user|
+      assert_not user.key?("password_digest"), "GET /users leaked password_digest"
+      assert_not user.key?("facebook_id"), "GET /users leaked facebook_id"
+      assert_not user.key?("google_id"), "GET /users leaked google_id"
+    end
+  end
+
   test "should create user when authenticated" do
     assert_difference("User.count") do
       post users_url, params: { user: @valid_user_attrs }, headers: @auth_headers, as: :json

@@ -30,4 +30,15 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
       headers: player_auth_headers(@user)
     assert_response :unprocessable_entity
   end
+
+  test "maps specialty_id (what the frontend sends) to category_id" do
+    assert_difference("Flashcard.count", 1) do
+      post "/v2/flashcards",
+        params: { front: "Front", back: "Back", specialty_id: @category.id },
+        headers: player_auth_headers(@user)
+    end
+    assert_response :created
+
+    assert_equal @category.id, Flashcard.last.category_id
+  end
 end

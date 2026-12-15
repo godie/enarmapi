@@ -10,7 +10,7 @@ class MessagesController < ApplicationController
     user_ids = (sent_ids + received_ids).uniq
 
     @users = User.where(id: user_ids)
-    render json: @users
+    render json: @users.map { |u| { id: u.id, name: u.name, username: u.username } }
   end
 
   # GET /messages/:user_id

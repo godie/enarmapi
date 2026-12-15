@@ -5,8 +5,7 @@ class UsersController < ApplicationController
 
   # GET /users
   def index
-    @users = User.all
-    render json: @users
+    render json: User.all.map { |user| public_user_json(user) }
   end
 
   # GET /users/1
@@ -137,6 +136,19 @@ class UsersController < ApplicationController
       role: user.role,
       preferences: user.preferences,
       token: token
+    }
+  end
+
+  # Vista publica de un usuario: nunca incluye password_digest ni los ids de
+  # proveedor social. Ver enarmapi#135.
+  def public_user_json(user)
+    {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      username: user.username,
+      role: user.role,
+      created_at: user.created_at
     }
   end
 

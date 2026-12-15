@@ -28,7 +28,9 @@ class V2AiController < ApplicationController
 
     render json: (persist? ? save_flashcards(suggestions) : suggestions)
   rescue => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
+    Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
+    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_entity
   end
 
   private
