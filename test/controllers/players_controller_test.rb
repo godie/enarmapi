@@ -17,8 +17,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   test "should create player" do
     new_player_attrs = {
       name: "New Player Name",
-      email: "newplayer_#{SecureRandom.hex(8)}@example.com", # Ensure unique email
-      facebook_id: "fb_new_player_unique_id_#{SecureRandom.hex(4)}" # Ensure unique facebook_id
+      email: "newplayer_#{SecureRandom.hex(8)}@example.com" # Ensure unique email
     }
     # The controller finds by email first, so if email exists it returns existing user
     # We need to ensure the email is unique
@@ -35,6 +34,26 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     else
       assert_equal initial_count, User.count
     end
+  end
+
+  test "should ignore social provider ids when creating player" do
+    email = "newplayer_social_#{SecureRandom.hex(8)}@example.com"
+    new_player_attrs = {
+      name: "Social Ignored Player",
+      email: email,
+      facebook_id: "fb_should_be_ignored",
+      google_id: "google_should_be_ignored"
+    }
+
+    assert_difference("User.count", 1) do
+      post players_url, params: { user: new_player_attrs }, as: :json
+    end
+
+    assert_response :created
+    user = User.find_by(email: email)
+    assert_not_nil user
+    assert_nil user.facebook_id, "POST /players must not set facebook_id"
+    assert_nil user.google_id, "POST /players must not set google_id"
   end
 
   test "should get unauthorized on show without token" do
