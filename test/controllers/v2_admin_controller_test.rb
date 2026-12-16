@@ -42,4 +42,33 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     get "/v2/admin/stats"
     assert_response :unauthorized
   end
+
+  test "pending flashcards lists only waiting_approval for admins" do
+    Flashcard.create!(front: "Q?", back: "A", status: "waiting_approval", user: @player)
+    Flashcard.create!(front: "Pub", back: "A", status: "published", user: @player)
+
+    get "/v2/admin/flashcards/pending", headers: @admin_headers
+    assert_response :success
+    fronts = JSON.parse(response.body).map { |c| c["front"] }
+    assert_equal [ "Q?" ], fronts
+
+    get "/v2/admin/flashcards/pending", headers: @player_headers
+    assert_response :forbidden
+  end
+
+  test "approve publishes and reject marks not_approved; re-moderating is 404" do
+    card = Flashcard.create!(front: "Q?", back: "A", status: "waiting_approval", user: @player)
+
+    post "/v2/admin/flashcards/#{card.id}/approve", headers: @admin_headers
+    assert_response :success
+    assert_equal "published", card.reload.status
+
+    post "/v2/admin/flashcards/#{card.id}/reject", headers: @admin_headers
+    assert_response :not_found
+
+    other = Flashcard.create!(front: "Q2", back: "A", status: "waiting_approval", user: @player)
+    post "/v2/admin/flashcards/#{other.id}/reject", headers: @admin_headers
+    assert_response :success
+    assert_equal "not_approved", other.reload.status
+  end
 end
