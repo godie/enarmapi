@@ -38,7 +38,7 @@ Content-Type: application/json
 ### POST `/users/google_login`
 - Purpose: Login/signup with Google identity.
 - Required headers: `Content-Type: application/json`
-- Body: `google_id`, `email`, `name`
+- Body: `google_id_token` (or `id_token`). The Google id is read from the verified token, not from the body.
 - Status codes: `200`, `201`, `422`
 - Example response (`201`):
 ```json
@@ -56,7 +56,7 @@ Content-Type: application/json
 ### POST `/users/facebook_login`
 - Purpose: Login/signup with Facebook identity.
 - Required headers: `Content-Type: application/json`
-- Body: `facebook_id`, `email`, `name`
+- Body: `facebook_access_token`. The Facebook id is read from the verified token, not from the body.
 - Status codes: `200`, `201`, `422`
 - Example response (`200`):
 ```json
@@ -86,6 +86,7 @@ Content-Type: application/json
 ### POST `/users`
 - Purpose: Register a new user.
 - Required headers: `Content-Type: application/json`
+- Body: `email`, `password`, `password_confirmation`, `name`, `username`, `preferences`
 - Status codes: `201`, `409` (email already registered), `422`, `400`
 - Example response (`201`):
 ```json
@@ -120,6 +121,7 @@ Content-Type: application/json
 ### PUT/PATCH `/users/:id`
 - Purpose: Update user profile (owner/admin).
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- Body: `name`, `username`, `email`, `password`, `password_confirmation`, `preferences`
 - Status codes: `200`, `401`, `404`, `422`
 - Example response (`200`):
 ```json

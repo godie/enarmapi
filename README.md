@@ -99,7 +99,7 @@ Detailed reference (headers, status codes, examples per endpoint):
 
 *   **POST /users/google_login**
     *   **Description:** Authenticates or creates a user using Google credentials.
-    *   **Parameters:** `google_id`, `email`, `name`.
+    *   **Parameters:** `google_id_token` (or `id_token`).
     *   **Authentication:** Not required.
 
 ### Users & Stats

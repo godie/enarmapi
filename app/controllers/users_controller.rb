@@ -134,8 +134,9 @@ class UsersController < ApplicationController
     render json: { error: "Usuario no encontrado" }, status: :not_found
   end
 
+  # Los ids de proveedor social se asignan solo desde el login social.
   def user_params
-    permitted = [ :username, :email, :password, :password_confirmation, :name, :facebook_id, :google_id, :preferences ]
+    permitted = [ :username, :email, :password, :password_confirmation, :name, :preferences ]
     permitted << :role if @current_user&.admin?
     params.require(:user).permit(permitted)
   end

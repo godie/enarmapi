@@ -88,6 +88,35 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_not response_json.key?("token"), "Response must not leak a token for an existing email"
   end
 
+  test "should not create user with social provider ids" do
+    attrs = @valid_user_attrs.merge(
+      facebook_id: "fb_should_be_ignored",
+      google_id: "google_should_be_ignored"
+    )
+
+    assert_difference("User.count") do
+      post users_url, params: { user: attrs }, as: :json
+    end
+
+    assert_response :created
+    user = User.find_by(email: @valid_user_attrs[:email])
+    assert_nil user.facebook_id, "POST /users must not set facebook_id"
+    assert_nil user.google_id, "POST /users must not set google_id"
+  end
+
+  test "should not update user with social provider ids" do
+    user_to_update = User.create!(username: "socialids", email: "socialids@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { facebook_id: "fb_should_be_ignored", google_id: "google_should_be_ignored" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    user_to_update.reload
+    assert_nil user_to_update.facebook_id, "PUT /users/:id must not set facebook_id"
+    assert_nil user_to_update.google_id, "PUT /users/:id must not set google_id"
+  end
+
   test "should show user when authenticated" do
     # Create a user to show, or use an existing one if not admin
     user_to_show = User.create!(username: "showme", email: "showme@example.com", password: "password")
@@ -183,6 +212,35 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "should create user with google login and store google_id" do
+    stub_google_verification("google_new_1", email: "newgoogle@example.com", name: "Nuevo Google")
+
+    assert_difference("User.count", 1) do
+      post google_login_users_url,
+           params: { google_id_token: "google_token_new" },
+           as: :json
+    end
+
+    assert_response :created
+    response_json = JSON.parse(response.body)
+    assert_equal "newgoogle@example.com", response_json["email"]
+    assert response_json["token"].present?
+    assert_equal "google_new_1", User.find_by(email: "newgoogle@example.com")&.google_id
+  end
+
+  test "should link google_id to existing user on google login" do
+    user = User.create!(username: "guser", email: "guser@example.com", password: "password123")
+
+    stub_google_verification("google_123", email: user.email, name: "G User")
+
+    post google_login_users_url,
+         params: { google_id_token: "google_token_123" },
+         as: :json
+
+    assert_response :ok
+    assert_equal "google_123", user.reload.google_id
+  end
+
   test "GET me/contributions returns current user contributions when authenticated" do
     get me_contributions_users_url, headers: @auth_headers, as: :json
     assert_response :success
@@ -207,5 +265,16 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       email_verified: true
     )
     Auth::FacebookTokenVerificationService.stubs(:new).returns(service)
+  end
+
+  def stub_google_verification(google_id, email:, name: "Usuario Google")
+    service = mock("google_service")
+    service.stubs(:verify).returns(
+      google_id: google_id,
+      email: email,
+      name: name,
+      email_verified: true
+    )
+    Auth::GoogleIdTokenVerificationService.stubs(:new).returns(service)
   end
 end
