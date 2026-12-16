@@ -78,6 +78,16 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal @valid_user_attrs[:username], response_json["username"]
   end
 
+  test "should not create user and return conflict when email already exists" do
+    assert_no_difference("User.count") do
+      post users_url, params: { user: @valid_user_attrs.merge(email: users(:user_one).email) }, as: :json
+    end
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert_not response_json.key?("token"), "Response must not leak a token for an existing email"
+  end
+
   test "should show user when authenticated" do
     # Create a user to show, or use an existing one if not admin
     user_to_show = User.create!(username: "showme", email: "showme@example.com", password: "password")
