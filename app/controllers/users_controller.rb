@@ -19,11 +19,14 @@ class UsersController < ApplicationController
 
   # POST /users (Registro)
   def create
-    @user = User.find_by(email: user_params[:email]) || User.new(user_params)
+    if User.exists?(email: user_params[:email])
+      render json: { error: "Ese correo ya está registrado" }, status: :conflict
+      return
+    end
 
-    if @user.persisted?
-      render json: user_json(@user), status: :ok
-    elsif @user.save
+    @user = User.new(user_params)
+
+    if @user.save
       render json: user_json(@user), status: :created
     else
       render json: @user.errors, status: :unprocessable_entity

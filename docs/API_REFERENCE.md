@@ -84,9 +84,9 @@ Content-Type: application/json
 ```
 
 ### POST `/users`
-- Purpose: Register a new user (or return existing by email).
+- Purpose: Register a new user.
 - Required headers: `Content-Type: application/json`
-- Status codes: `200`, `201`, `422`, `400`
+- Status codes: `201`, `409` (email already registered), `422`, `400`
 - Example response (`201`):
 ```json
 {
