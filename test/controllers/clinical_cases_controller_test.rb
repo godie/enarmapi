@@ -168,6 +168,77 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_not Question.exists?(question_to_destroy.id), "Question should be destroyed"
   end
 
+  # --- Nested attributes: borrar/cambiar sin duplicar ni dejar huerfanos ---
+  test "nested answers: _destroy removes an answer and is_correct changes" do
+    cc = ClinicalCase.create!(name: "Nested", category: @category, status: :published)
+    q = cc.questions.create!(text: "p")
+    keep = q.answers.create!(text: "keep", is_correct: false)
+    drop = q.answers.create!(text: "drop", is_correct: true)
+
+    assert_difference("Answer.count", -1) do
+      put clinical_case_url(cc), params: { clinical_case: {
+        questions_attributes: [ {
+          id: q.id,
+          answers_attributes: [ { id: keep.id, is_correct: true }, { id: drop.id, _destroy: true } ]
+        } ]
+      } }, headers: @auth_headers, as: :json
+    end
+
+    assert_response :success
+    assert keep.reload.is_correct, "is_correct must change"
+    assert_not Answer.exists?(drop.id), "answer must be destroyed"
+  end
+
+  test "nested answers: string _destroy values are honored" do
+    cc = ClinicalCase.create!(name: "NestedStr", category: @category, status: :published)
+    q = cc.questions.create!(text: "p")
+    kept = q.answers.create!(text: "kept", is_correct: true)
+    killed = q.answers.create!(text: "killed", is_correct: false)
+
+    put clinical_case_url(cc), params: { clinical_case: {
+      questions_attributes: [ { id: q.id, answers_attributes: [
+        { id: kept.id, _destroy: "false" },
+        { id: killed.id, _destroy: "1" }
+      ] } ]
+    } }, headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert Answer.exists?(kept.id), "_destroy false must keep the answer"
+    assert_not Answer.exists?(killed.id), "_destroy '1' must destroy the answer"
+  end
+
+  test "editing a case does not duplicate questions or orphan answers" do
+    cc = ClinicalCase.create!(name: "Dup", category: @category, status: :published)
+    q = cc.questions.create!(text: "p")
+    q.answers.create!(text: "a1", is_correct: true)
+    q.answers.create!(text: "a2", is_correct: false)
+
+    assert_no_difference([ "Question.count", "Answer.count" ]) do
+      put clinical_case_url(cc), params: { clinical_case: {
+        questions_attributes: [ { id: q.id, text: "p-edit" } ]
+      } }, headers: @auth_headers, as: :json
+    end
+
+    assert_response :success
+    cc.reload
+    assert_equal 1, cc.questions.count
+    assert_equal 2, cc.questions.first.answers.count, "answers must not be lost"
+    assert_equal 0, Question.where(clinical_case_id: nil).count, "no orphan questions"
+  end
+
+  test "nested attributes cannot touch another case's question" do
+    mine = ClinicalCase.create!(name: "Mine", category: @category, status: :published)
+    other = ClinicalCase.create!(name: "Other", category: @category, status: :published)
+    foreign = other.questions.create!(text: "ajena")
+
+    put clinical_case_url(mine), params: { clinical_case: {
+      questions_attributes: [ { id: foreign.id, _destroy: true } ]
+    } }, headers: @auth_headers, as: :json
+
+    assert_response :not_found
+    assert Question.exists?(foreign.id), "another case's question must not be touched"
+  end
+
   test "should destroy clinical_case when authenticated" do
     # Create a new case to destroy to avoid fixture dependency issues
     case_to_destroy = ClinicalCase.create!(name: "To Be Deleted Case", description: "Delete me please", category: @category) # Changed from title
