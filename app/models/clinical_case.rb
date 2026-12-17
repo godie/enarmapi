@@ -3,6 +3,8 @@ class ClinicalCase < ApplicationRecord
   ALLOWED_IMAGE_TYPES = [ "image/png", "image/jpeg" ].freeze
 
   belongs_to :category
+  # Autor del caso (opcional: casos antiguos o creados por admin sin autor).
+  belongs_to :user, optional: true
   has_one_attached :image
   has_many :questions, dependent: :destroy, inverse_of: :clinical_case
   accepts_nested_attributes_for :questions, allow_destroy: true
@@ -11,6 +13,9 @@ class ClinicalCase < ApplicationRecord
   enum :status, { pending: 0, published: 1, rejected: 2 }
 
   validates :name, presence: true
+  # Rechazar exige motivo, pero solo al cambiar a rejected: asi los casos ya
+  # rechazados antes de esta columna (motivo NULL) se pueden seguir editando.
+  validates :rejection_reason, presence: true, if: -> { rejected? && will_save_change_to_status? }
   validate :image_must_be_valid
 
   def tag_list

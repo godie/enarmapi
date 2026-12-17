@@ -53,6 +53,25 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "index does not 500 when page is a nested hash" do
+    get "#{clinical_cases_url}?page[page]=1&page[q]=caso", headers: @auth_headers, as: :json
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 1, json["current_page"]
+  end
+
+  test "index accepts per_page with a cap" do
+    get "#{clinical_cases_url}?per_page=1000", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_operator JSON.parse(response.body)["per_page"], :<=, 100
+  end
+
+  test "index falls back to page 1 for a non-numeric page" do
+    get "#{clinical_cases_url}?page=abc", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body)["current_page"]
+  end
+
   test "should get unauthorized on update without token" do
     put clinical_case_url(@existing_clinical_case), params: { clinical_case: { name: "Updated Title Attempt" } }, as: :json # Changed from title
     assert_response :unauthorized
@@ -168,6 +187,88 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_not Question.exists?(question_to_destroy.id), "Question should be destroyed"
   end
 
+  # --- Imagen del caso: subida (admin y autor) + image_url en el show ---
+  test "case owner can upload an image to their own case" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(name: "MioConImagen", category: @category, status: :pending, user_id: owner.id)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(owner)
+
+    assert_response :success
+    assert cc.reload.image.attached?, "image must be attached"
+  end
+
+  test "admin can upload an image to any case" do
+    cc = ClinicalCase.create!(name: "AdminImg", category: @category, status: :published)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: @auth_headers
+    assert_response :success
+    assert cc.reload.image.attached?
+  end
+
+  test "a non-owner cannot upload an image to someone else's case" do
+    other_owner = users(:user_two)
+    cc = ClinicalCase.create!(name: "Ajena", category: @category, status: :published, user_id: other_owner.id)
+    intruder = users(:user_one)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(intruder)
+    assert_response :forbidden
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload rejects a non-image file" do
+    cc = ClinicalCase.create!(name: "MalUpload", category: @category, status: :published)
+    gif = fixture_file_upload("test/fixtures/files/sample.gif", "image/gif")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: gif }, headers: @auth_headers
+    assert_response :unprocessable_entity
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload rejects svg (vector XSS when served inline)" do
+    cc = ClinicalCase.create!(name: "SvgUpload", category: @category, status: :published)
+    svg = fixture_file_upload("test/fixtures/files/sample.svg", "image/svg+xml")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: svg }, headers: @auth_headers
+    assert_response :unprocessable_entity
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload rejects an image larger than 5 MB" do
+    cc = ClinicalCase.create!(name: "BigUpload", category: @category, status: :published)
+    file = Tempfile.new([ "big", ".png" ])
+    file.binmode
+    file.write("a" * (5.megabytes + 1))
+    file.rewind
+    big = Rack::Test::UploadedFile.new(file.path, "image/png", original_filename: "big.png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: big }, headers: @auth_headers
+    assert_response :unprocessable_entity
+    assert_not cc.reload.image.attached?
+  ensure
+    file&.close!
+  end
+
+  test "show includes image_url when the case has an image" do
+    cc = ClinicalCase.create!(name: "ConUrl", category: @category, status: :published)
+    cc.image.attach(io: StringIO.new("PNGDATA"), filename: "i.png", content_type: "image/png")
+
+    get clinical_case_url(cc), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_match %r{/rails/active_storage/}, JSON.parse(response.body)["image_url"].to_s
+  end
+
+  test "show returns image_url null when the case has no image" do
+    cc = ClinicalCase.create!(name: "SinUrl", category: @category, status: :published)
+
+    get clinical_case_url(cc), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_nil JSON.parse(response.body)["image_url"]
+  end
+
   # --- Nested attributes: borrar/cambiar sin duplicar ni dejar huerfanos ---
   test "nested answers: _destroy removes an answer and is_correct changes" do
     cc = ClinicalCase.create!(name: "Nested", category: @category, status: :published)
@@ -248,6 +349,78 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :no_content
   end
 
+  # --- Moderacion: autor visible + rejection_reason obligatorio (#190) ---
+  test "index exposes the author of each case (id, name, username)" do
+    author = users(:user_one)
+    ClinicalCase.create!(name: "ByAuthor", category: @category, status: :pending, user_id: author.id)
+
+    get clinical_cases_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["name"] == "ByAuthor" }
+    assert_not_nil row
+    assert_equal author.id, row["author"]["id"]
+    assert_equal author.name, row["author"]["name"]
+    assert_equal author.username, row["author"]["username"]
+  end
+
+  test "show exposes the author" do
+    author = users(:user_one)
+    cc = ClinicalCase.create!(name: "ShowAuthor", category: @category, status: :pending, user_id: author.id)
+
+    get clinical_case_url(cc), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal author.id, JSON.parse(response.body)["author"]["id"]
+  end
+
+  test "player does not get author or moderation_notes (privacy)" do
+    author = users(:user_one)
+    cc = ClinicalCase.create!(name: "Priv", category: @category, status: :published,
+                              user_id: author.id, moderation_notes: "interna", rejection_reason: "x")
+
+    # index como jugador
+    get clinical_cases_url, headers: player_auth_headers(users(:user_two)), as: :json
+    assert_response :success
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["id"] == cc.id }
+    assert_not_nil row
+    assert_not row.key?("author"), "player must not receive the author"
+    assert_not row.key?("moderation_notes"), "player must not receive moderation_notes"
+    assert_not row.key?("rejection_reason"), "player must not receive rejection_reason"
+
+    # show como jugador (es el autor del caso: tampoco lo necesita)
+    get clinical_case_url(cc), headers: player_auth_headers(author), as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_not body.key?("author"), "the author viewing their own case must not receive author"
+    assert_not body.key?("moderation_notes")
+  end
+
+  test "rejecting a case without rejection_reason is 422" do
+    cc = ClinicalCase.create!(name: "ToReject", category: @category, status: :pending)
+
+    put clinical_case_url(cc), params: { clinical_case: { status: "rejected" } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert cc.reload.pending?, "status must not change without a reason"
+  end
+
+  test "rejecting a case with rejection_reason persists it" do
+    cc = ClinicalCase.create!(name: "ToReject2", category: @category, status: :pending)
+
+    put clinical_case_url(cc), params: { clinical_case: { status: "rejected", rejection_reason: "Falta info clinica" } }, headers: @auth_headers, as: :json
+    assert_response :success
+    cc.reload
+    assert cc.rejected?
+    assert_equal "Falta info clinica", cc.rejection_reason
+  end
+
+  test "moderation_notes is optional and saved on update" do
+    cc = ClinicalCase.create!(name: "Notes", category: @category, status: :pending)
+
+    put clinical_case_url(cc), params: { clinical_case: { moderation_notes: "Revisado, ok" } }, headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal "Revisado, ok", cc.reload.moderation_notes
+  end
+
   # --- Validation Tests ---
   test "should not create clinical_case with invalid data" do
     assert_no_difference("ClinicalCase.count") do
@@ -292,7 +465,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     player = users(:user_one)
     published = ClinicalCase.create!(name: "Pub", category: @category, status: :published)
     ClinicalCase.create!(name: "Pend", category: @category, status: :pending)
-    ClinicalCase.create!(name: "Rej", category: @category, status: :rejected)
+    ClinicalCase.create!(name: "Rej", category: @category, status: :rejected, rejection_reason: "no aplica")
 
     get clinical_cases_url, headers: admin_auth_headers(player), as: :json
     assert_response :success

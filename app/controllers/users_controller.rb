@@ -13,7 +13,7 @@ class UsersController < ApplicationController
       query = "%#{params[:q].to_s.strip.downcase}%"
       users = users.where("LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q", q: query)
     end
-    users = users.paginate(page: params[:page], per_page: params[:per_page] || 20)
+    users = users.paginate(pagination_params(default_per_page: 20))
 
     render json: {
       current_page: users.current_page,
@@ -94,6 +94,8 @@ class UsersController < ApplicationController
           description: c.description,
           status: c.status,
           category_name: c.category&.name,
+          # El autor ve por que se rechazo su contribucion (ver enarmapi#190).
+          rejection_reason: c.rejection_reason,
           created_at: c.created_at
         }
       }

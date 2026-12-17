@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_03_16_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_03_16_000002) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.json "criteria"
@@ -84,6 +84,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_03_16_000001) do
     t.string "tags"
     t.datetime "updated_at", null: false
     t.bigint "user_id"
+    t.text "moderation_notes"
+    t.text "rejection_reason"
     t.index ["category_id"], name: "index_clinical_cases_on_category_id"
     t.index ["status"], name: "index_clinical_cases_on_status"
     t.index ["user_id"], name: "index_clinical_cases_on_user_id"
