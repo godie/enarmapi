@@ -15,7 +15,8 @@ class V2LeaderboardController < ApplicationController
         rank: index + 1,
         nickname: user.username || user.name || "DoctorX",
         points: points,
-        avatar: "https://via.placeholder.com/150"
+        # User no tiene avatar; el front pinta un fallback. Ver enarmapi#158.
+        avatar: nil
       }
     end
 
@@ -26,7 +27,7 @@ class V2LeaderboardController < ApplicationController
       currentUser: {
         rank: current_user_rank,
         points: current_points,
-        avatar: "https://via.placeholder.com/150",
+        avatar: nil,
         nickname: Current.user.username || Current.user.name || "DoctorX"
       },
       topPlayers: top_players
