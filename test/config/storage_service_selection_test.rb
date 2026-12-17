@@ -1,5 +1,6 @@
 require "test_helper"
 require "open3"
+require "active_storage/service/s3_service"
 require Rails.root.join("config/storage_service_selection")
 
 # La seleccion de servicio de Active Storage en produccion depende de las
@@ -27,67 +28,128 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
     env = R2_VARS.to_h { |key| [ key, "" ] }
     assert_equal :local, StorageServiceSelection.for_env(env)
   end
-  test "the fallback warning names the missing variables" do
-    message = StorageServiceSelection.fallback_warning({})
+  test "the fallback warning names only variables, never values" do
+    env = FULL_ENV.merge("R2_SECRET_ACCESS_KEY" => "") # valor sensible ausente
+    message = StorageServiceSelection.fallback_warning(env)
+    assert_includes message, "R2_SECRET_ACCESS_KEY"
     assert_includes message, "R2 no configurado"
-    assert_includes message, "R2_ACCESS_KEY_ID"
+    refute_includes message, "secret" # nunca el valor de otra variable
     assert_nil StorageServiceSelection.fallback_warning(FULL_ENV),
-             "con R2 configurado no debe haber aviso"
+               "con R2 configurado no debe haber aviso"
   end
-  test "production boots with the cloudflare service when R2 is configured" do
-    env = {
+  test "rejects a non-https endpoint" do
+    %w[http://account.r2.cloudflarestorage.com ftp://x not-a-url].each do |endpoint|
+      env = FULL_ENV.merge("R2_ENDPOINT" => endpoint)
+      assert_equal :local, StorageServiceSelection.for_env(env),
+                   "endpoint #{endpoint} no debe seleccionar R2"
+      assert_includes StorageServiceSelection.fallback_warning(env), "R2_ENDPOINT"
+    end
+  end
+  test "accepts a valid https endpoint" do
+    assert_equal :cloudflare,
+                 StorageServiceSelection.for_env(FULL_ENV.merge("R2_ENDPOINT" => "https://x.r2.cloudflarestorage.com"))
+  end
+
+  # ---- arranque real de produccion (entorno allowlist, sin heredar R2/DB) ----
+
+  # Solo las variables necesarias: no hereda R2_*, DATABASE_URL ni perfiles AWS.
+  def boot_env(extra = {})
+    {
+      "PATH" => ENV["PATH"],
+      "GEM_HOME" => ENV["GEM_HOME"], "GEM_PATH" => ENV["GEM_PATH"],
+      "RBENV_VERSION" => ENV["RBENV_VERSION"], "HOME" => ENV["HOME"],
       "RAILS_ENV" => "production",
       "SECRET_KEY_BASE" => "a" * 64,
       "DATABASE_HOST" => "127.0.0.1", "DATABASE_PORT" => "13307",
       "DATABASE_USER" => "root", "DATABASE_PASSWORD" => "password",
-      # No depender de la config AWS del entorno (perfiles SSO vencidos).
       "AWS_CONFIG_FILE" => "/dev/null", "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null"
-    }.merge(FULL_ENV)
-    output, status = Open3.capture2e(
-      env, "bin/rails", "runner",
-      'puts "SERVICE=#{ActiveStorage::Blob.service.name}"', chdir: Rails.root.to_s
-    )
-    assert status.success?, "el arranque con R2 fallo:\n#{output}"
-    assert_includes output, "SERVICE=cloudflare"
+    }.merge(extra)
   end
-  test "production boots with local and logs a warning when R2 is not configured" do
-    env = {
-      "RAILS_ENV" => "production",
-      "SECRET_KEY_BASE" => "a" * 64,
-      "RAILS_LOG_TO_STDOUT" => "1",
-      "DATABASE_HOST" => "127.0.0.1", "DATABASE_PORT" => "13307",
-      "DATABASE_USER" => "root", "DATABASE_PASSWORD" => "password",
-      "AWS_CONFIG_FILE" => "/dev/null", "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null"
-    }
+  def boot(env)
     output, status = Open3.capture2e(
       env, "bin/rails", "runner",
       'puts "SERVICE=#{ActiveStorage::Blob.service.name}"', chdir: Rails.root.to_s
     )
-    assert status.success?, "el arranque sin R2 fallo:\n#{output}"
+    assert status.success?, "el arranque en produccion fallo:\n#{output}"
+    output
+  end
+  private :boot_env, :boot
+
+  test "production boots with cloudflare when R2 is configured" do
+    assert_includes boot(boot_env(FULL_ENV)), "SERVICE=cloudflare"
+  end
+  test "production boots with local and warns when R2 is not configured" do
+    output = boot(boot_env("RAILS_LOG_TO_STDOUT" => "1"))
     assert_includes output, "SERVICE=local"
     assert_includes output, "R2 no configurado"
   end
-  test "the cloudflare service is defined in storage.yml with the ENV keys" do
+  test "production boots with local and warns on partial R2 config, naming no values" do
+    partial = FULL_ENV.except("R2_BUCKET").merge("RAILS_LOG_TO_STDOUT" => "1")
+    output = boot(boot_env(partial))
+    assert_includes output, "SERVICE=local"
+    assert_includes output, "R2_BUCKET"
+    refute_includes output, "account.r2.cloudflarestorage.com" # nunca valores
+  end
+
+  # ---- storage.yml ----
+  test "cloudflare service has the R2-compatible checksum settings" do
     cloudflare = storage_config["cloudflare"]
 
     assert_equal "S3", cloudflare["service"]
     assert_equal "auto", cloudflare["region"]
     assert_equal true, cloudflare["force_path_style"]
-    # Las credenciales vienen de ENV, nunca del repo.
-    assert cloudflare.key?("access_key_id")
-    assert cloudflare.key?("secret_access_key")
-    assert cloudflare.key?("bucket")
-    assert cloudflare.key?("endpoint")
+    assert_equal "when_required", cloudflare["request_checksum_calculation"]
+    assert_equal "when_required", cloudflare["response_checksum_validation"]
   end
-  test "the local and test services remain available" do
+  test "ENV values are serialized as strings so YAML cannot reinterpret them" do
+    tricky = {
+      "R2_ACCESS_KEY_ID" => "true",
+      "R2_SECRET_ACCESS_KEY" => "a: b",
+      "R2_BUCKET" => "null",
+      "R2_ENDPOINT" => "https://account.r2.cloudflarestorage.com"
+    }
+    with_storage_env(tricky) do
+      cloudflare = storage_config["cloudflare"]
+      assert_equal "true", cloudflare["access_key_id"]
+      assert_equal "a: b", cloudflare["secret_access_key"]
+      assert_equal "null", cloudflare["bucket"]
+    end
+  end
+  test "local and test services remain available" do
     config = storage_config
-
     assert_equal "Disk", config["local"]["service"]
     assert_equal "Disk", config["test"]["service"]
   end
 
+  # ---- transport: el PUT de una imagen no debe llevar doble checksum ----
+  test "R2 PUT keeps Content-MD5 and sends no extra SDK checksum header" do
+    with_storage_env(FULL_ENV.merge("AWS_CONFIG_FILE" => "/dev/null",
+                                   "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null")) do
+      config = storage_config["cloudflare"].symbolize_keys.except(:service)
+      service = ActiveStorage::Service::S3Service.new(**config)
+
+      stub_request(:put, %r{account\.r2\.cloudflarestorage\.com})
+        .with { |request| @put_headers = request.headers; true }
+        .to_return(status: 200)
+
+      service.upload("key", StringIO.new("contenido"), checksum: Digest::MD5.hexdigest("contenido"))
+
+      headers = @put_headers.transform_keys { |k| k.to_s.downcase }
+      assert headers.key?("content-md5"), "Rails debe enviar Content-MD5"
+      refute headers.key?("x-amz-checksum-crc32"), "el SDK no debe agregar CRC32"
+      refute headers.key?("x-amz-sdk-checksum-algorithm"), "el SDK no debe agregar el algoritmo"
+    end
+  end
+
   private
 
+  def with_storage_env(env)
+    old = R2_VARS.to_h { |key| [ key, ENV[key] ] }
+    env.each { |key, value| ENV[key] = value }
+    yield
+  ensure
+    old.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
   # config/storage.yml completo (con los valores de ENV resueltos).
   def storage_config
     YAML.safe_load(

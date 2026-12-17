@@ -11,14 +11,21 @@ local:
 # todo sale de ENV.
 cloudflare:
   service: S3
-  access_key_id: <%= ENV["R2_ACCESS_KEY_ID"] %>
-  secret_access_key: <%= ENV["R2_SECRET_ACCESS_KEY"] %>
-  bucket: <%= ENV["R2_BUCKET"] %>
-  endpoint: <%= ENV["R2_ENDPOINT"] %>
+  # .to_s.to_json fuerza strings: sin esto, un bucket llamado "true" se
+  # interpreta como booleano y un valor con sintaxis YAML rompe el parseo.
+  access_key_id: <%= ENV["R2_ACCESS_KEY_ID"].to_s.to_json %>
+  secret_access_key: <%= ENV["R2_SECRET_ACCESS_KEY"].to_s.to_json %>
+  bucket: <%= ENV["R2_BUCKET"].to_s.to_json %>
+  endpoint: <%= ENV["R2_ENDPOINT"].to_s.to_json %>
   # R2 ignora la region pero el SDK la exige; "auto" es el valor de R2.
   region: auto
   # R2 no soporta el estilo de host virtual: hay que forzar el estilo de ruta.
   force_path_style: true
+  # Rails manda Content-MD5; el SDK por defecto (when_supported) agrega
+  # ademas x-amz-checksum-crc32 y R2 rechaza la combinacion. Solo cuando la
+  # operacion lo exige. Ver enarmapi#197 / docs/storage-r2.md.
+  request_checksum_calculation: when_required
+  response_checksum_validation: when_required
 
 # Use bin/rails credentials:edit to set the AWS secrets (as aws:access_key_id|secret_access_key)
 # amazon:
