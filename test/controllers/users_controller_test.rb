@@ -117,6 +117,50 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil user_to_update.google_id, "PUT /users/:id must not set google_id"
   end
 
+  test "should not update user with social provider ids as regular user" do
+    regular_user = User.create!(username: "regularsocial", email: "regularsocial@example.com", password: "password")
+
+    patch user_url(regular_user),
+          params: { user: { name: "Updated Name", facebook_id: "fb_should_be_ignored", google_id: "google_should_be_ignored" } },
+          headers: player_auth_headers(regular_user), as: :json
+
+    assert_response :success
+    regular_user.reload
+    assert_equal "Updated Name", regular_user.name
+    assert_nil regular_user.facebook_id, "PATCH /users/:id must not set facebook_id for regular user"
+    assert_nil regular_user.google_id, "PATCH /users/:id must not set google_id for regular user"
+  end
+
+  test "should preserve existing social provider ids on update for regular user and admin" do
+    user_with_social_ids = User.create!(
+      username: "linkedsocial",
+      email: "linkedsocial@example.com",
+      password: "password",
+      facebook_id: "existing_fb_id",
+      google_id: "existing_google_id"
+    )
+
+    patch user_url(user_with_social_ids),
+          params: { user: { name: "Self Updated", facebook_id: "fb_hijack", google_id: "google_hijack" } },
+          headers: player_auth_headers(user_with_social_ids), as: :json
+
+    assert_response :success
+    user_with_social_ids.reload
+    assert_equal "Self Updated", user_with_social_ids.name
+    assert_equal "existing_fb_id", user_with_social_ids.facebook_id, "PATCH /users/:id must not overwrite facebook_id for regular user"
+    assert_equal "existing_google_id", user_with_social_ids.google_id, "PATCH /users/:id must not overwrite google_id for regular user"
+
+    put user_url(user_with_social_ids),
+        params: { user: { name: "Admin Updated", facebook_id: "fb_admin_hijack", google_id: "google_admin_hijack" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    user_with_social_ids.reload
+    assert_equal "Admin Updated", user_with_social_ids.name
+    assert_equal "existing_fb_id", user_with_social_ids.facebook_id, "PUT /users/:id must not overwrite facebook_id for admin"
+    assert_equal "existing_google_id", user_with_social_ids.google_id, "PUT /users/:id must not overwrite google_id for admin"
+  end
+
   test "should update user whose stored preferences are a JSON string" do
     user_to_update = User.create!(username: "prefsstr", email: "prefsstr@example.com", password: "password")
     user_to_update.update_column(:preferences, '{"theme":"dark"}')
