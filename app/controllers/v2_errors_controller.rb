@@ -2,8 +2,13 @@ class V2ErrorsController < ApplicationController
   before_action :authenticate_user!
 
   def summary
-    # Preguntas fallidas del usuario
-    failed_answers = Current.user.user_answers.incorrect.includes(question: [ :answers, { clinical_case: :category } ]).recent
+    # Un intento por pregunta (el ultimo): fallar la misma pregunta varias veces
+    # no debe contarla varias veces. Solo se listan las que siguen mal.
+    answers = Current.user.user_answers
+      .includes(question: [ :answers, { clinical_case: :category } ])
+      .order(created_at: :asc, id: :asc)
+    last_attempt = answers.each_with_object({}) { |ua, acc| acc[ua.question_id] = ua }
+    failed_answers = last_attempt.values.select { |ua| ua.is_correct == false }.sort_by { |ua| -ua.id }
 
     # Agrupar por especialidad (categoría) para el resumen
     specialties_count = failed_answers.each_with_object(Hash.new(0)) do |ua, hash|
