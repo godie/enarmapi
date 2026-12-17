@@ -7,6 +7,10 @@ class ClinicalCasesController < ApplicationController
   def index
     page = params[:page]
     @cases = ClinicalCase.paginate(page: page).order(id: :desc)
+    # El jugador solo ve casos publicados (los suyos, en cualquier estado, los
+    # ve en /users/me/contributions). El admin ve todo y puede filtrar por status.
+    @cases = @cases.where(status: :published) unless @current_user.admin?
+    @cases = @cases.where(status: params[:status]) if @current_user.admin? && params[:status].present?
     if params[:category_id]
       @cases = @cases.where(category_id: params[:category_id])
     end
@@ -18,6 +22,10 @@ class ClinicalCasesController < ApplicationController
   end
 
   def show
+    unless visible_to_current_user?(@clinical_case)
+      return render json: { error: "Caso no encontrado" }, status: :not_found
+    end
+
     render json: @clinical_case, include: { questions: { include: :answers } }
   end
 
@@ -53,6 +61,13 @@ class ClinicalCasesController < ApplicationController
   private
   def set_clinical_case
     @clinical_case = ClinicalCase.find(params[:id])
+  end
+
+  # El admin ve cualquier caso; el jugador solo los publicados o los suyos.
+  def visible_to_current_user?(clinical_case)
+    return true if @current_user.admin?
+
+    clinical_case.status == "published" || clinical_case.user_id == @current_user.id
   end
 
   def clinical_case_params

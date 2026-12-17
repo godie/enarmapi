@@ -194,6 +194,83 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal original_name, @existing_clinical_case.name # Changed from title
   end
 
+  # --- Player visibility (solo published; el admin ve todo y filtra por status) ---
+  test "player index only returns published cases" do
+    player = users(:user_one)
+    published = ClinicalCase.create!(name: "Pub", category: @category, status: :published)
+    ClinicalCase.create!(name: "Pend", category: @category, status: :pending)
+    ClinicalCase.create!(name: "Rej", category: @category, status: :rejected)
+
+    get clinical_cases_url, headers: admin_auth_headers(player), as: :json
+    assert_response :success
+
+    names = JSON.parse(response.body)["clinical_cases"].map { |c| c["name"] }
+    assert_includes names, published.name
+    assert_not_includes names, "Pend"
+    assert_not_includes names, "Rej"
+  end
+
+  test "player index does not leak another user's pending case" do
+    other = User.create!(email: "other-#{SecureRandom.hex(3)}@example.com", password: "password123", username: "other#{SecureRandom.hex(3)}")
+    ClinicalCase.create!(name: "OtroPendiente", category: @category, status: :pending, user_id: other.id)
+
+    get clinical_cases_url, headers: admin_auth_headers(users(:user_one)), as: :json
+    assert_response :success
+
+    names = JSON.parse(response.body)["clinical_cases"].map { |c| c["name"] }
+    assert_not_includes names, "OtroPendiente"
+  end
+
+  test "player can see their own pending case by id" do
+    player = users(:user_one)
+    own_pending = ClinicalCase.create!(name: "MioPend", category: @category, status: :pending, user_id: player.id)
+
+    get clinical_case_url(own_pending), headers: admin_auth_headers(player), as: :json
+    assert_response :success
+    assert_equal "MioPend", JSON.parse(response.body)["name"]
+  end
+
+  test "player cannot see another user's pending case by id" do
+    other = User.create!(email: "other2-#{SecureRandom.hex(3)}@example.com", password: "password123", username: "other2#{SecureRandom.hex(3)}")
+    other_pending = ClinicalCase.create!(name: "AjenoPend", category: @category, status: :pending, user_id: other.id)
+
+    get clinical_case_url(other_pending), headers: admin_auth_headers(users(:user_one)), as: :json
+    assert_response :not_found
+  end
+
+  test "player practice by category only returns published cases" do
+    published = ClinicalCase.create!(name: "PubCat", category: @category, status: :published)
+    ClinicalCase.create!(name: "PendCat", category: @category, status: :pending)
+
+    get "#{clinical_cases_url}?category_id=#{@category.id}", headers: admin_auth_headers(users(:user_one)), as: :json
+    assert_response :success
+
+    names = JSON.parse(response.body)["clinical_cases"].map { |c| c["name"] }
+    assert_includes names, published.name
+    assert_not_includes names, "PendCat"
+  end
+
+  test "admin index can filter by status" do
+    ClinicalCase.create!(name: "AdminPend", category: @category, status: :pending)
+    ClinicalCase.create!(name: "AdminPub", category: @category, status: :published)
+
+    get "#{clinical_cases_url}?status=pending", headers: @auth_headers, as: :json
+    assert_response :success
+
+    statuses = JSON.parse(response.body)["clinical_cases"].map { |c| c["status"] }.uniq
+    assert_equal [ "pending" ], statuses
+  end
+
+  test "admin index still returns every status" do
+    ClinicalCase.create!(name: "AdminAllPend", category: @category, status: :pending)
+
+    get clinical_cases_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    statuses = JSON.parse(response.body)["clinical_cases"].map { |c| c["status"] }
+    assert_includes statuses, "pending"
+  end
+
   test "should allow player to create clinical_case and force pending status" do
     player_user = users(:user_one) # Assuming this is a player role (0)
     player_auth_headers = admin_auth_headers(player_user) # reusing helper for player token
