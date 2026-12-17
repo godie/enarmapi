@@ -36,7 +36,7 @@ Rails.application.routes.draw do
   # Recuperacion de contrasena (sin auth: el usuario no puede iniciar sesion)
   post "users/password/forgot", to: "password_resets#create"
   post "users/password/reset", to: "password_resets#update"
-  get "users/password/reset/validate", to: "password_resets#validate"
+  post "users/password/reset/validate", to: "password_resets#validate"
   # Ruta nombrada para el link del correo
   get "reset-password", to: "redirects#reset_password", as: :reset_password
 

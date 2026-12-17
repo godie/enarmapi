@@ -71,7 +71,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
   test "validates a token" do
     raw_token = PasswordResetToken.issue_for(@user)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal true, json_response["valid"]
   end
@@ -80,7 +80,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     raw_token = PasswordResetToken.issue_for(@user)
     PasswordResetToken.consume(raw_token)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
   end
@@ -90,8 +90,15 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     token_record.update!(used_at: Time.current)
 
-    get "/users/password/reset/validate", params: { token: token_record.token_digest }
+    post "/users/password/reset/validate", params: { token: token_record.token_digest }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
+  end
+
+  test "does not expose validate over GET" do
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    get "/users/password/reset/validate", params: { token: raw_token }
+    assert_response :not_found
   end
 end
