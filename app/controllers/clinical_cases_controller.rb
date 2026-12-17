@@ -70,7 +70,12 @@ class ClinicalCasesController < ApplicationController
     @clinical_case.status = :pending unless @current_user.admin?
 
     if @clinical_case.save
-      render json: clinical_case_json(@clinical_case), status: :created, location: @clinical_case
+      # Ruta relativa a proposito: `location:` con un modelo genera una URL
+      # ABSOLUTA (url_for) que puede fallar tras guardar si el host no se puede
+      # resolver (p.ej. detras de un proxy), devolviendo 500 con el caso ya
+      # creado. La ruta relativa no depende del host.
+      render json: clinical_case_json(@clinical_case), status: :created,
+             location: clinical_case_path(@clinical_case)
     else
       render json: @clinical_case.errors, status: :unprocessable_entity
     end

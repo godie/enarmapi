@@ -4,6 +4,10 @@ require "test_helper"
 # de especialidades no debe introducir duplicados sobre categorias existentes.
 # Ver enarmapi#191.
 class ParentSeedTest < ActiveSupport::TestCase
+  # Declara las fixtures que usa (no depender de que otra clase las cargue: el
+  # orden de los tests es aleatorio). Ver enarmapi#191/#203.
+  fixtures :categories, :users
+
   PARENT_SEED = Rails.root.join("db/seeds.rb")
 
   test "parent seed does not run demo data in production" do

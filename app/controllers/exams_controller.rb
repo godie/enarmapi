@@ -38,7 +38,10 @@ class ExamsController < ApplicationController
     @exam = Exam.new(exam_params)
 
     if @exam.save
-      render json: @exam, status: :created, location: @exam, include: { exam_questions: { include: :question } }
+      # Ruta relativa: `location:` con un modelo genera una URL absoluta que
+      # puede fallar tras guardar (ver clinical_cases_controller#create).
+      render json: @exam, status: :created, location: exam_path(@exam),
+             include: { exam_questions: { include: :question } }
     else
       render json: @exam.errors, status: :unprocessable_entity
     end
