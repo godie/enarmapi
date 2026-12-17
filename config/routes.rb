@@ -29,6 +29,9 @@ Rails.application.routes.draw do
       post "facebook_login"
       get "me/stats", to: "users#stats"
       get "me/contributions", to: "users#contributions"
+      post "me/password", to: "users#change_password"
+      patch "me/username", to: "users#change_username"
+      put "me/username", to: "users#change_username"
     end
     resources :achievements, only: [ :index ], controller: "users/achievements"
   end

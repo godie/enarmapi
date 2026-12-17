@@ -1,5 +1,10 @@
 class User < ApplicationRecord
   VALID_EMAIL_REGEX = /\A[\w+\-.]+@[a-z\d\-]+(\.[a-z\d\-]+)*\.[a-z]+\z/i
+  # Formato del username: 3-30 caracteres, letras/numeros/_ y . Se exige solo al
+  # cambiarlo (no a las cuentas existentes). Ver enarmapi#200.
+  USERNAME_REGEX = /\A[a-zA-Z0-9_.]{3,30}\z/
+  # Dias entre cambios de username.
+  USERNAME_CHANGE_COOLDOWN = 30.days
 
   has_secure_password validations: false
 
@@ -37,6 +42,19 @@ class User < ApplicationRecord
 
   def email_verified?
     email_verified_at.present?
+  end
+
+  # --- Cambio de username: una vez cada 30 dias (ver enarmapi#200) ---
+  # Fecha en que se puede volver a cambiar (nil = ya se puede / nunca cambio).
+  def username_changeable_at
+    return nil unless username_changed_at
+
+    username_changed_at + USERNAME_CHANGE_COOLDOWN
+  end
+
+  def username_changeable?(now = Time.current)
+    next_change = username_changeable_at
+    next_change.nil? || next_change <= now
   end
 
   # Métodos de estadísticas
