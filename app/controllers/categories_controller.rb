@@ -17,7 +17,9 @@ class CategoriesController < ApplicationController
   def create
     @category = Category.new(category_params)
     if @category.save
-     render json: @category, status: :created, location: @category
+     # category_path (relativa) en vez del modelo: la absoluta puede fallar tras
+     # guardar (ver clinical_cases_controller#create).
+     render json: @category, status: :created, location: category_path(@category)
     else
       render json: @category.errors, status: :unprocessable_entity
     end
@@ -31,7 +33,7 @@ class CategoriesController < ApplicationController
   # PATCH/PUT /categories/1
   def update
      if @category.update(category_params)
-      render json: @category, status: :ok, location: @category
+      render json: @category, status: :ok, location: category_path(@category)
      else
       render json: @category.errors, status: :unprocessable_entity
      end

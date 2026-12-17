@@ -44,7 +44,10 @@ class QuestionsController < ApplicationController
     @question = Question.new(question_params)
 
     if @question.save
-      render json: @question, status: :created, location: question_url(@question), include: [ :answers, :category, :clinical_case ]
+      # question_path (relativa) en vez de question_url: la absoluta puede
+      # fallar tras guardar (ver clinical_cases_controller#create).
+      render json: @question, status: :created, location: question_path(@question),
+             include: [ :answers, :category, :clinical_case ]
     else
       render json: @question.errors, status: :unprocessable_entity
     end
