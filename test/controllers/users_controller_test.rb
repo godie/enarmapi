@@ -104,6 +104,25 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil user.google_id, "POST /users must not set google_id"
   end
 
+  test "should ignore email_verified_at on create and update" do
+    attrs = @valid_user_attrs.merge(email_verified_at: Time.current)
+
+    assert_difference("User.count") do
+      post users_url, params: { user: attrs }, as: :json
+    end
+
+    assert_response :created
+    user = User.find_by(email: @valid_user_attrs[:email])
+    assert_not user.email_verified?, "POST /users must not set email_verified_at"
+
+    patch user_url(user),
+          params: { user: { name: "Self Verified", email_verified_at: Time.current } },
+          headers: player_auth_headers(user), as: :json
+
+    assert_response :success
+    assert_not user.reload.email_verified?, "PATCH /users/:id must not set email_verified_at"
+  end
+
   test "should not update user with social provider ids" do
     user_to_update = User.create!(username: "socialids", email: "socialids@example.com", password: "password")
 
@@ -349,8 +368,13 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal original_email, user_to_update.email # Ensure email was not changed
   end
 
-  test "should login existing user with facebook and link facebook_id" do
-    user = User.create!(username: "fbuser", email: "fbuser@example.com", password: "password123")
+  test "should login existing verified user with facebook and link facebook_id" do
+    user = User.create!(
+      username: "fbuser",
+      email: "fbuser@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
 
     stub_facebook_verification("fb_123", email: user.email, name: "FB User")
 
@@ -363,6 +387,51 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal user.email, response_json["email"]
     assert response_json["token"].present?
     assert_equal "fb_123", user.reload.facebook_id
+  end
+
+  test "should reject facebook auto-linking when matching unverified email account" do
+    user = User.create!(username: "fbunverified", email: "fbunverified@example.com", password: "password123")
+
+    stub_facebook_verification("fb_unverified_1", email: user.email, name: "FB User")
+
+    post facebook_login_users_url,
+         params: { facebook_access_token: "fb_token_unverified" },
+         as: :json
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token for an unverified account"
+    assert_nil user.reload.facebook_id
+  end
+
+  test "should scope unverified facebook login strictly to facebook_id" do
+    stub_facebook_verification(
+      "fb_no_email_1",
+      email: "fb_no_email_1@facebook.local",
+      name: "FB Sin Correo",
+      email_verified: false
+    )
+
+    assert_difference("User.count", 1) do
+      post facebook_login_users_url,
+           params: { facebook_access_token: "fb_token_no_email" },
+           as: :json
+    end
+
+    assert_response :created
+    created_user = User.find_by(facebook_id: "fb_no_email_1")
+    assert_not_nil created_user
+    assert_not created_user.email_verified?
+
+    assert_no_difference("User.count") do
+      post facebook_login_users_url,
+           params: { facebook_access_token: "fb_token_no_email" },
+           as: :json
+    end
+
+    assert_response :ok
+    assert_equal created_user.id, JSON.parse(response.body)["id"]
   end
 
   test "should create user with facebook login when user does not exist" do
@@ -378,7 +447,9 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     response_json = JSON.parse(response.body)
     assert_equal "newfb@example.com", response_json["email"]
     assert response_json["token"].present?
-    assert_equal "fb_new_1", User.find_by(email: "newfb@example.com")&.facebook_id
+    created_user = User.find_by(email: "newfb@example.com")
+    assert_equal "fb_new_1", created_user&.facebook_id
+    assert created_user&.email_verified?
   end
 
   test "should reject facebook login without token" do
@@ -411,11 +482,18 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     response_json = JSON.parse(response.body)
     assert_equal "newgoogle@example.com", response_json["email"]
     assert response_json["token"].present?
-    assert_equal "google_new_1", User.find_by(email: "newgoogle@example.com")&.google_id
+    created_user = User.find_by(email: "newgoogle@example.com")
+    assert_equal "google_new_1", created_user&.google_id
+    assert created_user&.email_verified?
   end
 
-  test "should link google_id to existing user on google login" do
-    user = User.create!(username: "guser", email: "guser@example.com", password: "password123")
+  test "should link google_id to existing verified user on google login" do
+    user = User.create!(
+      username: "guser",
+      email: "guser@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
 
     stub_google_verification("google_123", email: user.email, name: "G User")
 
@@ -425,6 +503,42 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :ok
     assert_equal "google_123", user.reload.google_id
+  end
+
+  test "should reject google auto-linking when matching unverified email account" do
+    user = User.create!(username: "gunverified", email: "gunverified@example.com", password: "password123")
+
+    stub_google_verification("google_unverified_1", email: "GUnverified@Example.com", name: "G User")
+
+    post google_login_users_url,
+         params: { google_id_token: "google_token_unverified" },
+         as: :json
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token for an unverified account"
+    assert_nil user.reload.google_id
+  end
+
+  test "should login existing google user by google_id even when email_verified_at is blank" do
+    user = User.create!(
+      username: "legacygoogle",
+      email: "legacygoogle@example.com",
+      password: "password123",
+      google_id: "google_legacy_1"
+    )
+
+    stub_google_verification("google_legacy_1", email: user.email, name: "Legacy Google")
+
+    post google_login_users_url,
+         params: { google_id_token: "google_token_legacy" },
+         as: :json
+
+    assert_response :ok
+    response_json = JSON.parse(response.body)
+    assert_equal user.id, response_json["id"]
+    assert response_json["token"].present?
   end
 
   test "GET me/stats includes progress by specialty" do
@@ -491,24 +605,24 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
 
   private
 
-  def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook")
+  def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook", email_verified: true)
     service = mock("facebook_service")
     service.stubs(:verify).returns(
       facebook_id: facebook_id,
       email: email,
       name: name,
-      email_verified: true
+      email_verified: email_verified
     )
     Auth::FacebookTokenVerificationService.stubs(:new).returns(service)
   end
 
-  def stub_google_verification(google_id, email:, name: "Usuario Google")
+  def stub_google_verification(google_id, email:, name: "Usuario Google", email_verified: true)
     service = mock("google_service")
     service.stubs(:verify).returns(
       google_id: google_id,
       email: email,
       name: name,
-      email_verified: true
+      email_verified: email_verified
     )
     Auth::GoogleIdTokenVerificationService.stubs(:new).returns(service)
   end

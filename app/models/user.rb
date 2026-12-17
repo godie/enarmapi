@@ -33,6 +33,12 @@ class User < ApplicationRecord
   validates :google_id, uniqueness: true, allow_nil: true
   validates :password, length: { minimum: 6 }, confirmation: true, if: -> { password.present? }
 
+  before_save :reset_email_verification, if: -> { persisted? && will_save_change_to_email? && !will_save_change_to_email_verified_at? }
+
+  def email_verified?
+    email_verified_at.present?
+  end
+
   # Métodos de estadísticas
   def stats
     {
@@ -117,5 +123,11 @@ class User < ApplicationRecord
       .joins(clinical_case: :category)
       .group("categories.name")
       .count
+  end
+
+  private
+
+  def reset_email_verification
+    self.email_verified_at = nil
   end
 end

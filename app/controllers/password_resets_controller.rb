@@ -32,6 +32,7 @@ class PasswordResetsController < ApplicationController
     user = record.user
     user.password = params[:password]
     user.password_confirmation = params[:password_confirmation]
+    user.email_verified_at ||= Time.current
 
     if user.save
       render json: { message: "Tu contraseña fue actualizada. Ya puedes iniciar sesión." }

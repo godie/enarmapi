@@ -186,4 +186,19 @@ class UserTest < ActiveSupport::TestCase
     assert user_with_nil_name.save
     assert_nil user_with_nil_name.reload.name
   end
+
+  test "email_verified? reflects email_verified_at presence and resets on email change" do
+    user = User.create!(
+      username: "verify_user_#{SecureRandom.hex(4)}",
+      email: "verify_#{SecureRandom.hex(4)}@example.com",
+      password: "password123"
+    )
+    assert_not user.email_verified?
+
+    user.update!(email_verified_at: Time.current)
+    assert user.reload.email_verified?
+
+    user.update!(email: "changed_#{SecureRandom.hex(4)}@example.com")
+    assert_not user.reload.email_verified?, "Changing email must clear email_verified_at"
+  end
 end

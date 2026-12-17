@@ -235,22 +235,45 @@ class UsersController < ApplicationController
 
   def find_or_create_social_user(user_info, provider_field:)
     provider_id = user_info[provider_field]
-    user = User.find_by(provider_field => provider_id) || User.find_by(email: user_info[:email])
+    user = User.find_by(provider_field => provider_id)
 
     if user
-      user.update(provider_field => provider_id) if user[provider_field].blank?
       render json: user_json(user), status: :ok
-    else
-      attributes = { email: user_info[:email], name: user_info[:name], role: :player }
-      attributes[provider_field] = provider_id
-      user = User.new(attributes)
-      user.password = SecureRandom.hex(10)
+      return
+    end
 
-      if user.save
-        render json: user_json(user), status: :created
-      else
-        render json: user.errors, status: :unprocessable_entity
+    if user_info[:email_verified]
+      normalized_email = user_info[:email].to_s.strip.downcase
+      user = User.find_by("lower(email) = ?", normalized_email) if normalized_email.present?
+
+      if user
+        unless user.email_verified?
+          render json: {
+            error: "Ya existe una cuenta con este correo sin verificar. Inicia sesión con tu contraseña o restablece tu contraseña para verificar tu correo."
+          }, status: :conflict
+          return
+        end
+
+        user.update(provider_field => provider_id) if user[provider_field].blank?
+        render json: user_json(user), status: :ok
+        return
       end
+    end
+
+    attributes = {
+      email: user_info[:email],
+      name: user_info[:name],
+      role: :player,
+      provider_field => provider_id
+    }
+    attributes[:email_verified_at] = Time.current if user_info[:email_verified]
+    user = User.new(attributes)
+    user.password = SecureRandom.hex(10)
+
+    if user.save
+      render json: user_json(user), status: :created
+    else
+      render json: user.errors, status: :unprocessable_entity
     end
   end
 end

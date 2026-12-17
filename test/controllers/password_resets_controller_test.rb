@@ -40,6 +40,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     @user.reload
     assert @user.authenticate("nueva123")
+    assert @user.email_verified?, "Resetting password via emailed token should verify email"
   end
 
   test "rejects an invalid token" do
