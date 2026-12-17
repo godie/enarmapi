@@ -80,6 +80,37 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "newSubscriptions counts subscriptions, not users" do
+    Subscription.create!(user: @player, plan: "premium_monthly", status: "active")
+
+    get "/v2/admin/stats", headers: @admin_headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal 1, json["newSubscriptions"]
+    assert_operator json["totalUsers"], :>=, 1
+  end
+
+  test "revenueToday sums the plan amount of subscriptions created today" do
+    Subscription.create!(user: @player, plan: "premium_monthly", status: "active")
+
+    get "/v2/admin/stats", headers: @admin_headers
+    assert_response :success
+
+    expected = StripeService::PLANS["premium_monthly"][:amount_cents] / 100.0
+    assert_equal expected, JSON.parse(response.body)["revenueToday"]
+  end
+
+  test "stats expose real service status" do
+    get "/v2/admin/stats", headers: @admin_headers
+    assert_response :success
+
+    services = JSON.parse(response.body)["services"]
+    assert_not_nil services
+    assert_equal GenerativeAiService.configured?, services["ai"]
+    assert_equal StripeService.configured?, services["stripe"]
+  end
+
   test "admin stats rejects non admin users" do
     get "/v2/admin/stats", headers: @player_headers
     assert_response :forbidden

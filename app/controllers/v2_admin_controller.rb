@@ -4,12 +4,18 @@ class V2AdminController < ApplicationController
   # GET /v2/admin/stats
   def stats
     start_of_day = Date.today.beginning_of_day
+    subscriptions_today = Subscription.where("subscriptions.created_at >= ?", start_of_day)
 
     render json: {
       totalUsers: User.count,
       activeUsersToday: active_users_today(start_of_day),
-      newSubscriptions: User.where("created_at >= ?", start_of_day).count,
-      revenueToday: 0.0
+      newSubscriptions: subscriptions_today.count,
+      revenueToday: revenue_today(subscriptions_today),
+      # Estado real de los servicios (no lo que muestre el front a mano).
+      services: {
+        ai: GenerativeAiService.configured?,
+        stripe: StripeService.configured?
+      }
     }
   end
 
@@ -71,6 +77,12 @@ class V2AdminController < ApplicationController
 
     card.update!(status: status)
     render json: { id: card.id, status: card.status }
+  end
+
+  # La tabla subscriptions no guarda importe; se toma del plan en StripeService.
+  # Es una estimacion: lo suscrito hoy, no un cobro conciliado de Stripe.
+  def revenue_today(subscriptions_today)
+    subscriptions_today.sum { |s| StripeService.plan_amount(s.plan) }.round(2)
   end
 
   # No hay columna de ultimo login; "activo hoy" = respondio algo hoy.

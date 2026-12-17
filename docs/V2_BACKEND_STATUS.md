@@ -24,7 +24,7 @@ Todo endpoint V2 nuevo vive bajo `/v2/`. Rutas implementadas:
 | Endpoint | Controlador | Estado |
 |----------|-------------|--------|
 | `GET /v2/users/:id/public-profile` | `V2UsersController#public_profile` | ✅ stats + logros del usuario |
-| `GET /v2/admin/stats` | `V2AdminController#stats` | ✅ contadores globales (admin) |
+| `GET /v2/admin/stats` | `V2AdminController#stats` | ✅ contadores globales (admin); `newSubscriptions` cuenta suscripciones, `revenueToday` suma el precio del plan, `services` reporta si IA/Stripe están configurados |
 | `POST /v2/payments/create-checkout-session` | `V2PaymentsController#create_checkout_session` | ✅ Stripe (MXN) |
 | `POST /v2/payments/webhook` | `V2PaymentsController#webhook` | ✅ eventos de Stripe |
 
