@@ -8,23 +8,15 @@ module Users
 
     # GET /users/:user_id/achievements
     def index
-      @achievements = @user.achievements.includes(:user_achievements)
+      user_achievements = @user.user_achievements.includes(:achievement)
 
-      render json: @achievements.as_json(
-        except: [ :created_at, :updated_at, :criteria ],
-        include: {
-          user_achievements: {
-            only: [ :achieved_at, :progress ]
-          }
-        }
-      ).map do |achievement_json|
-        user_achievement_info = achievement_json.delete("user_achievements").first
-        if user_achievement_info
-          achievement_json["achieved_at"] = user_achievement_info["achieved_at"]
-          achievement_json["progress"] = user_achievement_info["progress"]
-        end
-        achievement_json
+      payload = user_achievements.map do |user_achievement|
+        user_achievement.achievement
+          .as_json(except: [ :created_at, :updated_at, :criteria ])
+          .merge(user_achievement.as_json(only: [ :achieved_at, :progress ]))
       end
+
+      render json: payload
     end
 
     private

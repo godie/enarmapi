@@ -45,33 +45,63 @@ module Players
     end
 
     test "should get index for authenticated player and list their achievements" do
-      assert User.find_by(id: @player.id), "User with ID #{@player.id} not found in DB before GET request."
-      assert UserAchievement.find_by(user_id: @player.id, achievement_id: @achievement1.id), "UserAchievement link not found in DB for user #{@player.id} and achievement #{@achievement1.id} before GET."
+      user_achievement = UserAchievement.find_by!(user_id: @player.id, achievement_id: @achievement1.id)
 
       get player_achievements_url(player_id: @player.id), headers: @player_headers, as: :json
       assert_response :success, "Response was not success. Body: #{response.body}"
 
       response_json = JSON.parse(response.body)
       assert_kind_of Array, response_json
+      assert_equal 1, response_json.size
 
-      if response_json.any?
-        ach_json = response_json.first
-        assert ach_json.key?("id")
-        assert ach_json.key?("name")
-        assert ach_json.key?("description")
-        assert ach_json.key?("icon_url")
-        assert ach_json.key?("points")
-        if ach_json.key?("achieved_at")
-          assert_nothing_raised { Time.iso8601(ach_json["achieved_at"]) } if ach_json["achieved_at"]
-        end
-        if ach_json.key?("progress")
-          assert_kind_of Hash, ach_json["progress"] if ach_json["progress"].present?
-        end
+      ach_json = response_json.first
+      assert_equal @achievement1.id, ach_json["id"]
+      assert_equal @achievement1.name, ach_json["name"]
+      assert_equal @achievement1.description, ach_json["description"]
+      assert_equal @achievement1.icon_url, ach_json["icon_url"]
+      assert_equal @achievement1.points, ach_json["points"]
+      assert_equal user_achievement.achieved_at.as_json, ach_json["achieved_at"]
+      assert_equal user_achievement.progress, ach_json["progress"]
 
-        assert_not ach_json.key?("criteria")
-        assert_not ach_json.key?("created_at")
-        assert_not ach_json.key?("updated_at")
-      end
+      assert_not ach_json.key?("criteria")
+      assert_not ach_json.key?("created_at")
+      assert_not ach_json.key?("updated_at")
+    end
+
+    test "should return requested user's own achieved_at and progress when two users earned the same achievement" do
+      player_ua = UserAchievement.find_by!(user_id: @player.id, achievement_id: @achievement1.id)
+      player_ua.update!(
+        achieved_at: Time.zone.parse("2025-01-10T12:00:00Z"),
+        progress: { "status" => "completed", "exams" => 1 }
+      )
+      player_ua.reload
+
+      UserAchievement.where(user: @other_player).destroy_all
+      other_ua = UserAchievement.create!(
+        user: @other_player,
+        achievement: @achievement1,
+        achieved_at: Time.zone.parse("2025-02-20T15:30:00Z"),
+        progress: { "status" => "verified", "exams" => 3 }
+      )
+      other_ua.reload
+
+      get user_achievements_url(user_id: @other_player.id), headers: @other_player_headers, as: :json
+      assert_response :success, "Response was not success. Body: #{response.body}"
+
+      other_response = JSON.parse(response.body)
+      assert_equal 1, other_response.size
+      assert_equal @achievement1.id, other_response.first["id"]
+      assert_equal other_ua.achieved_at.as_json, other_response.first["achieved_at"]
+      assert_equal({ "status" => "verified", "exams" => 3 }, other_response.first["progress"])
+
+      get user_achievements_url(user_id: @player.id), headers: @player_headers, as: :json
+      assert_response :success, "Response was not success. Body: #{response.body}"
+
+      player_response = JSON.parse(response.body)
+      assert_equal 1, player_response.size
+      assert_equal @achievement1.id, player_response.first["id"]
+      assert_equal player_ua.achieved_at.as_json, player_response.first["achieved_at"]
+      assert_equal({ "status" => "completed", "exams" => 1 }, player_response.first["progress"])
     end
 
     test "should allow authenticated admin to view another user's achievements" do
@@ -80,6 +110,8 @@ module Players
 
       response_json = JSON.parse(response.body)
       assert_kind_of Array, response_json
+      assert_equal 1, response_json.size
+      assert_equal @achievement1.id, response_json.first["id"]
     end
 
     test "should return 404 when querying by facebook_id instead of numeric id" do
