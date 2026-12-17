@@ -53,7 +53,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     get users_url, headers: @auth_headers, as: :json
     assert_response :success
     response_json = JSON.parse(response.body)
-    assert_not_empty response_json, "Response should not be empty"
+    assert_not_empty response_json["users"], "Response should not be empty"
     # Add more assertions if needed, e.g., checking for specific user fields
   end
 
@@ -61,7 +61,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     get users_url, headers: @auth_headers, as: :json
     assert_response :success
 
-    JSON.parse(response.body).each do |user|
+    JSON.parse(response.body)["users"].each do |user|
       assert_not user.key?("password_digest"), "GET /users leaked password_digest"
       assert_not user.key?("facebook_id"), "GET /users leaked facebook_id"
       assert_not user.key?("google_id"), "GET /users leaked google_id"
@@ -193,6 +193,70 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     preferences = user_to_update.reload.preferences
     assert_equal 2026, preferences["exam_year"]
     assert_not preferences.key?("is_admin"), "unknown keys must not be stored"
+  end
+
+  test "admin can create a user with the role sent" do
+    post users_url,
+        params: { user: @valid_user_attrs.merge(role: "admin") },
+        headers: @auth_headers, as: :json
+
+    assert_response :created
+    assert_equal "admin", User.find_by(email: @valid_user_attrs[:email]).role
+  end
+
+  test "a player cannot self-assign a role when creating" do
+    player = users(:player_one)
+
+    post users_url,
+        params: { user: @valid_user_attrs.merge(role: "admin") },
+        headers: player_auth_headers(player), as: :json
+
+    assert_response :created
+    assert_equal "player", User.find_by(email: @valid_user_attrs[:email]).role
+  end
+
+  test "anonymous create ignores the role" do
+    post users_url,
+        params: { user: @valid_user_attrs.merge(role: "admin") },
+        as: :json
+
+    assert_response :created
+    assert_equal "player", User.find_by(email: @valid_user_attrs[:email]).role
+  end
+
+  test "index is paginated" do
+    get "#{users_url}?page=1", headers: @auth_headers, as: :json
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_not_nil json["current_page"]
+    assert_not_nil json["per_page"]
+    assert_not_nil json["total_entries"]
+    assert_kind_of Array, json["users"]
+  end
+
+  test "index paginates with per_page" do
+    get "#{users_url}?page=1&per_page=2", headers: @auth_headers, as: :json
+    assert_response :success
+    page1 = JSON.parse(response.body)
+    assert_equal 2, page1["users"].size
+    assert_operator page1["total_entries"], :>, 2
+
+    get "#{users_url}?page=2&per_page=2", headers: @auth_headers, as: :json
+    page2 = JSON.parse(response.body)
+    assert_equal 2, page2["users"].size
+
+    assert_empty (page1["users"].map { |u| u["id"] } & page2["users"].map { |u| u["id"] }),
+                 "pages must not overlap"
+  end
+
+  test "index can search by name, email or username" do
+    get "#{users_url}?q=#{users(:user_one).email}", headers: @auth_headers, as: :json
+    assert_response :success
+
+    users_json = JSON.parse(response.body)["users"]
+    assert_equal 1, users_json.size
+    assert_equal users(:user_one).email, users_json.first["email"]
   end
 
   test "should show user when authenticated" do
