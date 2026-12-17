@@ -117,6 +117,20 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil user_to_update.google_id, "PUT /users/:id must not set google_id"
   end
 
+  test "should update user whose stored preferences are a JSON string" do
+    user_to_update = User.create!(username: "prefsstr", email: "prefsstr@example.com", password: "password")
+    user_to_update.update_column(:preferences, '{"theme":"dark"}')
+
+    put user_url(user_to_update),
+        params: { user: { preferences: { exam_year: 2026 } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    user_to_update.reload
+    assert_equal 2026, user_to_update.preferences["exam_year"]
+    assert_equal "dark", user_to_update.preferences["theme"], "legacy string keys must survive the merge"
+  end
+
   test "should persist preferences sent as an object" do
     user_to_update = User.create!(username: "prefs", email: "prefs@example.com", password: "password")
 

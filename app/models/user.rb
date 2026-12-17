@@ -93,6 +93,16 @@ class User < ApplicationRecord
     user_answers.find_by(question: question)
   end
 
+  # preferences puede estar guardado como Hash, o como String JSON en filas
+  # viejas (bug de strong params de #161). Devuelve siempre un Hash.
+  def preferences_hash
+    prefs = preferences
+    prefs = JSON.parse(prefs) if prefs.is_a?(String)
+    prefs.is_a?(Hash) ? prefs : {}
+  rescue JSON::ParserError
+    {}
+  end
+
   def answered_questions
     Question.joins(:user_answers).where(user_answers: { user_id: id })
   end

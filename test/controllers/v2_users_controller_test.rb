@@ -34,6 +34,28 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, json["verified"]
   end
 
+  test "public profile tolerates preferences stored as a JSON string" do
+    @user.update_column(:preferences, '{"specialty":"Cardiología","avatar":"pic.png"}')
+
+    get "/v2/users/#{@user.id}/public-profile", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal "Cardiología", json["specialty"]
+    assert_equal "pic.png", json["avatar"]
+  end
+
+  test "public profile tolerates preferences stored as a non-hash scalar" do
+    @user.update_column(:preferences, "no-json-at-all")
+
+    get "/v2/users/#{@user.id}/public-profile", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_nil json["specialty"]
+    assert_nil json["avatar"]
+  end
+
   test "public profile requires authentication" do
     get "/v2/users/#{@user.id}/public-profile"
     assert_response :unauthorized
