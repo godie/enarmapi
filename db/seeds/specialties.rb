@@ -4,8 +4,8 @@
 # Las especialidades casi no cambian, asi que viven en los seeds: se crean una
 # vez con find_or_create_by! (idempotente) y no se tocan despues.
 #
-# IMPORTANTE: la lista debe estar CONFIRMADA antes de correr db:seed en
-# produccion.
+# Se carga con la tarea explicita `bin/rails db:seed:specialties` (NO con
+# db/seeds.rb en produccion). Ver enarmapi#191.
 #
 # Nota: el modelo Category normaliza el nombre con titleize al guardar, asi
 # que se busca con el mismo criterio para que el seed sea idempotente (el
@@ -18,7 +18,7 @@ module MedicalSpecialties
     { name: "Medicina Familiar", description: "Atencion primaria integral y continua del individuo y su familia" },
     { name: "Medicina Interna", description: "Atencion integral del adulto con patologias medicas complejas" },
     { name: "Pediatría", description: "Atencion medica integral desde el recien nacido hasta la adolescencia" },
-    { name: "Ginecología y Obstetricia", description: "Salud reproductiva, embarazo, parto y patologia ginecológica medico-quirurgica" },
+    { name: "Ginecología y Obstetricia", description: "Salud reproductiva, embarazo, parto y patologia ginecólogica medico-quirurgica" },
     { name: "Cirugía General", description: "Manejo quirurgico de patologias abdominales, de urgencia, cuello y tejidos blandos" },
     { name: "Anestesiología", description: "Manejo perioperatorio, anestesia clinica, reanimacion y medicina del dolor" },
     { name: "Oftalmología", description: "Diagnostico y microcirugia de las enfermedades oculares y de la via visual" },
@@ -46,12 +46,65 @@ module MedicalSpecialties
     { name: "Calidad de la Atención Clínica", description: "Seguridad del paciente, gestion clinica y mejora continua en instituciones de salud" }
   ].freeze
 
-  # Crea las especialidades que faltan. Es idempotente: correrlo varias veces
-  # no crea duplicados ni pisa la descripcion de las que ya existen.
+  # Categorias legadas (nombres viejos que ya viven en la base de produccion) ->
+  # nombre canonico actual. Se RENOMBRA la fila legada conservando el id (y por
+  # tanto sus casos clinicos, preguntas, examenes y flashcards); no se reasigna
+  # nada.
+  #
+  # El mapeo es explicito a proposito: bajo la collation utf8mb4_unicode_ci
+  # "Pediatria" y "Pediatría" cuentan como iguales, asi que buscar solo el
+  # nombre canonico encontraria la fila legada sin corregir la grafia.
+  LEGACY_RENAMES = [
+    { from: "General",   to: "Medicina General" },
+    { from: "Pediatria", to: "Pediatría" },
+    { from: "Urgencias", to: "Medicina de Urgencias" }
+  ].freeze
+
+  # Se lanza si al renombrar encontramos el legado y el destino como filas
+  # distintas: renombrar dejaria duplicados silenciosos, asi que se aborta.
+  class LegacyCollisionError < StandardError; end
+
+  # Crea/renombra de forma idempotente. Todo en una transaccion: si hay una
+  # colision, no se aplica nada.
   def self.seed!
+    ActiveRecord::Base.transaction do
+      rename_legacy!
+      create_missing!
+    end
+  end
+
+  # Renombra las filas legadas conservando el id. Distingue el caso "mismo id"
+  # (ya renombrada / unica fila) de la colision real (dos filas distintas).
+  def self.rename_legacy!
+    LEGACY_RENAMES.each do |mapping|
+      legacy = mapping[:from].strip.titleize
+      canonical = mapping[:to].strip.titleize
+
+      # Con collation ci, un solo termino puede hacer match con ambos nombres
+      # (p.ej. Pediatría/Pediatria); se consultan juntos y deduplicados.
+      rows = Category.where(name: [ legacy, canonical ]).to_a
+      next if rows.empty?
+
+      if rows.size > 1
+        raise LegacyCollisionError,
+              "Colision al renombrar '#{legacy}' -> '#{canonical}': existen " \
+              "#{rows.map { |c| "##{c.id}:#{c.name}" }.join(', ')}. " \
+              "Resuelvelo a mano (deja solo una) antes de correr el seed."
+      end
+
+      row = rows.first
+      # Si ya tiene el nombre canonico (o la unica fila es el destino), nada que hacer.
+      next if row.name == canonical
+
+      previous = row.name
+      row.update!(name: canonical)
+      puts "Renombrada categoria ##{row.id}: '#{previous}' -> '#{row.name}' (id conservado)."
+    end
+  end
+
+  # Crea las que faltan. Idempotente: no duplica ni pisa descripciones existentes.
+  def self.create_missing!
     LIST.each do |specialty|
-      # El modelo normaliza con titleize al guardar: se busca con el mismo
-      # criterio para no duplicar por diferencias de mayusculas.
       name = specialty[:name].strip.titleize
       Category.find_or_create_by!(name: name) do |category|
         category.description = specialty[:description]

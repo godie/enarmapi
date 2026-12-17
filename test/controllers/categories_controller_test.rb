@@ -278,4 +278,33 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     get category_url(@category_one), headers: @auth_headers, as: :json
     assert_response :success
   end
+
+  # El chequeo de current_password va ANTES de buscar el id: con un id
+  # inexistente y sin contrasena responde 401, no 404.
+  test "update on unknown id without current_password is 401, not 404" do
+    patch category_url(999999), params: { category: { name: "X" } }, headers: @auth_headers, as: :json
+    assert_response :unauthorized
+  end
+
+  test "delete on unknown id without current_password is 401, not 404" do
+    delete category_url(999999), headers: @auth_headers, as: :json
+    assert_response :unauthorized
+  end
+
+  test "update on unknown id with the correct current_password is 404" do
+    patch category_url(999999), params: { category: { name: "X" }, current_password: "password" }, headers: @auth_headers, as: :json
+    assert_response :not_found
+  end
+
+  # Un current_password con forma rara (hash) no debe reventar con 500.
+  test "a non-string current_password is rejected with 400" do
+    patch category_url(@category_one), params: { category: { name: "X" }, current_password: { a: "b" } }, headers: @auth_headers, as: :json
+    assert_response :bad_request
+    assert_equal @category_one.name, @category_one.reload.name
+  end
+
+  test "a nested non-string current_password is rejected with 400" do
+    post categories_url, params: { category: { name: "X", current_password: { a: "b" } } }, headers: @auth_headers, as: :json
+    assert_response :bad_request
+  end
 end
