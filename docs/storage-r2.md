@@ -101,22 +101,42 @@ el servicio donde vive en `service_name` (= `local`), y seguirá leyendo del
 disco efímero aunque el archivo esté en R2. Además, **perder el disco de
 origen** (un redeploy) antes de migrar significa perder los archivos.
 
-Hacer esto **antes** de habilitar R2 y **antes** de perder el disco:
+El orden importa. El endpoint actual (`POST /clinical_cases/:id/image`, íconos
+de logro) escribe en el **servicio por defecto**: si se resube antes de activar
+R2, vuelve a escribir en el disco efímero, no en el bucket.
 
-- **Opción simple (recomendada): volver a subir cada imagen** por la API
-  (`POST /clinical_cases/:id/image`, íconos de logro). Active Storage crea un
-  blob nuevo con `service_name = cloudflare` y borra el viejo. Es lo que
-  menos riesgo tiene.
-- **Opción con copia (avanzada, requiere verificación)**: para cada blob
-  `service_name = local`, copiar el objeto al bucket **usando la misma `key`**,
-  descargarlo desde R2 y comparar su checksum con el del blob local
-  (integridad); solo entonces actualizar `service_name` a `cloudflare` en ese
-  blob (por ejemplo `blob.update!(service_name: "cloudflare")`, tras verificar
-  que `ActiveStorage::Blob.services.fetch(:cloudflare)` resuelve). Hacerlo en
-  transacciones pequeñas, con backup de la tabla `active_storage_blobs`.
+### (a) ANTES del redeploy: respaldo / exportación verificada
+
+Con la app todavía en `:local` y **antes de perder el disco**:
+
+1. Hacer un **backup de los bytes** (copia del directorio `storage/` o de los
+   objetos por `key`) **y de las filas** de `active_storage_blobs` y
+   `active_storage_attachments` (volcado/SQL).
+2. Verificar el backup: que cada `key` tenga su archivo y que el checksum
+   coincida. Probar una lectura desde el backup.
+3. **Conservar el backup hasta haber verificado las lecturas** con R2 activo:
+   reemplazar un attachment puede purgar el archivo anterior.
+
+### (b) DESPUÉS de activar R2 (y validar en staging): resubir o copiar
+
+Activar R2 solo tras el smoke test de staging. Recién ahí:
+
+- **Opción simple (recomendada): volver a subir cada imagen** por la api, ahora
+  con R2 como servicio por defecto. Active Storage crea un blob nuevo con
+  `service_name = cloudflare` y borra el viejo. **No borrar el backup hasta
+  verificar las lecturas**: ese reemplazo puede purgar el attachment anterior.
+- **Opción con copia (avanzada, requiere verificación)**: respaldar bytes **y
+  filas** (paso a); para cada blob `service_name = local`, copiar el objeto al
+  bucket **usando la misma `key`**; verificar la copia **por `key`** descargándola
+  desde R2 y comparando el checksum con el del blob local (integridad); cambiar
+  `service_name` a `cloudflare` **solo cuando el entorno de destino pueda
+  resolver `ActiveStorage::Blob.services.fetch(:cloudflare)` y leer el objeto**
+  (p. ej. `blob.update!(service_name: "cloudflare")` después de esa prueba).
+  Hacerlo en transacciones pequeñas.
 
 En ambos casos, **verificar leyendo por la API y siguiendo la redirección**
-antes de dar por migrado un lote, y no borrar el archivo local hasta confirmar.
+antes de dar por migrado un lote. Activar R2 en producción **solo después** de
+validar todo en staging.
 
 ## Notas
 

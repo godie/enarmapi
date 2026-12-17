@@ -9,14 +9,16 @@ local:
 # Cloudflare R2 (compatible con S3). Se usa en produccion solo si las cuatro
 # variables estan definidas (ver docs/storage-r2.md). Sin valores reales aqui:
 # todo sale de ENV.
+<%# Valores normalizados (strip UNA vez) y como strings: el SDK recibe exactamente %>
+<%# este valor, y un bucket "true"/"null" no se reinterpretan como YAML.         %>
+<% require Rails.root.join("config/storage_service_selection").to_s unless defined?(StorageServiceSelection) %>
+<% r2 = StorageServiceSelection.normalized_env %>
 cloudflare:
   service: S3
-  # .to_s.to_json fuerza strings: sin esto, un bucket llamado "true" se
-  # interpreta como booleano y un valor con sintaxis YAML rompe el parseo.
-  access_key_id: <%= ENV["R2_ACCESS_KEY_ID"].to_s.to_json %>
-  secret_access_key: <%= ENV["R2_SECRET_ACCESS_KEY"].to_s.to_json %>
-  bucket: <%= ENV["R2_BUCKET"].to_s.to_json %>
-  endpoint: <%= ENV["R2_ENDPOINT"].to_s.to_json %>
+  access_key_id: <%= r2["R2_ACCESS_KEY_ID"].to_json %>
+  secret_access_key: <%= r2["R2_SECRET_ACCESS_KEY"].to_json %>
+  bucket: <%= r2["R2_BUCKET"].to_json %>
+  endpoint: <%= r2["R2_ENDPOINT"].to_json %>
   # R2 ignora la region pero el SDK la exige; "auto" es el valor de R2.
   region: auto
   # R2 no soporta el estilo de host virtual: hay que forzar el estilo de ruta.

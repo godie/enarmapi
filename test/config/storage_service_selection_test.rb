@@ -1,5 +1,6 @@
 require "test_helper"
 require "open3"
+require "openssl"
 require "active_storage/service/s3_service"
 require Rails.root.join("config/storage_service_selection")
 
@@ -37,24 +38,33 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
     assert_nil StorageServiceSelection.fallback_warning(FULL_ENV),
                "con R2 configurado no debe haber aviso"
   end
-  test "rejects a non-https endpoint" do
-    %w[http://account.r2.cloudflarestorage.com ftp://x not-a-url].each do |endpoint|
+  test "rejects non-https, credentials, params and fragments in the endpoint" do
+    [
+      "http://account.r2.cloudflarestorage.com", "ftp://x", "not-a-url",
+      "https://user:pass@account.r2.cloudflarestorage.com",
+      "https://account.r2.cloudflarestorage.com?x=1",
+      "https://account.r2.cloudflarestorage.com#f"
+    ].each do |endpoint|
       env = FULL_ENV.merge("R2_ENDPOINT" => endpoint)
       assert_equal :local, StorageServiceSelection.for_env(env),
                    "endpoint #{endpoint} no debe seleccionar R2"
       assert_includes StorageServiceSelection.fallback_warning(env), "R2_ENDPOINT"
+      refute_includes StorageServiceSelection.fallback_warning(env), endpoint
     end
   end
-  test "accepts a valid https endpoint" do
-    assert_equal :cloudflare,
-                 StorageServiceSelection.for_env(FULL_ENV.merge("R2_ENDPOINT" => "https://x.r2.cloudflarestorage.com"))
+  test "accepts a valid https endpoint and normalizes whitespace" do
+    env = FULL_ENV.merge("R2_ENDPOINT" => " https://x.r2.cloudflarestorage.com ")
+    assert_equal :cloudflare, StorageServiceSelection.for_env(env)
+    assert_equal "https://x.r2.cloudflarestorage.com",
+                 StorageServiceSelection.normalized_env(env)["R2_ENDPOINT"]
+    assert_nil StorageServiceSelection.fallback_warning(env)
   end
 
-  # ---- arranque real de produccion (entorno allowlist, sin heredar R2/DB) ----
+  # ---- arranque real de produccion (entorno allowlist, sin heredar nada) ----
 
-  # Solo las variables necesarias: no hereda R2_*, DATABASE_URL ni perfiles AWS.
-  def boot_env(extra = {})
-    {
+  # unsetenv_others: no hereda R2_*, DATABASE_URL ni perfiles AWS del padre.
+  def boot_env(extra = {}, parent_r2: false)
+    allowlist = {
       "PATH" => ENV["PATH"],
       "GEM_HOME" => ENV["GEM_HOME"], "GEM_PATH" => ENV["GEM_PATH"],
       "RBENV_VERSION" => ENV["RBENV_VERSION"], "HOME" => ENV["HOME"],
@@ -63,12 +73,17 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
       "DATABASE_HOST" => "127.0.0.1", "DATABASE_PORT" => "13307",
       "DATABASE_USER" => "root", "DATABASE_PASSWORD" => "password",
       "AWS_CONFIG_FILE" => "/dev/null", "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null"
-    }.merge(extra)
+    }
+    # Con parent_r2 se simula que el padre tiene R2 reales: no deben filtrarse.
+    allowlist.merge!(FULL_ENV.transform_values { |v| "PARENT-#{v}" }) if parent_r2
+    # Un valor nil elimina la clave: simula que el padre la tiene pero aca falta.
+    allowlist.merge(extra).compact
   end
   def boot(env)
     output, status = Open3.capture2e(
       env, "bin/rails", "runner",
-      'puts "SERVICE=#{ActiveStorage::Blob.service.name}"', chdir: Rails.root.to_s
+      'puts "SERVICE=#{ActiveStorage::Blob.service.name}"',
+      { unsetenv_others: true, chdir: Rails.root.to_s }
     )
     assert status.success?, "el arranque en produccion fallo:\n#{output}"
     output
@@ -76,19 +91,25 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
   private :boot_env, :boot
 
   test "production boots with cloudflare when R2 is configured" do
-    assert_includes boot(boot_env(FULL_ENV)), "SERVICE=cloudflare"
+    assert_includes boot(boot_env(FULL_ENV, parent_r2: true)), "SERVICE=cloudflare"
   end
   test "production boots with local and warns when R2 is not configured" do
-    output = boot(boot_env("RAILS_LOG_TO_STDOUT" => "1"))
+    output = boot(boot_env({ "RAILS_LOG_TO_STDOUT" => "1" }, parent_r2: true))
     assert_includes output, "SERVICE=local"
     assert_includes output, "R2 no configurado"
+    refute_includes output, "PARENT-"
   end
   test "production boots with local and warns on partial R2 config, naming no values" do
-    partial = FULL_ENV.except("R2_BUCKET").merge("RAILS_LOG_TO_STDOUT" => "1")
-    output = boot(boot_env(partial))
+    partial = FULL_ENV.merge("R2_BUCKET" => nil, "RAILS_LOG_TO_STDOUT" => "1")
+    output = boot(boot_env(partial, parent_r2: true))
     assert_includes output, "SERVICE=local"
     assert_includes output, "R2_BUCKET"
     refute_includes output, "account.r2.cloudflarestorage.com" # nunca valores
+  end
+  test "production boot normalizes surrounding whitespace in R2 values" do
+    env = FULL_ENV.transform_values { |v| " #{v} " }
+    output = boot(boot_env(env, parent_r2: true))
+    assert_includes output, "SERVICE=cloudflare"
   end
 
   # ---- storage.yml ----
@@ -108,7 +129,7 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
       "R2_BUCKET" => "null",
       "R2_ENDPOINT" => "https://account.r2.cloudflarestorage.com"
     }
-    with_storage_env(tricky) do
+    with_env(tricky) do
       cloudflare = storage_config["cloudflare"]
       assert_equal "true", cloudflare["access_key_id"]
       assert_equal "a: b", cloudflare["secret_access_key"]
@@ -122,9 +143,9 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
   end
 
   # ---- transport: el PUT de una imagen no debe llevar doble checksum ----
-  test "R2 PUT keeps Content-MD5 and sends no extra SDK checksum header" do
-    with_storage_env(FULL_ENV.merge("AWS_CONFIG_FILE" => "/dev/null",
-                                   "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null")) do
+  test "R2 PUT keeps the exact Base64 Content-MD5 and sends no extra SDK checksum" do
+    with_env(FULL_ENV.merge("AWS_CONFIG_FILE" => "/dev/null",
+                           "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null")) do
       config = storage_config["cloudflare"].symbolize_keys.except(:service)
       service = ActiveStorage::Service::S3Service.new(**config)
 
@@ -132,10 +153,12 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
         .with { |request| @put_headers = request.headers; true }
         .to_return(status: 200)
 
-      service.upload("key", StringIO.new("contenido"), checksum: Digest::MD5.hexdigest("contenido"))
+      body = "contenido"
+      checksum = OpenSSL::Digest::MD5.base64digest(body)
+      service.upload("key", StringIO.new(body), checksum: checksum)
 
       headers = @put_headers.transform_keys { |k| k.to_s.downcase }
-      assert headers.key?("content-md5"), "Rails debe enviar Content-MD5"
+      assert_equal checksum, headers["content-md5"], "Content-MD5 debe ser el Base64 exacto"
       refute headers.key?("x-amz-checksum-crc32"), "el SDK no debe agregar CRC32"
       refute headers.key?("x-amz-sdk-checksum-algorithm"), "el SDK no debe agregar el algoritmo"
     end
@@ -143,8 +166,9 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
 
   private
 
-  def with_storage_env(env)
-    old = R2_VARS.to_h { |key| [ key, ENV[key] ] }
+  # Guarda y restaura TODAS las claves modificadas (incluidos los paths AWS).
+  def with_env(env)
+    old = env.keys.to_h { |key| [ key, ENV[key] ] }
     env.each { |key, value| ENV[key] = value }
     yield
   ensure
