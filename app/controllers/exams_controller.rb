@@ -10,6 +10,19 @@ class ExamsController < ApplicationController
     @exams = @exams.where(category_id: params[:category_id]) if params[:category_id].present?
     # El jugador solo ve examenes activos; el admin ve todos.
     @exams = @exams.where(active: true) unless @current_user.admin?
+
+    # Paginacion opt-in: sin ?page sigue siendo un array plano (contrato del
+    # front). Con ?page devuelve el objeto paginado del resto del proyecto.
+    if params[:page].present?
+      page = @exams.paginate(page: params[:page], per_page: params[:per_page] || 20)
+      return render json: {
+        current_page: page.current_page,
+        per_page: page.per_page,
+        total_entries: page.total_entries,
+        exams: page.as_json(include: { exam_questions: { include: :question } })
+      }
+    end
+
     render json: @exams, include: { exam_questions: { include: :question } }
   end
 
@@ -59,8 +72,9 @@ class ExamsController < ApplicationController
       :name,
       :description,
       :category_id,
-      # :available_from, # Removed as not an attribute of Exam model
-      # :available_to,   # Removed as not an attribute of Exam model
+      :active,
+      :passing_score,
+      :time_limit,
       exam_questions_attributes: [
         :id,
         :question_id,

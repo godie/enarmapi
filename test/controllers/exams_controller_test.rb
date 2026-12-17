@@ -121,6 +121,60 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_includes ids, inactive.id, "admin must see inactive exams"
   end
 
+  # --- Campos nuevos (active/passing_score/time_limit) ---
+  test "admin creates an exam with active, passing_score and time_limit" do
+    post exams_url,
+         params: { exam: @valid_exam_attrs.merge(active: false, passing_score: 80, time_limit: 45) },
+         headers: @auth_headers, as: :json
+
+    assert_response :created
+    json = JSON.parse(response.body)
+    assert_equal false, json["active"]
+    assert_equal 80, json["passing_score"]
+    assert_equal 45, json["time_limit"]
+    exam = Exam.find(json["id"])
+    assert_equal false, exam.active
+    assert_equal 80, exam.passing_score
+    assert_equal 45, exam.time_limit
+  end
+
+  test "admin updates active, passing_score and time_limit" do
+    put exam_url(@existing_exam),
+        params: { exam: { active: false, passing_score: 70, time_limit: 30 } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    @existing_exam.reload
+    assert_equal false, @existing_exam.active
+    assert_equal 70, @existing_exam.passing_score
+    assert_equal 30, @existing_exam.time_limit
+  end
+
+  # --- Paginacion (opt-in para no romper el contrato del front) ---
+  test "index without page keeps returning a plain array (front compatible)" do
+    get exams_url, headers: @auth_headers, as: :json
+    assert_response :success
+    assert_kind_of Array, JSON.parse(response.body)
+  end
+
+  test "index with page returns the paginated object" do
+    Exam.create!(name: "Extra", category: @category)
+    Exam.create!(name: "Extra2", category: @category)
+
+    get "#{exams_url}?page=1&per_page=2", headers: @auth_headers, as: :json
+    assert_response :success
+    page1 = JSON.parse(response.body)
+    assert_equal 1, page1["current_page"]
+    assert_equal 2, page1["per_page"]
+    assert_operator page1["total_entries"], :>, 2
+    assert_equal 2, page1["exams"].size
+
+    get "#{exams_url}?page=2&per_page=2", headers: @auth_headers, as: :json
+    page2 = JSON.parse(response.body)
+    assert_empty (page1["exams"].map { |e| e["id"] } & page2["exams"].map { |e| e["id"] }),
+                 "pages must not overlap"
+  end
+
   # --- CRUD Tests (as Admin) ---
   test "should get index of exams when authenticated" do
     get exams_url, headers: @auth_headers, as: :json
