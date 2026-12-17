@@ -301,4 +301,26 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
     assert_not Answer.exists?(answer_to_destroy.id)
     assert Answer.exists?(answer_to_keep.id)
   end
+
+  test "nested answers: is_correct changes and new answers are added" do
+    question = Question.create!(text: "Nested", category: @category_one)
+    a1 = question.answers.create!(text: "a1", is_correct: true)
+    a2 = question.answers.create!(text: "a2", is_correct: false)
+
+    assert_difference("question.answers.count", 1) do
+      put question_url(question), params: {
+        question: {
+          answers_attributes: [
+            { id: a1.id, is_correct: false },
+            { id: a2.id, is_correct: true },
+            { id: nil, text: "a3", is_correct: false }
+          ]
+        }
+      }, headers: @auth_headers, as: :json
+    end
+
+    assert_response :success
+    assert_not a1.reload.is_correct
+    assert a2.reload.is_correct
+  end
 end
