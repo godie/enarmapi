@@ -33,6 +33,53 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal before + 1, JSON.parse(response.body)["activeUsersToday"]
   end
 
+  test "admin can update a flashcard" do
+    card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
+
+    put "/v2/admin/flashcards/#{card.id}",
+        params: { flashcard: { front: "Nuevo frente", status: "not_approved", tags: "a,b" } },
+        headers: @admin_headers, as: :json
+
+    assert_response :success
+    card.reload
+    assert_equal "Nuevo frente", card.front
+    assert_equal "not_approved", card.status
+    assert_equal "a,b", card.tags
+  end
+
+  test "admin can delete a flashcard" do
+    card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
+
+    assert_difference("Flashcard.count", -1) do
+      delete "/v2/admin/flashcards/#{card.id}", headers: @admin_headers, as: :json
+    end
+    assert_response :no_content
+  end
+
+  test "soft delete marks the flashcard as deleted without removing it" do
+    card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
+
+    delete "/v2/admin/flashcards/#{card.id}?soft=true", headers: @admin_headers, as: :json
+
+    assert_response :success
+    assert_equal "deleted", card.reload.status
+  end
+
+  test "flashcard update requires admin" do
+    card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
+
+    put "/v2/admin/flashcards/#{card.id}", params: { flashcard: { front: "x" } }, headers: @player_headers, as: :json
+    assert_response :forbidden
+
+    delete "/v2/admin/flashcards/#{card.id}", headers: @player_headers, as: :json
+    assert_response :forbidden
+  end
+
+  test "flashcard update returns 404 for unknown id" do
+    put "/v2/admin/flashcards/999999", params: { flashcard: { front: "x" } }, headers: @admin_headers, as: :json
+    assert_response :not_found
+  end
+
   test "admin stats rejects non admin users" do
     get "/v2/admin/stats", headers: @player_headers
     assert_response :forbidden

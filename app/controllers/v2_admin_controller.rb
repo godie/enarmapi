@@ -28,7 +28,42 @@ class V2AdminController < ApplicationController
     moderate_flashcard("not_approved")
   end
 
+  # PUT/PATCH /v2/admin/flashcards/:id
+  def update_flashcard
+    card = Flashcard.find_by(id: params[:id])
+    return render json: { error: "Flashcard no encontrada" }, status: :not_found unless card
+
+    if card.update(flashcard_params)
+      render json: flashcard_json(card)
+    else
+      render json: { errors: card.errors.full_messages }, status: :unprocessable_entity
+    end
+  end
+
+  # DELETE /v2/admin/flashcards/:id
+  # ?soft=true marca status "deleted" en vez de borrar la fila.
+  def destroy_flashcard
+    card = Flashcard.find_by(id: params[:id])
+    return render json: { error: "Flashcard no encontrada" }, status: :not_found unless card
+
+    if ActiveModel::Type::Boolean.new.cast(params[:soft])
+      card.update!(status: "deleted")
+      render json: flashcard_json(card)
+    else
+      card.destroy
+      head :no_content
+    end
+  end
+
   private
+
+  def flashcard_params
+    params.require(:flashcard).permit(:front, :back, :category_id, :status, :tags)
+  end
+
+  def flashcard_json(card)
+    { id: card.id, front: card.front, back: card.back, category_id: card.category_id, status: card.status, tags: card.tags }
+  end
 
   def moderate_flashcard(status)
     card = Flashcard.find_by(id: params[:id], status: "waiting_approval")
