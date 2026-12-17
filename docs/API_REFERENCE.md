@@ -220,10 +220,10 @@ Content-Type: application/json
 ```
 
 ### DELETE `/categories/:id`
-- Purpose: Route exists for deleting categories.
+- Purpose: Delete a category (admin).
 - Required headers: `Authorization: Bearer <JWT>`
-- Status codes: currently inconsistent in code because `destroy` action is not implemented in `CategoriesController`.
-- Example response: implementation pending.
+- Status codes: `204` (deleted), `401`, `403` (not admin), `404` (unknown), `409` (category has associated clinical cases, questions, exams or flashcards)
+- Blocked response (`409`): `{ "error": "La especialidad tiene contenido asociado; no se puede eliminar" }`
 
 ## Clinical Cases
 

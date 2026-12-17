@@ -1,6 +1,6 @@
 class CategoriesController < ApplicationController
   before_action :authenticate_admin!, except: [ :index, :show ]
-  before_action :set_category, only: %i[ update show ]
+  before_action :set_category, only: %i[ update show destroy ]
 
   # GET /categories
   def index
@@ -32,7 +32,26 @@ class CategoriesController < ApplicationController
      end
   end
 
+  # DELETE /categories/1
+  # Se bloquea con 409 si la categoria tiene contenido asociado: borrarla en
+  # cascada arrastraria casos clinicos, preguntas, examenes y flashcards.
+  def destroy
+    if category_in_use?
+      return render json: { error: "La especialidad tiene contenido asociado; no se puede eliminar" }, status: :conflict
+    end
+
+    @category.destroy
+    head :no_content
+  end
+
   private
+
+  def category_in_use?
+    ClinicalCase.exists?(category_id: @category.id) ||
+      Question.exists?(category_id: @category.id) ||
+      Exam.exists?(category_id: @category.id) ||
+      Flashcard.exists?(category_id: @category.id)
+  end
 
   def set_category
     @category = Category.find(params[:id])

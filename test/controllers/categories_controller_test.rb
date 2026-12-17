@@ -131,4 +131,68 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     patch category_url(999999), params: { category: { name: "Non-Existent" } }, headers: @auth_headers, as: :json
     assert_response :not_found # Assert 404 Not Found
   end
+
+  # --- DESTROY action tests ---
+  test "admin can delete an empty category" do
+    empty = Category.create!(name: "Vacia #{SecureRandom.hex(3)}")
+
+    assert_difference("Category.count", -1) do
+      delete category_url(empty), headers: @auth_headers, as: :json
+    end
+    assert_response :no_content
+  end
+
+  test "delete is blocked with 409 when the category has clinical cases" do
+    ClinicalCase.create!(name: "C", category: @category_one, status: :published)
+
+    assert_no_difference("Category.count") do
+      delete category_url(@category_one), headers: @auth_headers, as: :json
+    end
+    assert_response :conflict
+    assert JSON.parse(response.body)["error"].present?
+  end
+
+  test "delete is blocked with 409 when the category has exams" do
+    Exam.create!(name: "E", category: @category_two)
+
+    assert_no_difference("Category.count") do
+      delete category_url(@category_two), headers: @auth_headers, as: :json
+    end
+    assert_response :conflict
+  end
+
+  test "delete is blocked with 409 when the category has flashcards" do
+    empty = Category.create!(name: "ConFlash #{SecureRandom.hex(3)}")
+    Flashcard.create!(front: "f", back: "b", category: empty)
+
+    assert_no_difference("Category.count") do
+      delete category_url(empty), headers: @auth_headers, as: :json
+    end
+    assert_response :conflict
+  end
+
+  test "delete is blocked with 409 when the category has standalone questions" do
+    empty = Category.create!(name: "ConQ #{SecureRandom.hex(3)}")
+    Question.create!(text: "q", category: empty)
+
+    assert_no_difference("Category.count") do
+      delete category_url(empty), headers: @auth_headers, as: :json
+    end
+    assert_response :conflict
+  end
+
+  test "delete requires admin" do
+    delete category_url(@category_one), headers: player_auth_headers(users(:player_one)), as: :json
+    assert_response :forbidden
+  end
+
+  test "delete requires authentication" do
+    delete category_url(@category_one), as: :json
+    assert_response :unauthorized
+  end
+
+  test "delete returns 404 for unknown id" do
+    delete category_url(999999), headers: @auth_headers, as: :json
+    assert_response :not_found
+  end
 end
