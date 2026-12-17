@@ -187,6 +187,88 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_not Question.exists?(question_to_destroy.id), "Question should be destroyed"
   end
 
+  # --- Imagen del caso: subida (admin y autor) + image_url en el show ---
+  test "case owner can upload an image to their own case" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(name: "MioConImagen", category: @category, status: :pending, user_id: owner.id)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(owner)
+
+    assert_response :success
+    assert cc.reload.image.attached?, "image must be attached"
+  end
+
+  test "admin can upload an image to any case" do
+    cc = ClinicalCase.create!(name: "AdminImg", category: @category, status: :published)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: @auth_headers
+    assert_response :success
+    assert cc.reload.image.attached?
+  end
+
+  test "a non-owner cannot upload an image to someone else's case" do
+    other_owner = users(:user_two)
+    cc = ClinicalCase.create!(name: "Ajena", category: @category, status: :published, user_id: other_owner.id)
+    intruder = users(:user_one)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(intruder)
+    assert_response :forbidden
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload rejects a non-image file" do
+    cc = ClinicalCase.create!(name: "MalUpload", category: @category, status: :published)
+    gif = fixture_file_upload("test/fixtures/files/sample.gif", "image/gif")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: gif }, headers: @auth_headers
+    assert_response :unprocessable_entity
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload rejects svg (vector XSS when served inline)" do
+    cc = ClinicalCase.create!(name: "SvgUpload", category: @category, status: :published)
+    svg = fixture_file_upload("test/fixtures/files/sample.svg", "image/svg+xml")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: svg }, headers: @auth_headers
+    assert_response :unprocessable_entity
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload rejects an image larger than 5 MB" do
+    cc = ClinicalCase.create!(name: "BigUpload", category: @category, status: :published)
+    file = Tempfile.new([ "big", ".png" ])
+    file.binmode
+    file.write("a" * (5.megabytes + 1))
+    file.rewind
+    big = Rack::Test::UploadedFile.new(file.path, "image/png", original_filename: "big.png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: big }, headers: @auth_headers
+    assert_response :unprocessable_entity
+    assert_not cc.reload.image.attached?
+  ensure
+    file&.close!
+  end
+
+  test "show includes image_url when the case has an image" do
+    cc = ClinicalCase.create!(name: "ConUrl", category: @category, status: :published)
+    cc.image.attach(io: StringIO.new("PNGDATA"), filename: "i.png", content_type: "image/png")
+
+    get clinical_case_url(cc), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_match %r{/rails/active_storage/}, JSON.parse(response.body)["image_url"].to_s
+  end
+
+  test "show returns image_url null when the case has no image" do
+    cc = ClinicalCase.create!(name: "SinUrl", category: @category, status: :published)
+
+    get clinical_case_url(cc), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_nil JSON.parse(response.body)["image_url"]
+  end
+
   # --- Nested attributes: borrar/cambiar sin duplicar ni dejar huerfanos ---
   test "nested answers: _destroy removes an answer and is_correct changes" do
     cc = ClinicalCase.create!(name: "Nested", category: @category, status: :published)

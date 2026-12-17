@@ -53,6 +53,7 @@ Rails.application.routes.draw do
   resources :categories do
     resources :clinical_cases, only: [ :index ]
   end
+  post "clinical_cases/:id/image", to: "clinical_cases#upload_image"
   resources :clinical_cases
   resources :questions
   resources :exams
