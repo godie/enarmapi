@@ -375,18 +375,31 @@ Image validation rules for update are the same as create:
 ## Exams
 
 ### GET `/exams`
-- Purpose: List exams with exam questions (admin only).
+- Purpose: List exams with exam questions. A player sees only `active` exams; an admin sees all.
 - Required headers: `Authorization: Bearer <JWT>`
-- Status codes: `200`, `401`, `403`
-- Example response (`200`):
+- Query params: `category_id` (optional). Pagination is opt-in: with `?page` (and optional `?per_page`, default 20) the response is the paginated object below; without `page` it is a plain array (backward compatible for the frontend).
+- Status codes: `200`, `401`
+- Example response (`200`, no `page`) — plain array:
 ```json
 [
   {
     "id": 2,
     "name": "Simulacro ENARM",
+    "active": true,
+    "passing_score": 70,
+    "time_limit": 60,
     "exam_questions": [{ "id": 11, "question_id": 55, "position": 1 }]
   }
 ]
+```
+- Example response (`200`, with `?page=1`):
+```json
+{
+  "current_page": 1,
+  "per_page": 20,
+  "total_entries": 2,
+  "exams": [ { "id": 2, "name": "Simulacro ENARM", "active": true, "passing_score": 70, "time_limit": 60 } ]
+}
 ```
 
 ### GET `/exams/:id`
@@ -405,19 +418,21 @@ Image validation rules for update are the same as create:
 ### POST `/exams`
 - Purpose: Create exam (admin only).
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- Body: `name`, `description`, `category_id`, `active` (bool), `passing_score` (int), `time_limit` (int, minutes), `exam_questions_attributes`
 - Status codes: `201`, `401`, `403`, `422`, `400`
 - Example response (`201`):
 ```json
-{ "id": 3, "name": "Examen nuevo", "category_id": 1 }
+{ "id": 3, "name": "Examen nuevo", "category_id": 1, "active": true, "passing_score": 70, "time_limit": 60 }
 ```
 
 ### PUT/PATCH `/exams/:id`
 - Purpose: Update exam (admin only).
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- Body: same fields as POST.
 - Status codes: `200`, `401`, `403`, `404`, `422`
 - Example response (`200`):
 ```json
-{ "id": 3, "name": "Examen actualizado" }
+{ "id": 3, "name": "Examen actualizado", "active": false, "passing_score": 80, "time_limit": 45 }
 ```
 
 ### DELETE `/exams/:id`
