@@ -41,8 +41,37 @@ class User < ApplicationRecord
       incorrect_answers: user_answers.incorrect.count,
       accuracy_percentage: calculate_accuracy,
       questions_answered: answered_questions.distinct.count,
-      last_activity: user_answers.maximum(:created_at)
+      last_activity: user_answers.maximum(:created_at),
+      progress_by_specialty: progress_by_specialty
     }
+  end
+
+  # Avance por especialidad para el dashboard. Usa la especialidad efectiva de
+  # la pregunta (mismo criterio que Question#effective_category) y cuenta
+  # PREGUNTAS DISTINTAS: responder la misma pregunta varias veces no infla el
+  # avance. accuracy se calcula sobre el ULTIMO intento de cada pregunta.
+  def progress_by_specialty
+    latest_attempt = user_answers
+      .includes(question: { clinical_case: :category })
+      .order(:created_at, :id)
+      .each_with_object({}) { |ua, acc| acc[ua.question_id] = ua if ua.question }
+
+    latest_attempt.values.group_by { |ua| ua.question.effective_category }.filter_map do |category, answers|
+      next if category.nil?
+
+      total_questions = Question.by_category(category.id).count
+      answered = answers.size
+      correct = answers.count(&:is_correct?)
+      {
+        category_id: category.id,
+        name: category.name,
+        answered: answered,
+        correct: correct,
+        total_questions: total_questions,
+        accuracy: (correct.to_f / answered * 100).round(2),
+        progress: total_questions.zero? ? 0.0 : [ (answered.to_f / total_questions * 100).round(1), 100.0 ].min
+      }
+    end.sort_by { |entry| -entry[:answered] }
   end
 
   def calculate_accuracy
