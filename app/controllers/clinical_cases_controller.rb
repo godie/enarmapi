@@ -1,4 +1,9 @@
 class ClinicalCasesController < ApplicationController
+  # Datos de moderacion (autor y notas internas): SOLO para admin. Para el
+  # jugador se omiten por privacidad (no debe ver quien propuso cada caso ni las
+  # notas de moderacion). Ver enarmapi#190.
+  MODERATION_FIELDS = [ :moderation_notes, :rejection_reason ].freeze
+
   before_action :authenticate_admin_or_player!, only: [ :index, :show, :create ]
   before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image ]
   before_action :authenticate_user!, only: [ :upload_image ]
@@ -6,7 +11,7 @@ class ClinicalCasesController < ApplicationController
 
   # before_action :authenticate_request
   def index
-    @cases = ClinicalCase.paginate(pagination_params).order(id: :desc)
+    @cases = ClinicalCase.includes(:user).paginate(pagination_params).order(id: :desc)
     # El jugador solo ve casos publicados (los suyos, en cualquier estado, los
     # ve en /users/me/contributions). El admin ve todo y puede filtrar por status.
     @cases = @cases.where(status: :published) unless @current_user.admin?
@@ -20,7 +25,11 @@ class ClinicalCasesController < ApplicationController
     end
     # Conteo de preguntas en una sola consulta agregada (evita N+1 en el admin).
     counts = Question.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
-    cases_json = @cases.map { |c| c.as_json.merge("questions_count" => counts[c.id] || 0) }
+    cases_json = @cases.map do |c|
+      c.as_json(except: MODERATION_FIELDS)
+       .merge("questions_count" => counts[c.id] || 0)
+       .merge(admin_only_fields(c))
+    end
 
     render json: { current_page: @cases.current_page, per_page: @cases.per_page, total_entries: @cases.total_entries, clinical_cases: cases_json }
   end
@@ -87,7 +96,23 @@ class ClinicalCasesController < ApplicationController
   end
 
   def clinical_case_json(clinical_case)
-    clinical_case.as_json(include: { questions: { include: :answers } }).merge("image_url" => image_url(clinical_case))
+    json = clinical_case.as_json(include: { questions: { include: :answers } }, except: MODERATION_FIELDS)
+    json.merge("image_url" => image_url(clinical_case)).merge(admin_only_fields(clinical_case))
+  end
+
+  def admin_only_fields(clinical_case)
+    return {} unless @current_user&.admin?
+
+    { "moderation_notes" => clinical_case.moderation_notes, "author" => author_json(clinical_case) }
+  end
+
+  # Autor del caso para la pantalla de moderacion (id/name/username). null si no
+  # hay autor (casos antiguos sin user_id).
+  def author_json(clinical_case)
+    author = clinical_case.user
+    return nil unless author
+
+    { "id" => author.id, "name" => author.name, "username" => author.username }
   end
 
   def image_url(clinical_case)
@@ -112,6 +137,8 @@ class ClinicalCasesController < ApplicationController
       :category_id,
       :status,
       :image,
+      :moderation_notes,
+      :rejection_reason,
       questions_attributes: [
         :id,
         :_destroy,

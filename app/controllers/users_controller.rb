@@ -94,6 +94,8 @@ class UsersController < ApplicationController
           description: c.description,
           status: c.status,
           category_name: c.category&.name,
+          # El autor ve por que se rechazo su contribucion (ver enarmapi#190).
+          rejection_reason: c.rejection_reason,
           created_at: c.created_at
         }
       }

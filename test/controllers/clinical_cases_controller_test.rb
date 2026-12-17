@@ -349,6 +349,78 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :no_content
   end
 
+  # --- Moderacion: autor visible + rejection_reason obligatorio (#190) ---
+  test "index exposes the author of each case (id, name, username)" do
+    author = users(:user_one)
+    ClinicalCase.create!(name: "ByAuthor", category: @category, status: :pending, user_id: author.id)
+
+    get clinical_cases_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["name"] == "ByAuthor" }
+    assert_not_nil row
+    assert_equal author.id, row["author"]["id"]
+    assert_equal author.name, row["author"]["name"]
+    assert_equal author.username, row["author"]["username"]
+  end
+
+  test "show exposes the author" do
+    author = users(:user_one)
+    cc = ClinicalCase.create!(name: "ShowAuthor", category: @category, status: :pending, user_id: author.id)
+
+    get clinical_case_url(cc), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal author.id, JSON.parse(response.body)["author"]["id"]
+  end
+
+  test "player does not get author or moderation_notes (privacy)" do
+    author = users(:user_one)
+    cc = ClinicalCase.create!(name: "Priv", category: @category, status: :published,
+                              user_id: author.id, moderation_notes: "interna", rejection_reason: "x")
+
+    # index como jugador
+    get clinical_cases_url, headers: player_auth_headers(users(:user_two)), as: :json
+    assert_response :success
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["id"] == cc.id }
+    assert_not_nil row
+    assert_not row.key?("author"), "player must not receive the author"
+    assert_not row.key?("moderation_notes"), "player must not receive moderation_notes"
+    assert_not row.key?("rejection_reason"), "player must not receive rejection_reason"
+
+    # show como jugador (es el autor del caso: tampoco lo necesita)
+    get clinical_case_url(cc), headers: player_auth_headers(author), as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_not body.key?("author"), "the author viewing their own case must not receive author"
+    assert_not body.key?("moderation_notes")
+  end
+
+  test "rejecting a case without rejection_reason is 422" do
+    cc = ClinicalCase.create!(name: "ToReject", category: @category, status: :pending)
+
+    put clinical_case_url(cc), params: { clinical_case: { status: "rejected" } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert cc.reload.pending?, "status must not change without a reason"
+  end
+
+  test "rejecting a case with rejection_reason persists it" do
+    cc = ClinicalCase.create!(name: "ToReject2", category: @category, status: :pending)
+
+    put clinical_case_url(cc), params: { clinical_case: { status: "rejected", rejection_reason: "Falta info clinica" } }, headers: @auth_headers, as: :json
+    assert_response :success
+    cc.reload
+    assert cc.rejected?
+    assert_equal "Falta info clinica", cc.rejection_reason
+  end
+
+  test "moderation_notes is optional and saved on update" do
+    cc = ClinicalCase.create!(name: "Notes", category: @category, status: :pending)
+
+    put clinical_case_url(cc), params: { clinical_case: { moderation_notes: "Revisado, ok" } }, headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal "Revisado, ok", cc.reload.moderation_notes
+  end
+
   # --- Validation Tests ---
   test "should not create clinical_case with invalid data" do
     assert_no_difference("ClinicalCase.count") do
@@ -393,7 +465,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     player = users(:user_one)
     published = ClinicalCase.create!(name: "Pub", category: @category, status: :published)
     ClinicalCase.create!(name: "Pend", category: @category, status: :pending)
-    ClinicalCase.create!(name: "Rej", category: @category, status: :rejected)
+    ClinicalCase.create!(name: "Rej", category: @category, status: :rejected, rejection_reason: "no aplica")
 
     get clinical_cases_url, headers: admin_auth_headers(player), as: :json
     assert_response :success

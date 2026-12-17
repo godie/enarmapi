@@ -489,6 +489,20 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "GET me/contributions exposes the rejection reason to the author" do
+    user = users(:user_one)
+    category = Category.create!(name: "Rechazo Cat #{SecureRandom.hex(3)}")
+    ClinicalCase.create!(name: "Rechazado", category: category, status: :rejected,
+                         user_id: user.id, rejection_reason: "Falta caso clinico")
+
+    get me_contributions_users_url, headers: admin_auth_headers(user), as: :json
+    assert_response :success
+
+    row = JSON.parse(response.body)["contributions"].find { |c| c["name"] == "Rechazado" }
+    assert_not_nil row
+    assert_equal "Falta caso clinico", row["rejection_reason"]
+  end
+
   private
 
   def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook")
