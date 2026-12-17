@@ -1,6 +1,7 @@
 require "test_helper"
 require "open3"
 require "openssl"
+require "uri"
 require "active_storage/service/s3_service"
 require Rails.root.join("config/storage_service_selection")
 
@@ -63,6 +64,13 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
   # ---- arranque real de produccion (entorno allowlist, sin heredar nada) ----
 
   # unsetenv_others: no hereda R2_*, DATABASE_URL ni perfiles AWS del padre.
+  # En CI database.yml solo define "test" (no "production"): el hijo necesita
+  # un DATABASE_URL explicito, construido desde la conexion de test actual.
+  def test_database_url
+    c = ActiveRecord::Base.connection_db_config.configuration_hash
+    credentials = [ c[:username], c[:password] ].map { |v| URI.encode_www_form_component(v.to_s) }.join(":")
+    "mysql2://#{credentials}@#{c[:host]}:#{c[:port]}/#{c[:database]}"
+  end
   def boot_env(extra = {}, parent_r2: false)
     allowlist = {
       "PATH" => ENV["PATH"],
@@ -70,8 +78,7 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
       "RBENV_VERSION" => ENV["RBENV_VERSION"], "HOME" => ENV["HOME"],
       "RAILS_ENV" => "production",
       "SECRET_KEY_BASE" => "a" * 64,
-      "DATABASE_HOST" => "127.0.0.1", "DATABASE_PORT" => "13307",
-      "DATABASE_USER" => "root", "DATABASE_PASSWORD" => "password",
+      "DATABASE_URL" => test_database_url,
       "AWS_CONFIG_FILE" => "/dev/null", "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null"
     }
     # Con parent_r2 se simula que el padre tiene R2 reales: no deben filtrarse.
@@ -85,7 +92,9 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
       'puts "SERVICE=#{ActiveStorage::Blob.service.name}"',
       { unsetenv_others: true, chdir: Rails.root.to_s }
     )
-    assert status.success?, "el arranque en produccion fallo:\n#{output}"
+    # Nunca exponer el DATABASE_URL (credenciales) en el mensaje de fallo.
+    safe_output = output.gsub(env["DATABASE_URL"].to_s, "[DATABASE_URL]")
+    assert status.success?, "el arranque en produccion fallo:\n#{safe_output}"
     output
   end
   private :boot_env, :boot
