@@ -117,6 +117,70 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil user_to_update.google_id, "PUT /users/:id must not set google_id"
   end
 
+  test "should persist preferences sent as an object" do
+    user_to_update = User.create!(username: "prefs", email: "prefs@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { preferences: {
+          priority_category_id: 3,
+          exam_year: 2026,
+          specialties: [ 1, 2, 5 ]
+        } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    user_to_update.reload
+    assert_equal 3, user_to_update.preferences["priority_category_id"]
+    assert_equal 2026, user_to_update.preferences["exam_year"]
+    assert_equal [ 1, 2, 5 ], user_to_update.preferences["specialties"]
+  end
+
+  test "should merge preferences instead of replacing the saved ones" do
+    user_to_update = User.create!(username: "prefsmerge", email: "prefsmerge@example.com", password: "password")
+    user_to_update.update!(preferences: { "theme" => "dark", "specialty" => "Cardiología" })
+
+    put user_url(user_to_update),
+        params: { user: { preferences: { exam_year: 2026 } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    preferences = user_to_update.reload.preferences
+    assert_equal 2026, preferences["exam_year"]
+    assert_equal "dark", preferences["theme"], "keys not sent must be kept"
+    assert_equal "Cardiología", preferences["specialty"], "keys not sent must be kept"
+  end
+
+  test "should coerce preferences values to the expected types" do
+    user_to_update = User.create!(username: "prefscast", email: "prefscast@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { preferences: {
+          priority_category_id: "7",
+          exam_year: "2026",
+          specialties: [ "3", "4" ]
+        } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    preferences = user_to_update.reload.preferences
+    assert_equal 7, preferences["priority_category_id"]
+    assert_equal 2026, preferences["exam_year"]
+    assert_equal [ 3, 4 ], preferences["specialties"]
+  end
+
+  test "should ignore unknown preference keys" do
+    user_to_update = User.create!(username: "prefsunknown", email: "prefsunknown@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { preferences: { exam_year: 2026, is_admin: true } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    preferences = user_to_update.reload.preferences
+    assert_equal 2026, preferences["exam_year"]
+    assert_not preferences.key?("is_admin"), "unknown keys must not be stored"
+  end
+
   test "should show user when authenticated" do
     # Create a user to show, or use an existing one if not admin
     user_to_show = User.create!(username: "showme", email: "showme@example.com", password: "password")

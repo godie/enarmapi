@@ -135,10 +135,32 @@ class UsersController < ApplicationController
   end
 
   # Los ids de proveedor social se asignan solo desde el login social.
+  # Claves de preferences que el front manda. Se permiten explicitamente (no
+  # permit! abierto); las desconocidas del request se descartan y las ya
+  # guardadas que no vienen en el request se conservan (merge). Ver enarmapi#161.
+  PREFERENCE_KEYS = %w[priority_category_id exam_year specialties theme specialty avatar].freeze
+  PREFERENCE_INT_KEYS = %w[priority_category_id exam_year].freeze
+
   def user_params
-    permitted = [ :username, :email, :password, :password_confirmation, :name, :preferences ]
+    permitted = [ :username, :email, :password, :password_confirmation, :name ]
     permitted << :role if @current_user&.admin?
-    params.require(:user).permit(permitted)
+    attrs = params.require(:user).permit(permitted)
+
+    if params.dig(:user, :preferences).present?
+      attrs[:preferences] = (@user&.preferences || {}).merge(normalized_preferences)
+    end
+
+    attrs
+  end
+
+  def normalized_preferences
+    raw = params.require(:user).permit(
+      preferences: [ :priority_category_id, :exam_year, :theme, :specialty, :avatar, { specialties: [] } ]
+    )[:preferences].to_h.slice(*PREFERENCE_KEYS)
+
+    PREFERENCE_INT_KEYS.each { |key| raw[key] = raw[key].to_i if raw[key].present? }
+    raw["specialties"] = Array(raw["specialties"]).map(&:to_i) if raw.key?("specialties")
+    raw
   end
 
   def user_json(user)
