@@ -427,6 +427,32 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "fb_existing_1", user.reload.facebook_id
   end
 
+  test "should reject competing facebook login when another request binds facebook_id first" do
+    user = User.create!(
+      username: "fbrace",
+      email: "fbrace@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
+    stale_user = User.find(user.id)
+    assert_nil stale_user.facebook_id
+
+    stub_facebook_verification("fb_loser", email: user.email, name: "Competing FB User")
+    User.stubs(:find_by).with(facebook_id: "fb_loser").returns(nil)
+    User.stubs(:find_by).with("lower(email) = ?", user.email.downcase).returns(stale_user)
+    User.where(id: user.id).update_all(facebook_id: "fb_winner")
+
+    post facebook_login_users_url,
+         params: { facebook_access_token: "fb_token_loser" },
+         as: :json
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Losing competing request must not issue a token"
+    assert_equal "fb_winner", user.reload.facebook_id
+  end
+
   test "should not sign in via facebook when persisting facebook_id fails" do
     user = User.create!(
       username: "fbfail",
@@ -585,6 +611,52 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert response_json["error"].present?
     assert_not response_json.key?("token"), "Response must not issue a token on conflicting google_id binding"
     assert_equal "google_existing_1", user.reload.google_id
+  end
+
+  test "should reject competing google login when another request binds google_id first" do
+    user = User.create!(
+      username: "grace",
+      email: "grace@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
+    stale_user = User.find(user.id)
+    assert_nil stale_user.google_id
+
+    stub_google_verification("google_loser", email: user.email, name: "Competing Google User")
+    User.stubs(:find_by).with(google_id: "google_loser").returns(nil)
+    User.stubs(:find_by).with("lower(email) = ?", user.email.downcase).returns(stale_user)
+    User.where(id: user.id).update_all(google_id: "google_winner")
+
+    post google_login_users_url,
+         params: { google_id_token: "google_token_loser" },
+         as: :json
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Losing competing request must not issue a token"
+    assert_equal "google_winner", user.reload.google_id
+  end
+
+  test "should reject google login when provider reports email_verified false" do
+    stub_google_verification(
+      "google_unverified_claim",
+      email: "unverified-google-claim@example.com",
+      name: "Unverified Google",
+      email_verified: false
+    )
+
+    assert_no_difference("User.count") do
+      post google_login_users_url,
+           params: { google_id_token: "google_token_unverified_claim" },
+           as: :json
+    end
+
+    assert_response :unauthorized
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token when Google email is unverified"
   end
 
   test "should not sign in via google when persisting google_id fails" do

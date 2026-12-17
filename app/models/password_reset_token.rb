@@ -27,12 +27,25 @@ class PasswordResetToken < ApplicationRecord
     token
   end
 
-  # Busca un token en claro y lo marca como usado.
+  # Busca un token en claro, valida que el correo del usuario coincida con el
+  # correo al momento de emisión y lo marca como usado de forma atómica.
   def self.consume(token)
-    record = usable.find_by(token_digest: digest(token.to_s))
-    return nil if record.nil?
+    transaction do
+      record = usable.lock.find_by(token_digest: digest(token.to_s))
+      next nil if record.nil?
 
-    record.update!(used_at: Time.current)
+      user = record.user.lock!
+      next nil unless record.matches_user_email?(user)
+
+      record.update!(used_at: Time.current)
+      record
+    end
+  end
+
+  def self.find_usable_for_current_email(token)
+    record = usable.includes(:user).find_by(token_digest: digest(token.to_s))
+    return nil unless record&.matches_user_email?
+
     record
   end
 

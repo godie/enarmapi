@@ -39,6 +39,43 @@ class Auth::GoogleIdTokenVerificationServiceTest < ActiveSupport::TestCase
     assert_equal false, info[:email_verified]
   end
 
+  test "treats non-boolean or missing email_verified claims as unverified" do
+    validator = mock("validator")
+    validator.stubs(:check).returns(
+      "sub" => "google-789",
+      "email" => "doc@example.com",
+      "name" => "String Claim",
+      "email_verified" => "true"
+    )
+    @service.instance_variable_set(:@validator, validator)
+
+    info = @service.verify("token", expected_client_id: "client-id")
+    assert_equal false, info[:email_verified]
+
+    validator.stubs(:check).returns(
+      "sub" => "google-790",
+      "email" => "doc@example.com",
+      "name" => "Missing Claim"
+    )
+    info = @service.verify("token", expected_client_id: "client-id")
+    assert_equal false, info[:email_verified]
+  end
+
+  test "treats blank email as unverified even when email_verified is true" do
+    validator = mock("validator")
+    validator.stubs(:check).returns(
+      "sub" => "google-791",
+      "email" => "   ",
+      "name" => "Blank Email",
+      "email_verified" => true
+    )
+    @service.instance_variable_set(:@validator, validator)
+
+    info = @service.verify("token", expected_client_id: "client-id")
+    assert_nil info[:email]
+    assert_equal false, info[:email_verified]
+  end
+
   test "raises when token is blank" do
     assert_raises(Auth::GoogleIdTokenVerificationService::TokenVerificationError) do
       @service.verify("", expected_client_id: "client-id")
