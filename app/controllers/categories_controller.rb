@@ -1,5 +1,10 @@
 class CategoriesController < ApplicationController
   before_action :authenticate_admin!, except: [ :index, :show ]
+  # Modificar especialidades es excepcional: se exige confirmar la contrasena
+  # del admin que opera. Ver enarmapi#191.
+  # Va ANTES de set_category para que un id inexistente en update/destroy
+  # responda 401/403 (falta la contrasena) y no 404.
+  before_action :verify_current_password!, only: %i[ create update destroy ]
   before_action :set_category, only: %i[ update show destroy ]
 
   # GET /categories
@@ -45,6 +50,35 @@ class CategoriesController < ApplicationController
   end
 
   private
+
+  # Exige `current_password` (el password del admin autenticado) para crear,
+  # modificar o borrar una especialidad. Sin el -> 401; incorrecto -> 403.
+  # Solo se acepta una cadena: un hash/array (p.ej. current_password[x]=y)
+  # seria un 500 al llegar a authenticate.
+  def verify_current_password!
+    password = current_password_param
+    return render json: { error: "Se requiere current_password" }, status: :unauthorized if password.blank?
+
+    # Solo se acepta una cadena: un hash/array (p.ej. current_password[x]=y)
+    # seria un 500 al llegar a authenticate.
+    unless password.is_a?(String)
+      return render json: { error: "current_password invalida" }, status: :bad_request
+    end
+
+    return if @current_user&.authenticate(password)
+
+    render json: { error: "current_password incorrecta" }, status: :forbidden
+  end
+
+  # Acepta la contrasena en el body top-level o dentro de `category`. Se lee
+  # con calma porque `params[:category]` puede no ser un hash (string, etc.).
+  def current_password_param
+    top_level = params[:current_password]
+    return top_level if top_level.present?
+
+    category = params[:category]
+    category[:current_password] if category.is_a?(ActionController::Parameters) || category.is_a?(Hash)
+  end
 
   def category_in_use?
     ClinicalCase.exists?(category_id: @category.id) ||
