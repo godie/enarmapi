@@ -216,6 +216,9 @@ class UsersController < ApplicationController
     }
   end
 
+  # Contract: Auth::GoogleIdTokenVerificationService sets email_verified: true
+  # only when the verified ID token includes a non-blank email and strictly
+  # boolean email_verified == true. Reject unverified Google emails outright.
   def verify_google_token_and_authenticate(google_token)
     user_info = Auth::GoogleIdTokenVerificationService.new.verify(google_token)
 
@@ -227,9 +230,12 @@ class UsersController < ApplicationController
     find_or_create_social_user(user_info, provider_field: :google_id)
   end
 
-  # No email_verified gate here on purpose: Facebook only returns the email when
-  # the user granted it (and it is verified); gating would break login for users
-  # who deny the email permission, who still log in via facebook_id.
+  # Contract: Auth::FacebookTokenVerificationService sets email_verified: true
+  # only when the debugged token has the `email` scope and Graph API `/me`
+  # returns a non-blank primary email. No email_verified gate here on purpose:
+  # users who deny the `email` permission get email_verified: false and a
+  # synthetic `@facebook.local` address, so they still log in via facebook_id
+  # without email auto-linking or marking email_verified_at.
   def verify_facebook_token_and_authenticate(facebook_token)
     user_info = Auth::FacebookTokenVerificationService.new.verify(facebook_token)
     find_or_create_social_user(user_info, provider_field: :facebook_id)
@@ -237,22 +243,94 @@ class UsersController < ApplicationController
 
   def find_or_create_social_user(user_info, provider_field:)
     provider_id = user_info[provider_field]
-    user = User.find_by(provider_field => provider_id) || User.find_by(email: user_info[:email])
+    if provider_id.blank?
+      render json: { error: "Identificador de proveedor inválido." }, status: :unauthorized
+      return
+    end
+
+    user = User.find_by(provider_field => provider_id)
 
     if user
-      user.update(provider_field => provider_id) if user[provider_field].blank?
       render json: user_json(user), status: :ok
-    else
-      attributes = { email: user_info[:email], name: user_info[:name], role: :player }
-      attributes[provider_field] = provider_id
-      user = User.new(attributes)
-      user.password = SecureRandom.hex(10)
+      return
+    end
 
-      if user.save
-        render json: user_json(user), status: :created
-      else
-        render json: user.errors, status: :unprocessable_entity
+    if user_info[:email_verified]
+      normalized_email = user_info[:email].to_s.strip.downcase
+      user = User.find_by("lower(email) = ?", normalized_email) if normalized_email.present?
+
+      if user
+        link_verified_social_user(user, provider_field, provider_id, normalized_email)
+        return
       end
+    end
+
+    attributes = {
+      email: user_info[:email],
+      name: user_info[:name],
+      role: :player,
+      provider_field => provider_id
+    }
+    attributes[:email_verified_at] = Time.current if user_info[:email_verified]
+    user = User.new(attributes)
+    user.password = SecureRandom.hex(10)
+
+    if user.save
+      render json: user_json(user), status: :created
+    else
+      render json: user.errors, status: :unprocessable_entity
+    end
+  rescue ActiveRecord::RecordNotUnique
+    render json: { error: "Esta cuenta o perfil de proveedor ya está vinculado." }, status: :conflict
+  end
+
+  def link_verified_social_user(user, provider_field, provider_id, normalized_email)
+    status = nil
+
+    user.with_lock do
+      unless user.email.to_s.strip.downcase == normalized_email
+        status = :conflict
+        next
+      end
+
+      unless user.email_verified?
+        status = :unverified
+        next
+      end
+
+      current_provider_id = user[provider_field]
+      if current_provider_id.present? && current_provider_id != provider_id
+        status = :provider_conflict
+        next
+      end
+
+      if current_provider_id.blank?
+        status = user.update(provider_field => provider_id) ? :ok : :unprocessable
+      else
+        status = :ok
+      end
+    end
+
+    case status
+    when :ok
+      render json: user_json(user), status: :ok
+    when :unverified
+      render json: {
+        error: "Ya existe una cuenta con este correo sin verificar. Inicia sesión con tu contraseña o restablece tu contraseña para verificar tu correo."
+      }, status: :conflict
+    when :provider_conflict
+      render json: {
+        error: "Esta cuenta ya está vinculada a otro perfil de este proveedor."
+      }, status: :conflict
+    when :conflict
+      render json: {
+        error: "Esta cuenta o perfil de proveedor ya está vinculado."
+      }, status: :conflict
+    when :unprocessable
+      render json: {
+        error: "No se pudo vincular la cuenta con el proveedor.",
+        errors: user.errors.full_messages
+      }, status: :unprocessable_entity
     end
   end
 end

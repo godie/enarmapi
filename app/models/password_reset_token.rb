@@ -20,22 +20,45 @@ class PasswordResetToken < ApplicationRecord
     token = SecureRandom.urlsafe_base64(32)
     create!(
       user: user,
+      email: user.email.to_s.strip.downcase.presence,
       token_digest: digest(token),
       expires_at: VALIDITY.from_now
     )
     token
   end
 
-  # Busca un token en claro y lo marca como usado.
+  # Busca un token en claro, valida que el correo del usuario coincida con el
+  # correo al momento de emisión y lo marca como usado de forma atómica.
+  # Los tokens previos a la migración sin `email` registrado fallan cerrado
+  # (devuelven `nil` sin modificar al usuario; al expirar en 30 min, el usuario
+  # simplemente solicita un enlace nuevo).
   def self.consume(token)
-    record = usable.find_by(token_digest: digest(token.to_s))
-    return nil if record.nil?
+    transaction do
+      record = usable.lock.find_by(token_digest: digest(token.to_s))
+      next nil if record.nil?
 
-    record.update!(used_at: Time.current)
+      user = record.user.lock!
+      next nil unless record.matches_user_email?(user)
+
+      record.update!(used_at: Time.current)
+      record
+    end
+  end
+
+  def self.find_usable_for_current_email(token)
+    record = usable.includes(:user).find_by(token_digest: digest(token.to_s))
+    return nil unless record&.matches_user_email?
+
     record
   end
 
   def self.digest(token)
     Digest::SHA256.hexdigest(token.to_s)
+  end
+
+  def matches_user_email?(target_user = user)
+    return false if email.blank? || target_user&.email.blank?
+
+    email.strip.downcase == target_user.email.to_s.strip.downcase
   end
 end

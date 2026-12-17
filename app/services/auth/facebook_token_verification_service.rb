@@ -12,8 +12,19 @@ module Auth
     end
 
     # Verifies the Facebook access token and returns user info.
+    #
+    # Email-verification contract:
+    # - Facebook Graph API does not expose a separate `email_verified` flag on
+    #   `/me`; it only returns `email` when the user granted the `email` scope
+    #   and has a confirmed primary email on Facebook.
+    # - `:email_verified` is `true` only when `debug_token` confirms the `email`
+    #   scope was granted AND `/me` returns a non-blank `email`.
+    # - Otherwise, a synthetic `<facebook_id>@facebook.local` address is
+    #   returned with `email_verified: false` so callers scope the account
+    #   strictly to `facebook_id` without email auto-linking.
+    #
     # @param access_token [String] The Facebook access token from the frontend
-    # @return [Hash] User info containing facebook_id, email, name
+    # @return [Hash] User info containing `:facebook_id`, `:email`, `:name`, `:email_verified`
     # @raises [TokenVerificationError] If the token is invalid or verification fails
     def verify(access_token)
       raise TokenVerificationError, "Access token es requerido" if access_token.blank?
@@ -47,7 +58,8 @@ module Auth
 
         # Check that user granted email permission
         scopes = debug_data["scopes"] || []
-        unless scopes.include?("email")
+        email_scope_granted = scopes.include?("email")
+        unless email_scope_granted
           Rails.logger.warn "Facebook token does not have email permission"
         end
 
@@ -55,7 +67,7 @@ module Auth
         user_graph = Koala::Facebook::API.new(access_token)
         user_info = user_graph.get_object("me", fields: "id,name,email")
 
-        extract_user_info(user_info)
+        extract_user_info(user_info, email_scope_granted: email_scope_granted)
       rescue TokenVerificationError
         # Keep the specific message raised above; do not let the broad rescue below hide it.
         raise
@@ -73,12 +85,14 @@ module Auth
 
     private
 
-    def extract_user_info(profile)
+    def extract_user_info(profile, email_scope_granted: false)
+      verified_email = email_scope_granted ? profile["email"].presence : nil
+
       {
         facebook_id: profile["id"],
-        email: profile["email"].presence || "#{profile['id']}@facebook.local",
+        email: verified_email || "#{profile['id']}@facebook.local",
         name: profile["name"] || "Usuario Facebook",
-        email_verified: profile["email"].present?
+        email_verified: verified_email.present?
       }
     end
   end

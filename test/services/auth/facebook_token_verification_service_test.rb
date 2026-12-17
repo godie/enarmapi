@@ -38,6 +38,26 @@ class Auth::FacebookTokenVerificationServiceTest < ActiveSupport::TestCase
     assert_equal false, info[:email_verified]
   end
 
+  test "treats blank Facebook email as unverified and uses placeholder email" do
+    debug_data = { "is_valid" => true, "application_id" => "app-id", "scopes" => [ "email" ] }
+    stub_graph(debug_data, "id" => "fb-3", "name" => "Blank Email", "email" => "   ")
+
+    info = @service.verify("user-token")
+
+    assert_equal "fb-3@facebook.local", info[:email]
+    assert_equal false, info[:email_verified]
+  end
+
+  test "treats email as unverified when email scope is not granted" do
+    debug_data = { "is_valid" => true, "application_id" => "app-id", "scopes" => [ "public_profile" ] }
+    stub_graph(debug_data, "id" => "fb-4", "name" => "No Scope", "email" => "noscope@example.com")
+
+    info = @service.verify("user-token")
+
+    assert_equal "fb-4@facebook.local", info[:email]
+    assert_equal false, info[:email_verified]
+  end
+
   test "raises when token is blank" do
     assert_raises(Auth::FacebookTokenVerificationService::TokenVerificationError) do
       @service.verify("")

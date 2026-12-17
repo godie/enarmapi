@@ -28,6 +28,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     assert_equal 64, token_record.token_digest.length
     assert_equal @user.id, token_record.user_id
+    assert_equal @user.email.downcase, token_record.email
     assert token_record.expires_at > Time.current
   end
 
@@ -40,6 +41,51 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     @user.reload
     assert @user.authenticate("nueva123")
+    assert @user.email_verified?, "Resetting password via emailed token should verify email"
+  end
+
+  test "rejects reset and leaves account unchanged when address changes between issuance and reset" do
+    @user.update!(email_verified_at: nil)
+    original_password_digest = @user.password_digest
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    @user.update!(email: "changed-after-issue@example.com")
+
+    get "/users/password/reset/validate", params: { token: raw_token }
+    assert_response :success
+    assert_equal false, json_response["valid"]
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :bad_request
+
+    @user.reload
+    assert_equal original_password_digest, @user.password_digest, "Password must remain unchanged on address mismatch"
+    assert_not @user.authenticate("nueva123")
+    assert_not @user.email_verified?, "Email must remain unverified on address mismatch"
+    assert_equal "changed-after-issue@example.com", @user.email
+  end
+
+  test "rejects outstanding reset tokens without a recorded email and leaves account unchanged" do
+    @user.update!(email_verified_at: nil)
+    original_password_digest = @user.password_digest
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+    token_record.update!(email: nil)
+
+    get "/users/password/reset/validate", params: { token: raw_token }
+    assert_response :success
+    assert_equal false, json_response["valid"]
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :bad_request
+
+    @user.reload
+    assert_equal original_password_digest, @user.password_digest, "Password must remain unchanged for tokens without a recorded email"
+    assert_not @user.authenticate("nueva123")
+    assert_not @user.email_verified?, "Email must remain unverified for tokens without a recorded email"
+    assert_nil token_record.reload.used_at
   end
 
   test "rejects an invalid token" do
