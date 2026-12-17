@@ -161,6 +161,70 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "existing_google_id", user_with_social_ids.google_id, "PUT /users/:id must not overwrite google_id for admin"
   end
 
+  test "should persist preferences sent as an object" do
+    user_to_update = User.create!(username: "prefs", email: "prefs@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { preferences: {
+          priority_category_id: 3,
+          exam_year: 2026,
+          specialties: [ 1, 2, 5 ]
+        } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    user_to_update.reload
+    assert_equal 3, user_to_update.preferences["priority_category_id"]
+    assert_equal 2026, user_to_update.preferences["exam_year"]
+    assert_equal [ 1, 2, 5 ], user_to_update.preferences["specialties"]
+  end
+
+  test "should merge preferences instead of replacing the saved ones" do
+    user_to_update = User.create!(username: "prefsmerge", email: "prefsmerge@example.com", password: "password")
+    user_to_update.update!(preferences: { "theme" => "dark", "specialty" => "Cardiología" })
+
+    put user_url(user_to_update),
+        params: { user: { preferences: { exam_year: 2026 } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    preferences = user_to_update.reload.preferences
+    assert_equal 2026, preferences["exam_year"]
+    assert_equal "dark", preferences["theme"], "keys not sent must be kept"
+    assert_equal "Cardiología", preferences["specialty"], "keys not sent must be kept"
+  end
+
+  test "should coerce preferences values to the expected types" do
+    user_to_update = User.create!(username: "prefscast", email: "prefscast@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { preferences: {
+          priority_category_id: "7",
+          exam_year: "2026",
+          specialties: [ "3", "4" ]
+        } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    preferences = user_to_update.reload.preferences
+    assert_equal 7, preferences["priority_category_id"]
+    assert_equal 2026, preferences["exam_year"]
+    assert_equal [ 3, 4 ], preferences["specialties"]
+  end
+
+  test "should ignore unknown preference keys" do
+    user_to_update = User.create!(username: "prefsunknown", email: "prefsunknown@example.com", password: "password")
+
+    put user_url(user_to_update),
+        params: { user: { preferences: { exam_year: 2026, is_admin: true } } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    preferences = user_to_update.reload.preferences
+    assert_equal 2026, preferences["exam_year"]
+    assert_not preferences.key?("is_admin"), "unknown keys must not be stored"
+  end
+
   test "should show user when authenticated" do
     # Create a user to show, or use an existing one if not admin
     user_to_show = User.create!(username: "showme", email: "showme@example.com", password: "password")
@@ -283,6 +347,55 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :ok
     assert_equal "google_123", user.reload.google_id
+  end
+
+  test "GET me/stats includes progress by specialty" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    # Una categoria con 2 preguntas; el jugador responde 1 (correcta).
+    category = Category.create!(name: "Cardio Progreso")
+    q1 = Question.create!(text: "q1", category: category)
+    Question.create!(text: "q2", category: category)
+    right = q1.answers.create!(text: "right", is_correct: true)
+    UserAnswer.create!(user: player, question: q1, answer: right)
+
+    get me_stats_users_url, headers: headers, as: :json
+    assert_response :success
+
+    entry = JSON.parse(response.body)["progress_by_specialty"].find { |s| s["category_id"] == category.id }
+    assert_not_nil entry, "stats must include the answered specialty"
+    assert_equal "Cardio Progreso", entry["name"]
+    assert_equal 1, entry["answered"]
+    assert_equal 1, entry["correct"]
+    assert_equal 2, entry["total_questions"]
+    assert_equal 50.0, entry["progress"]
+  end
+
+  test "GET me/stats progress counts distinct questions, not repeated attempts" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    category = Category.create!(name: "Neuro Progreso")
+    q1 = Question.create!(text: "q1", category: category)
+    Question.create!(text: "q2", category: category)
+    right = q1.answers.create!(text: "right", is_correct: true)
+    wrong = q1.answers.create!(text: "wrong", is_correct: false)
+
+    # La misma pregunta respondida 3 veces (1 bien, 2 mal) no debe contar x3.
+    UserAnswer.create!(user: player, question: q1, answer: right)
+    UserAnswer.create!(user: player, question: q1, answer: wrong)
+    UserAnswer.create!(user: player, question: q1, answer: wrong)
+
+    get me_stats_users_url, headers: headers, as: :json
+    assert_response :success
+
+    entry = JSON.parse(response.body)["progress_by_specialty"].find { |s| s["category_id"] == category.id }
+    assert_not_nil entry
+    assert_equal 1, entry["answered"], "answered must count distinct questions"
+    assert_equal 2, entry["total_questions"]
+    assert_equal 50.0, entry["progress"], "progress must use distinct questions"
+    assert_equal 0.0, entry["accuracy"], "accuracy must use the last attempt (wrong)"
   end
 
   test "GET me/contributions returns current user contributions when authenticated" do

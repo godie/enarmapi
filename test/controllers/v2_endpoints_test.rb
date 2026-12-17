@@ -29,6 +29,17 @@ class V2EndpointsTest < ActionDispatch::IntegrationTest
     assert_operator json["topPlayers"].first["points"], :>=, json["currentUser"]["points"]
   end
 
+  test "national leaderboard does not return a placeholder avatar" do
+    get "/v2/leaderboard/national", headers: @headers
+    assert_response :success
+    json = JSON.parse(response.body)
+
+    assert_nil json["currentUser"]["avatar"], "currentUser avatar must be null"
+    json["topPlayers"].each do |player|
+      assert_nil player["avatar"], "topPlayers avatar must be null"
+    end
+  end
+
   test "should get image bank" do
     get "/v2/images/bank", headers: @headers
     assert_response :success

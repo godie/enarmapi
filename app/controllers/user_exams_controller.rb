@@ -10,7 +10,7 @@ class UserExamsController < ApplicationController
 
   # GET /user_exams/1
   def show
-    render json: @user_exam, include: {
+    json = @user_exam.as_json(include: {
       exam: {
         include: {
           exam_questions: {
@@ -23,12 +23,27 @@ class UserExamsController < ApplicationController
         }
       },
       user_exam_answers: {}
-    }
+    })
+
+    # Al resolver el simulacro no se le dice al jugador cual respuesta es la
+    # correcta; el admin si lo ve (gestion).
+    unless @current_user.admin?
+      json["exam"]["exam_questions"].each do |eq|
+        (eq["question"]["answers"] || []).each { |answer| answer.delete("is_correct") }
+      end
+    end
+
+    render json: json
   end
 
   # POST /user_exams
   def create
     @exam = Exam.find(params[:exam_id])
+    # Un jugador no puede arrancar un examen desactivado; el admin si (pruebas).
+    if !@exam.active && !@current_user.admin?
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
+    end
+
     @user_exam = @current_user.user_exams.build(exam: @exam, status: "in_progress", started_at: Time.current)
 
     if @user_exam.save
