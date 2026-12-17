@@ -1,4 +1,9 @@
 class ClinicalCasesController < ApplicationController
+  # Datos de moderacion (autor y notas internas): SOLO para admin. Para el
+  # jugador se omiten por privacidad (no debe ver quien propuso cada caso ni las
+  # notas de moderacion). Ver enarmapi#190.
+  MODERATION_FIELDS = [ :moderation_notes, :rejection_reason ].freeze
+
   before_action :authenticate_admin_or_player!, only: [ :index, :show, :create ]
   before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image ]
   before_action :authenticate_user!, only: [ :upload_image ]
@@ -20,7 +25,11 @@ class ClinicalCasesController < ApplicationController
     end
     # Conteo de preguntas en una sola consulta agregada (evita N+1 en el admin).
     counts = Question.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
-    cases_json = @cases.map { |c| c.as_json.merge("questions_count" => counts[c.id] || 0, "author" => author_json(c)) }
+    cases_json = @cases.map do |c|
+      c.as_json(except: MODERATION_FIELDS)
+       .merge("questions_count" => counts[c.id] || 0)
+       .merge(admin_only_fields(c))
+    end
 
     render json: { current_page: @cases.current_page, per_page: @cases.per_page, total_entries: @cases.total_entries, clinical_cases: cases_json }
   end
@@ -87,12 +96,18 @@ class ClinicalCasesController < ApplicationController
   end
 
   def clinical_case_json(clinical_case)
-    clinical_case.as_json(include: { questions: { include: :answers } })
-                 .merge("image_url" => image_url(clinical_case), "author" => author_json(clinical_case))
+    json = clinical_case.as_json(include: { questions: { include: :answers } }, except: MODERATION_FIELDS)
+    json.merge("image_url" => image_url(clinical_case)).merge(admin_only_fields(clinical_case))
+  end
+
+  def admin_only_fields(clinical_case)
+    return {} unless @current_user&.admin?
+
+    { "moderation_notes" => clinical_case.moderation_notes, "author" => author_json(clinical_case) }
   end
 
   # Autor del caso para la pantalla de moderacion (id/name/username). null si no
-  # hay autor (casos antiguos sin user_id). Ver enarmapi#190.
+  # hay autor (casos antiguos sin user_id).
   def author_json(clinical_case)
     author = clinical_case.user
     return nil unless author

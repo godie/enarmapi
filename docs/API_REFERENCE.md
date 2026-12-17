@@ -175,8 +175,8 @@ Content-Type: application/json
 
 ### Moderación de casos clínicos (admin)
 
-- `GET /clinical_cases` y `GET /clinical_cases/:id` incluyen **`author`**: `{ "id": <id>, "name": <name|null>, "username": <username> }` o `null` si el caso no tiene autor. `GET /clinical_cases` también incluye `questions_count`.
-- Campos nuevos: **`moderation_notes`** (texto, libre, opcional) y **`rejection_reason`** (texto).
+- `GET /clinical_cases` y `GET /clinical_cases/:id` incluyen, **solo para admin**, **`author`** (`{ "id": <id>, "name": <name|null>, "username": <username> }` o `null` si el caso no tiene autor) y **`moderation_notes`**. Para un jugador esas claves **se omiten** (privacidad: no ve quién propuso cada caso). `GET /clinical_cases` también incluye `questions_count` para todos.
+- Campos nuevos: **`moderation_notes`** (texto, libre, opcional; solo admin) y **`rejection_reason`** (texto; se expone al autor vía `/users/me/contributions`).
 - `PATCH /clinical_cases/:id` con `status: "rejected"` **exige `rejection_reason`** (si falta → `422`, el estado no cambia). `moderation_notes` es opcional. Solo admin.
 - Los casos rechazados antes de este campo (motivo `null`) se pueden seguir editando sin exigir el motivo.
 

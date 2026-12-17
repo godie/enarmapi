@@ -373,6 +373,28 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal author.id, JSON.parse(response.body)["author"]["id"]
   end
 
+  test "player does not get author or moderation_notes (privacy)" do
+    author = users(:user_one)
+    cc = ClinicalCase.create!(name: "Priv", category: @category, status: :published,
+                              user_id: author.id, moderation_notes: "interna", rejection_reason: "x")
+
+    # index como jugador
+    get clinical_cases_url, headers: player_auth_headers(users(:user_two)), as: :json
+    assert_response :success
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["id"] == cc.id }
+    assert_not_nil row
+    assert_not row.key?("author"), "player must not receive the author"
+    assert_not row.key?("moderation_notes"), "player must not receive moderation_notes"
+    assert_not row.key?("rejection_reason"), "player must not receive rejection_reason"
+
+    # show como jugador (es el autor del caso: tampoco lo necesita)
+    get clinical_case_url(cc), headers: player_auth_headers(author), as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_not body.key?("author"), "the author viewing their own case must not receive author"
+    assert_not body.key?("moderation_notes")
+  end
+
   test "rejecting a case without rejection_reason is 422" do
     cc = ClinicalCase.create!(name: "ToReject", category: @category, status: :pending)
 
