@@ -241,6 +241,55 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "google_123", user.reload.google_id
   end
 
+  test "GET me/stats includes progress by specialty" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    # Una categoria con 2 preguntas; el jugador responde 1 (correcta).
+    category = Category.create!(name: "Cardio Progreso")
+    q1 = Question.create!(text: "q1", category: category)
+    Question.create!(text: "q2", category: category)
+    right = q1.answers.create!(text: "right", is_correct: true)
+    UserAnswer.create!(user: player, question: q1, answer: right)
+
+    get me_stats_users_url, headers: headers, as: :json
+    assert_response :success
+
+    entry = JSON.parse(response.body)["progress_by_specialty"].find { |s| s["category_id"] == category.id }
+    assert_not_nil entry, "stats must include the answered specialty"
+    assert_equal "Cardio Progreso", entry["name"]
+    assert_equal 1, entry["answered"]
+    assert_equal 1, entry["correct"]
+    assert_equal 2, entry["total_questions"]
+    assert_equal 50.0, entry["progress"]
+  end
+
+  test "GET me/stats progress counts distinct questions, not repeated attempts" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    category = Category.create!(name: "Neuro Progreso")
+    q1 = Question.create!(text: "q1", category: category)
+    Question.create!(text: "q2", category: category)
+    right = q1.answers.create!(text: "right", is_correct: true)
+    wrong = q1.answers.create!(text: "wrong", is_correct: false)
+
+    # La misma pregunta respondida 3 veces (1 bien, 2 mal) no debe contar x3.
+    UserAnswer.create!(user: player, question: q1, answer: right)
+    UserAnswer.create!(user: player, question: q1, answer: wrong)
+    UserAnswer.create!(user: player, question: q1, answer: wrong)
+
+    get me_stats_users_url, headers: headers, as: :json
+    assert_response :success
+
+    entry = JSON.parse(response.body)["progress_by_specialty"].find { |s| s["category_id"] == category.id }
+    assert_not_nil entry
+    assert_equal 1, entry["answered"], "answered must count distinct questions"
+    assert_equal 2, entry["total_questions"]
+    assert_equal 50.0, entry["progress"], "progress must use distinct questions"
+    assert_equal 0.0, entry["accuracy"], "accuracy must use the last attempt (wrong)"
+  end
+
   test "GET me/contributions returns current user contributions when authenticated" do
     get me_contributions_users_url, headers: @auth_headers, as: :json
     assert_response :success
