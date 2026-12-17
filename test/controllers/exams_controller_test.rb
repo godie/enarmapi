@@ -80,6 +80,47 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  # --- Player access (solo examenes activos, sin is_correct) ---
+  test "player can list exams but only active ones" do
+    inactive = Exam.create!(name: "Inactivo", category: @category, active: false)
+
+    get exams_url, headers: player_auth_headers, as: :json
+    assert_response :success
+
+    ids = JSON.parse(response.body).map { |exam| exam["id"] }
+    assert_includes ids, @existing_exam.id, "player must see active exams"
+    assert_not_includes ids, inactive.id, "player must not see inactive exams"
+  end
+
+  test "player can show an active exam" do
+    get exam_url(@existing_exam), headers: player_auth_headers, as: :json
+    assert_response :success
+  end
+
+  test "player cannot show an inactive exam" do
+    inactive = Exam.create!(name: "Inactivo", category: @category, active: false)
+
+    get exam_url(inactive), headers: player_auth_headers, as: :json
+    assert_response :not_found
+  end
+
+  test "player can filter exams by category" do
+    get "#{exams_url}?category_id=#{@category.id}", headers: player_auth_headers, as: :json
+    assert_response :success
+    JSON.parse(response.body).each do |exam|
+      assert_equal @category.id, exam["category_id"]
+    end
+  end
+
+  test "admin still sees inactive exams" do
+    inactive = Exam.create!(name: "Inactivo", category: @category, active: false)
+
+    get exams_url, headers: @auth_headers, as: :json
+    assert_response :success
+    ids = JSON.parse(response.body).map { |exam| exam["id"] }
+    assert_includes ids, inactive.id, "admin must see inactive exams"
+  end
+
   # --- CRUD Tests (as Admin) ---
   test "should get index of exams when authenticated" do
     get exams_url, headers: @auth_headers, as: :json
