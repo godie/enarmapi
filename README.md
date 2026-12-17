@@ -84,6 +84,9 @@ Detailed reference (headers, status codes, examples per endpoint):
 
 - `docs/API_REFERENCE.md`
 
+Deployment (Render): los deploys **no** corren migraciones; ver
+`docs/deploy.md` (usar `bin/rails db:migrate` como pre-deploy command).
+
 ### Health Check
 
 *   **GET /up**
