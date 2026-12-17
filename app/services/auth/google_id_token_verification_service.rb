@@ -18,9 +18,16 @@ module Auth
     end
 
     # Verifies the Google ID token and returns the payload with user info.
+    #
+    # Email-verification contract:
+    # - `:email_verified` is `true` only when the verified Google ID token
+    #   contains a non-blank `email` AND strictly boolean `email_verified == true`.
+    # - Missing, `false`, or non-boolean `email_verified` claims (or a blank
+    #   email) always yield `email_verified: false`.
+    #
     # @param token [String] The Google ID token from the frontend
     # @param expected_client_id [String] The Google Client ID to validate against
-    # @return [Hash] The verified token payload containing email, name, sub (google_id)
+    # @return [Hash] User info containing `:google_id`, `:email`, `:name`, `:email_verified`
     # @raises [TokenVerificationError] If the token is invalid or verification fails
     def verify(token, expected_client_id: client_id)
       raise TokenVerificationError, "Token es requerido" if token.blank?
@@ -40,11 +47,13 @@ module Auth
     end
 
     def extract_user_info(payload)
+      email = payload["email"].presence
+
       {
         google_id: payload["sub"],
-        email: payload["email"],
+        email: email,
         name: payload["name"] || payload["given_name"] || "Usuario",
-        email_verified: payload["email_verified"] == true
+        email_verified: email.present? && payload["email_verified"] == true
       }
     end
   end
