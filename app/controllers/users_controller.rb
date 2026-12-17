@@ -237,6 +237,11 @@ class UsersController < ApplicationController
 
   def find_or_create_social_user(user_info, provider_field:)
     provider_id = user_info[provider_field]
+    if provider_id.blank?
+      render json: { error: "Identificador de proveedor inválido." }, status: :unauthorized
+      return
+    end
+
     user = User.find_by(provider_field => provider_id)
 
     if user
@@ -249,15 +254,7 @@ class UsersController < ApplicationController
       user = User.find_by("lower(email) = ?", normalized_email) if normalized_email.present?
 
       if user
-        unless user.email_verified?
-          render json: {
-            error: "Ya existe una cuenta con este correo sin verificar. Inicia sesión con tu contraseña o restablece tu contraseña para verificar tu correo."
-          }, status: :conflict
-          return
-        end
-
-        user.update(provider_field => provider_id) if user[provider_field].blank?
-        render json: user_json(user), status: :ok
+        link_verified_social_user(user, provider_field, provider_id)
         return
       end
     end
@@ -277,5 +274,33 @@ class UsersController < ApplicationController
     else
       render json: user.errors, status: :unprocessable_entity
     end
+  rescue ActiveRecord::RecordNotUnique
+    render json: { error: "Esta cuenta o perfil de proveedor ya está vinculado." }, status: :conflict
+  end
+
+  def link_verified_social_user(user, provider_field, provider_id)
+    unless user.email_verified?
+      render json: {
+        error: "Ya existe una cuenta con este correo sin verificar. Inicia sesión con tu contraseña o restablece tu contraseña para verificar tu correo."
+      }, status: :conflict
+      return
+    end
+
+    if user[provider_field].present? && user[provider_field] != provider_id
+      render json: {
+        error: "Esta cuenta ya está vinculada a otro perfil de este proveedor."
+      }, status: :conflict
+      return
+    end
+
+    if user[provider_field].blank? && !user.update(provider_field => provider_id)
+      render json: {
+        error: "No se pudo vincular la cuenta con el proveedor.",
+        errors: user.errors.full_messages
+      }, status: :unprocessable_entity
+      return
+    end
+
+    render json: user_json(user), status: :ok
   end
 end

@@ -20,6 +20,7 @@ class PasswordResetToken < ApplicationRecord
     token = SecureRandom.urlsafe_base64(32)
     create!(
       user: user,
+      email: user.email.to_s.strip.downcase.presence,
       token_digest: digest(token),
       expires_at: VALIDITY.from_now
     )
@@ -37,5 +38,11 @@ class PasswordResetToken < ApplicationRecord
 
   def self.digest(token)
     Digest::SHA256.hexdigest(token.to_s)
+  end
+
+  def matches_user_email?(target_user = user)
+    return false if email.blank? || target_user&.email.blank?
+
+    email.strip.downcase == target_user.email.to_s.strip.downcase
   end
 end

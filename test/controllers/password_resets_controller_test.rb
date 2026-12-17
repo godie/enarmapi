@@ -28,6 +28,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     assert_equal 64, token_record.token_digest.length
     assert_equal @user.id, token_record.user_id
+    assert_equal @user.email.downcase, token_record.email
     assert token_record.expires_at > Time.current
   end
 
@@ -41,6 +42,21 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     @user.reload
     assert @user.authenticate("nueva123")
     assert @user.email_verified?, "Resetting password via emailed token should verify email"
+  end
+
+  test "does not verify email when address changes between reset issuance and reset" do
+    @user.update!(email_verified_at: nil)
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    @user.update!(email: "changed-after-issue@example.com")
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+
+    @user.reload
+    assert @user.authenticate("nueva123")
+    assert_not @user.email_verified?, "Resetting password with a token issued for a prior email must not verify the new email"
   end
 
   test "rejects an invalid token" do

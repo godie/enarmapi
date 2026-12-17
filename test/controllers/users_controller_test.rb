@@ -405,6 +405,50 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil user.reload.facebook_id
   end
 
+  test "should reject facebook login when verified email account is bound to a different facebook_id" do
+    user = User.create!(
+      username: "fbconflict",
+      email: "fbconflict@example.com",
+      password: "password123",
+      facebook_id: "fb_existing_1",
+      email_verified_at: Time.current
+    )
+
+    stub_facebook_verification("fb_other_2", email: user.email, name: "Other FB User")
+
+    post facebook_login_users_url,
+         params: { facebook_access_token: "fb_token_conflict" },
+         as: :json
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token on conflicting facebook_id binding"
+    assert_equal "fb_existing_1", user.reload.facebook_id
+  end
+
+  test "should not sign in via facebook when persisting facebook_id fails" do
+    user = User.create!(
+      username: "fbfail",
+      email: "fbfail@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
+
+    stub_facebook_verification("fb_fail_1", email: user.email, name: "FB Fail User")
+    User.any_instance.expects(:update).with(facebook_id: "fb_fail_1").returns(false)
+
+    post facebook_login_users_url,
+         params: { facebook_access_token: "fb_token_fail" },
+         as: :json
+
+    assert_response :unprocessable_entity
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token when facebook_id persistence fails"
+    assert_nil user.reload.facebook_id
+  end
+
   test "should scope unverified facebook login strictly to facebook_id" do
     stub_facebook_verification(
       "fb_no_email_1",
@@ -518,6 +562,50 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     response_json = JSON.parse(response.body)
     assert response_json["error"].present?
     assert_not response_json.key?("token"), "Response must not issue a token for an unverified account"
+    assert_nil user.reload.google_id
+  end
+
+  test "should reject google login when verified email account is bound to a different google_id" do
+    user = User.create!(
+      username: "gconflict",
+      email: "gconflict@example.com",
+      password: "password123",
+      google_id: "google_existing_1",
+      email_verified_at: Time.current
+    )
+
+    stub_google_verification("google_other_2", email: user.email, name: "Other Google User")
+
+    post google_login_users_url,
+         params: { google_id_token: "google_token_conflict" },
+         as: :json
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token on conflicting google_id binding"
+    assert_equal "google_existing_1", user.reload.google_id
+  end
+
+  test "should not sign in via google when persisting google_id fails" do
+    user = User.create!(
+      username: "gfail",
+      email: "gfail@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
+
+    stub_google_verification("google_fail_1", email: user.email, name: "Google Fail User")
+    User.any_instance.expects(:update).with(google_id: "google_fail_1").returns(false)
+
+    post google_login_users_url,
+         params: { google_id_token: "google_token_fail" },
+         as: :json
+
+    assert_response :unprocessable_entity
+    response_json = JSON.parse(response.body)
+    assert response_json["error"].present?
+    assert_not response_json.key?("token"), "Response must not issue a token when google_id persistence fails"
     assert_nil user.reload.google_id
   end
 
