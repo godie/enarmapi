@@ -60,6 +60,11 @@ class StripeService
       plan && { amount_cents: plan[:amount_cents], currency: plan[:currency] }
     end
 
+    # Monto en la unidad mayor (para mostrar). 0 si el plan no existe.
+    def plan_amount(plan_id)
+      (PLANS.dig(plan_id, :amount_cents) || 0) / 100.0
+    end
+
     private
 
     # Con price id configurado se reutiliza el Price de Stripe (recomendado en
