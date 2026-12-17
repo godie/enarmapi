@@ -1,15 +1,22 @@
 class ExamsController < ApplicationController
-  before_action :authenticate_admin!
+  # El jugador necesita listar/ver examenes para el simulacro; el admin ve todo.
+  before_action :authenticate_user!, only: [ :index, :show ]
+  before_action :authenticate_admin!, except: [ :index, :show ]
   before_action :set_exam, only: [ :show, :update, :destroy ]
 
   # GET /exams
   def index
     @exams = Exam.all
+    @exams = @exams.where(category_id: params[:category_id]) if params[:category_id].present?
+    # El jugador solo ve examenes activos; el admin ve todos.
+    @exams = @exams.where(active: true) unless @current_user.admin?
     render json: @exams, include: { exam_questions: { include: :question } }
   end
 
   # GET /exams/1
   def show
+    return render json: { error: "Exam not found" }, status: :not_found if !@current_user.admin? && !@exam.active
+
     render json: @exam, include: { exam_questions: { include: :question } }
   end
 
