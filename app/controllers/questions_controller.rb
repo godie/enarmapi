@@ -3,30 +3,34 @@ class QuestionsController < ApplicationController
   before_action :set_question, only: [ :show, :update, :destroy ]
 
   # GET /questions
-  # GET /questions?clinical_case_id=:clinical_case_id
-  # GET /questions?category_id=:category_id
+  # GET /questions?q=:text&category_id=:id&clinical_case_id=:id&page=&per_page=
   def index
     if params[:clinical_case_id]
       @clinical_case = ClinicalCase.find_by(id: params[:clinical_case_id])
-      if @clinical_case
-        @questions = @clinical_case.questions
-      else
-        return render json: { error: "ClinicalCase not found" }, status: :not_found
-      end
+      return render json: { error: "ClinicalCase not found" }, status: :not_found unless @clinical_case
+
+      @questions = @clinical_case.questions
     elsif params[:category_id]
       @category = Category.find_by(id: params[:category_id])
-      if @category
-        # Use the scope defined in Question model
-        @questions = Question.by_category(params[:category_id])
-      else
-        return render json: { error: "Category not found" }, status: :not_found
-      end
+      return render json: { error: "Category not found" }, status: :not_found unless @category
+
+      @questions = Question.by_category(params[:category_id])
     else
-      # Consider pagination for listing all questions
-      @questions = Question.all.order(id: :desc)
+      @questions = Question.all
     end
-    @questions = @questions.paginate(pagination_params).includes(:answers, :category, :clinical_case)
-    render json: { current_page: @questions.current_page, per_page: @questions.per_page, total_entries: @questions.total_entries, questions: @questions }, include: [ :answers, :category, :clinical_case ]
+
+    if params[:q].present?
+      @questions = @questions.where("LOWER(questions.text) LIKE ?", "%#{params[:q].to_s.strip.downcase}%")
+    end
+
+    @questions = @questions.order(id: :desc).paginate(pagination_params).includes(:answers, :category, :clinical_case)
+
+    render json: {
+      current_page: @questions.current_page,
+      per_page: @questions.per_page,
+      total_entries: @questions.total_entries,
+      questions: @questions.map { |q| question_json(q) }
+    }
   end
 
   # GET /questions/:id
@@ -67,6 +71,16 @@ class QuestionsController < ApplicationController
     @question = Question.find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "Question not found" }, status: :not_found
+  end
+
+  # Vista de lista: campos de la pregunta + su categoria efectiva (la propia o
+  # la del caso clinico) como category_id/category_name. Ver enarmapi#189.
+  def question_json(question)
+    effective = question.effective_category
+    question.as_json(include: [ :answers, :category, :clinical_case ]).merge(
+      "category_id" => effective&.id,
+      "category_name" => effective&.name
+    )
   end
 
   def question_params

@@ -142,6 +142,60 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, JSON.parse(response.body)["questions"].size
   end
 
+  test "index filters by q on text (case-insensitive)" do
+    unique = "ZebraFan#{SecureRandom.hex(3)}"
+    match = Question.create!(text: "Texto con #{unique} dentro", category: @category_one)
+    Question.create!(text: "Otra cosa distinta", category: @category_one)
+
+    get "#{questions_url}?q=#{unique.downcase}", headers: @auth_headers, as: :json
+    assert_response :success
+
+    questions = JSON.parse(response.body)["questions"]
+    assert_includes questions.map { |q| q["id"] }, match.id
+    assert_equal 1, questions.size, "q must filter by text"
+  end
+
+  test "index combines q with category_id" do
+    unique = "MixFilter#{SecureRandom.hex(3)}"
+    in_cat = Question.create!(text: "#{unique} en cat one", category: @category_one)
+    Question.create!(text: "#{unique} en cat two", category: @category_two)
+
+    get "#{questions_url}?q=#{unique}&category_id=#{@category_one.id}", headers: @auth_headers, as: :json
+    assert_response :success
+
+    ids = JSON.parse(response.body)["questions"].map { |q| q["id"] }
+    assert_equal [ in_cat.id ], ids
+  end
+
+  test "index combines q with clinical_case_id" do
+    unique = "CaseFilter#{SecureRandom.hex(3)}"
+    in_case = @clinical_case_one.questions.create!(text: "#{unique} q")
+    Question.create!(text: "#{unique} suelta", category: @category_one)
+
+    get "#{questions_url}?q=#{unique}&clinical_case_id=#{@clinical_case_one.id}", headers: @auth_headers, as: :json
+    assert_response :success
+
+    ids = JSON.parse(response.body)["questions"].map { |q| q["id"] }
+    assert_equal [ in_case.id ], ids
+  end
+
+  test "index exposes the effective category (own or from the clinical case)" do
+    # pregunta suelta con categoria propia
+    standalone = Question.create!(text: "StandaloneEff", category: @category_one)
+    # pregunta dentro de un caso: su categoria efectiva es la del caso
+    in_case = @clinical_case_one.questions.create!(text: "InCaseEff")
+
+    get "#{questions_url}?q=Eff", headers: @auth_headers, as: :json
+    assert_response :success
+
+    by_id = JSON.parse(response.body)["questions"].index_by { |q| q["id"] }
+    assert_equal @category_one.id, by_id[standalone.id]["category_id"]
+    assert_equal @category_one.name, by_id[standalone.id]["category_name"]
+    assert_equal @clinical_case_one.category_id, by_id[in_case.id]["category_id"],
+                 "effective category must be the clinical case's category"
+    assert_equal @clinical_case_one.category.name, by_id[in_case.id]["category_name"]
+  end
+
   # CREATE Tests
   test "should create question associated with a clinical_case" do
     assert_difference("Question.count", 1) do
