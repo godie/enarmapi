@@ -54,6 +54,31 @@ class ApplicationController < ActionController::API
 
   private
 
+  # Normaliza page/per_page a enteros positivos. Un page mal formado (hash,
+  # string, negativo) cae a 1 y per_page se limita a MAX_PER_PAGE, para que un
+  # parametro raro no reviente paginate (ver enarmapi#188).
+  MAX_PER_PAGE = 100
+
+  def normalized_page
+    page = Integer(params[:page])
+    page.positive? ? page : 1
+  rescue TypeError, ArgumentError
+    1
+  end
+
+  def normalized_per_page(default: nil)
+    value = Integer(params[:per_page])
+    value.positive? ? [ value, MAX_PER_PAGE ].min : default
+  rescue TypeError, ArgumentError
+    default
+  end
+
+  # Hash listo para will_paginate; omite per_page si no viene (usa el del modelo).
+  def pagination_params(default_per_page: nil)
+    per_page = normalized_per_page(default: default_per_page)
+    per_page ? { page: normalized_page, per_page: per_page } : { page: normalized_page }
+  end
+
   def decoded_token
     header = request.headers["Authorization"]
     header = header.split(" ").last if header

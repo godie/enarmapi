@@ -130,6 +130,18 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
   end
 
 
+  test "index does not 500 when page is a nested hash" do
+    get "#{questions_url}?page[page]=1&page[q]=x", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body)["current_page"]
+  end
+
+  test "index accepts per_page" do
+    get "#{questions_url}?per_page=1", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body)["questions"].size
+  end
+
   # CREATE Tests
   test "should create question associated with a clinical_case" do
     assert_difference("Question.count", 1) do

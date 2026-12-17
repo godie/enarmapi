@@ -13,7 +13,7 @@ class UsersController < ApplicationController
       query = "%#{params[:q].to_s.strip.downcase}%"
       users = users.where("LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q", q: query)
     end
-    users = users.paginate(page: params[:page], per_page: params[:per_page] || 20)
+    users = users.paginate(pagination_params(default_per_page: 20))
 
     render json: {
       current_page: users.current_page,

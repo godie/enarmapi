@@ -53,6 +53,25 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "index does not 500 when page is a nested hash" do
+    get "#{clinical_cases_url}?page[page]=1&page[q]=caso", headers: @auth_headers, as: :json
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 1, json["current_page"]
+  end
+
+  test "index accepts per_page with a cap" do
+    get "#{clinical_cases_url}?per_page=1000", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_operator JSON.parse(response.body)["per_page"], :<=, 100
+  end
+
+  test "index falls back to page 1 for a non-numeric page" do
+    get "#{clinical_cases_url}?page=abc", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body)["current_page"]
+  end
+
   test "should get unauthorized on update without token" do
     put clinical_case_url(@existing_clinical_case), params: { clinical_case: { name: "Updated Title Attempt" } }, as: :json # Changed from title
     assert_response :unauthorized

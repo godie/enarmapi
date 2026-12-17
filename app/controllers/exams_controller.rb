@@ -14,7 +14,7 @@ class ExamsController < ApplicationController
     # Paginacion opt-in: sin ?page sigue siendo un array plano (contrato del
     # front). Con ?page devuelve el objeto paginado del resto del proyecto.
     if params[:page].present?
-      page = @exams.paginate(page: params[:page], per_page: params[:per_page] || 20)
+      page = @exams.paginate(pagination_params(default_per_page: 20))
       return render json: {
         current_page: page.current_page,
         per_page: page.per_page,

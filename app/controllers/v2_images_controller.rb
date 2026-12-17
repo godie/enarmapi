@@ -16,7 +16,7 @@ class V2ImagesController < ApplicationController
       cases = cases.where("clinical_cases.name LIKE :search OR clinical_cases.tags LIKE :search", search: search)
     end
 
-    cases = cases.paginate(page: params[:page] || 1, per_page: 20)
+    cases = cases.paginate(pagination_params(default_per_page: 20))
 
     render json: {
       images: cases.map { |c|
