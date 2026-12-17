@@ -147,7 +147,7 @@ class UsersController < ApplicationController
     attrs = params.require(:user).permit(permitted)
 
     if params.dig(:user, :preferences).present?
-      attrs[:preferences] = (@user&.preferences || {}).merge(normalized_preferences)
+      attrs[:preferences] = (@user&.preferences_hash || {}).merge(normalized_preferences)
     end
 
     attrs
@@ -171,7 +171,7 @@ class UsersController < ApplicationController
       email: user.email,
       username: user.username,
       role: user.role,
-      preferences: user.preferences,
+      preferences: user.preferences_hash,
       token: token
     }
   end
