@@ -57,4 +57,33 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unauthorized
   end
+
+  test "lists plans from StripeService without calling Stripe" do
+    StripeService.expects(:create_checkout_session).never
+
+    get "/v2/payments/plans", headers: player_auth_headers(@user)
+
+    assert_response :success
+    plan = json_response["plans"].find { |p| p["id"] == "premium_monthly" }
+    assert_not_nil plan, "must expose premium_monthly"
+    assert_equal "ENARM Premium Mensual", plan["name"]
+    assert_equal 9900, plan["amount_cents"]
+    assert_equal "mxn", plan["currency"]
+    assert_equal "month", plan["interval"]
+    assert_equal false, plan["tax_included"]
+  end
+
+  test "plans endpoint exposes every configured plan" do
+    get "/v2/payments/plans", headers: player_auth_headers(@user)
+
+    assert_response :success
+    ids = json_response["plans"].map { |p| p["id"] }
+    assert_equal StripeService::PLANS.keys, ids
+  end
+
+  test "plans endpoint requires authentication" do
+    get "/v2/payments/plans"
+
+    assert_response :unauthorized
+  end
 end

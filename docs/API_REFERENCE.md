@@ -789,6 +789,29 @@ Image validation rules for update are the same as create:
 - Query params: `token`
 - Status codes: `302` (redirect to `{APP_URL}/reset-password?token=...`)
 
+### GET `/v2/payments/plans`
+- Purpose: List the available plans with real prices (no Stripe call).
+- Required headers: `Authorization: Bearer <JWT>`
+- Status codes: `200`, `401`
+- Example response (`200`):
+```json
+{
+  "plans": [
+    {
+      "id": "premium_monthly",
+      "name": "ENARM Premium Mensual",
+      "amount_cents": 9900,
+      "currency": "mxn",
+      "interval": "month",
+      "tax_included": false
+    }
+  ]
+}
+```
+- Notes: `id` is the `planId` accepted by `create-checkout-session`. Prices come from
+  `StripeService::PLANS`. There is no tax rule in the project, so `tax_included` is
+  `false` and `amount_cents` is what Stripe charges. Works even if Stripe is not configured.
+
 ### POST `/v2/payments/create-checkout-session`
 - Purpose: Create a Stripe Checkout session for a subscription.
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
