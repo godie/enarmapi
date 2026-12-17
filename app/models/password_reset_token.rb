@@ -29,6 +29,9 @@ class PasswordResetToken < ApplicationRecord
 
   # Busca un token en claro, valida que el correo del usuario coincida con el
   # correo al momento de emisión y lo marca como usado de forma atómica.
+  # Los tokens previos a la migración sin `email` registrado fallan cerrado
+  # (devuelven `nil` sin modificar al usuario; al expirar en 30 min, el usuario
+  # simplemente solicita un enlace nuevo).
   def self.consume(token)
     transaction do
       record = usable.lock.find_by(token_digest: digest(token.to_s))

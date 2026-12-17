@@ -66,6 +66,28 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "changed-after-issue@example.com", @user.email
   end
 
+  test "rejects outstanding reset tokens without a recorded email and leaves account unchanged" do
+    @user.update!(email_verified_at: nil)
+    original_password_digest = @user.password_digest
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+    token_record.update!(email: nil)
+
+    get "/users/password/reset/validate", params: { token: raw_token }
+    assert_response :success
+    assert_equal false, json_response["valid"]
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :bad_request
+
+    @user.reload
+    assert_equal original_password_digest, @user.password_digest, "Password must remain unchanged for tokens without a recorded email"
+    assert_not @user.authenticate("nueva123")
+    assert_not @user.email_verified?, "Email must remain unverified for tokens without a recorded email"
+    assert_nil token_record.reload.used_at
+  end
+
   test "rejects an invalid token" do
     post "/users/password/reset",
       params: { token: "token-inventado", password: "nueva123", password_confirmation: "nueva123" }
