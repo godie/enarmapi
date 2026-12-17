@@ -18,8 +18,18 @@ Rails.application.configure do
   # Enable serving of images, stylesheets, and JavaScripts from an asset server.
   # config.asset_host = "http://assets.example.com"
 
-  # Store uploaded files on the local file system (see config/storage.yml for options).
-  config.active_storage.service = :local
+  # Almacenamiento de archivos: Cloudflare R2 si estan las cuatro variables,
+  # si no se cae a :local (disco efimero) para no romper el arranque.
+  # Ver docs/storage-r2.md y enarmapi#197. Se carga con require_relative porque
+  # el autoloader de Rails aun no esta listo en este punto del arranque.
+  require_relative "../storage_service_selection"
+  config.active_storage.service = StorageServiceSelection.for_env
+
+  # Aqui Rails.logger aun no existe; el aviso se emite al terminar el arranque.
+  config.after_initialize do
+    warning = StorageServiceSelection.fallback_warning
+    Rails.logger.warn(warning) if warning
+  end
 
   # Assume all access to the app is happening through a SSL-terminating reverse proxy.
   config.assume_ssl = true

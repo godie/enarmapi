@@ -45,6 +45,10 @@ gem "koala"
 # MySQL para development, test y production. Ver docs/POSTGRESQL_MIGRATION.md para volver a PostgreSQL.
 gem "mysql2", "~> 0.5"
 
+# Almacenamiento de archivos (Active Storage) en Cloudflare R2 (S3-compatible).
+# Ver config/storage.yml y docs/storage-r2.md. Ver enarmapi#197.
+gem "aws-sdk-s3", require: false
+
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
   gem "debug", platforms: %i[ mri mswin mswin64 mingw x64_mingw ], require: "debug/prelude"

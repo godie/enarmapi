@@ -6,6 +6,29 @@ local:
   service: Disk
   root: <%= Rails.root.join("storage") %>
 
+# Cloudflare R2 (compatible con S3). Se usa en produccion solo si las cuatro
+# variables estan definidas (ver docs/storage-r2.md). Sin valores reales aqui:
+# todo sale de ENV.
+<%# Valores normalizados (strip UNA vez) y como strings: el SDK recibe exactamente %>
+<%# este valor, y un bucket "true"/"null" no se reinterpretan como YAML.         %>
+<% require Rails.root.join("config/storage_service_selection").to_s unless defined?(StorageServiceSelection) %>
+<% r2 = StorageServiceSelection.normalized_env %>
+cloudflare:
+  service: S3
+  access_key_id: <%= r2["R2_ACCESS_KEY_ID"].to_json %>
+  secret_access_key: <%= r2["R2_SECRET_ACCESS_KEY"].to_json %>
+  bucket: <%= r2["R2_BUCKET"].to_json %>
+  endpoint: <%= r2["R2_ENDPOINT"].to_json %>
+  # R2 ignora la region pero el SDK la exige; "auto" es el valor de R2.
+  region: auto
+  # R2 no soporta el estilo de host virtual: hay que forzar el estilo de ruta.
+  force_path_style: true
+  # Rails manda Content-MD5; el SDK por defecto (when_supported) agrega
+  # ademas x-amz-checksum-crc32 y R2 rechaza la combinacion. Solo cuando la
+  # operacion lo exige. Ver enarmapi#197 / docs/storage-r2.md.
+  request_checksum_calculation: when_required
+  response_checksum_validation: when_required
+
 # Use bin/rails credentials:edit to set the AWS secrets (as aws:access_key_id|secret_access_key)
 # amazon:
 #   service: S3
