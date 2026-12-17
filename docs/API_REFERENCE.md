@@ -163,14 +163,22 @@ Content-Type: application/json
 - Purpose: Get clinical cases created by current user.
 - Required headers: `Authorization: Bearer <JWT>`
 - Status codes: `200`, `401`
+- `rejection_reason` lleva el motivo cuando la contribución fue rechazada (si no, `null`).
 - Example response (`200`):
 ```json
 {
   "contributions": [
-    { "id": 4, "name": "Caso clínico 1", "category_id": 2 }
+    { "id": 4, "name": "Caso clínico 1", "status": "pending", "category_name": "Cardiología", "rejection_reason": null, "created_at": "2026-01-01T00:00:00.000Z" }
   ]
 }
 ```
+
+### Moderación de casos clínicos (admin)
+
+- `GET /clinical_cases` y `GET /clinical_cases/:id` incluyen **`author`**: `{ "id": <id>, "name": <name|null>, "username": <username> }` o `null` si el caso no tiene autor. `GET /clinical_cases` también incluye `questions_count`.
+- Campos nuevos: **`moderation_notes`** (texto, libre, opcional) y **`rejection_reason`** (texto).
+- `PATCH /clinical_cases/:id` con `status: "rejected"` **exige `rejection_reason`** (si falta → `422`, el estado no cambia). `moderation_notes` es opcional. Solo admin.
+- Los casos rechazados antes de este campo (motivo `null`) se pueden seguir editando sin exigir el motivo.
 
 ## Legacy Player Aliases
 
