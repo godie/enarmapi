@@ -1,15 +1,22 @@
 class SpecialistsController < ApplicationController
   before_action :authenticate_user!
 
+  SPECIALIST_PROFILE_KEYS = %i[bio specialty is_verified enarm_score].freeze
+
   # GET /specialists
   def index
-    @specialists = verified_specialists
+    @specialists = User.specialist
+      .includes(:specialist_profile)
+      .joins(:specialist_profile)
+      .where(specialist_profiles: { is_verified: true })
     render json: @specialists.map { |specialist| specialist_json(specialist) }
   end
 
   # GET /specialists/:id
   def show
-    @specialist = verified_specialists.find(params[:id])
+    @specialist = User.specialist.includes(:specialist_profile).find(params[:id])
+    return render json: { error: "Specialist not found" }, status: :not_found unless visible_to_current_user?(@specialist)
+
     render json: specialist_json(@specialist)
   rescue ActiveRecord::RecordNotFound
     render json: { error: "Specialist not found" }, status: :not_found
@@ -17,11 +24,10 @@ class SpecialistsController < ApplicationController
 
   private
 
-  def verified_specialists
-    User.specialist
-      .joins(:specialist_profile)
-      .includes(:specialist_profile)
-      .where(specialist_profiles: { is_verified: true })
+  def visible_to_current_user?(specialist)
+    return true if @current_user.admin? || specialist.id == @current_user.id
+
+    specialist.specialist_profile&.is_verified? == true
   end
 
   def specialist_json(specialist)
@@ -30,14 +36,13 @@ class SpecialistsController < ApplicationController
       id: specialist.id,
       name: specialist.name,
       username: specialist.username,
-      role: specialist.role,
-      specialist_profile: profile && {
-        id: profile.id,
-        specialty: profile.specialty,
-        bio: profile.bio,
-        enarm_score: profile.enarm_score,
-        is_verified: profile.is_verified
-      }
+      avatar: avatar_url(specialist),
+      specialist_profile: profile&.slice(*SPECIALIST_PROFILE_KEYS)
     }
+  end
+
+  def avatar_url(specialist)
+    value = specialist.preferences_hash["avatar"]
+    value.is_a?(String) ? value : nil
   end
 end

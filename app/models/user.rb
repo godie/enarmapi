@@ -1,6 +1,5 @@
 class User < ApplicationRecord
   VALID_EMAIL_REGEX = /\A[\w+\-.]+@[a-z\d\-]+(\.[a-z\d\-]+)*\.[a-z]+\z/i
-  SENSITIVE_JSON_ATTRIBUTES = %i[password_digest google_id facebook_id].freeze
 
   has_secure_password validations: false
 
@@ -118,12 +117,5 @@ class User < ApplicationRecord
       .joins(clinical_case: :category)
       .group("categories.name")
       .count
-  end
-
-  def as_json(options = nil)
-    options = (options || {}).dup
-    excluded = Array(options[:except]) + Array(options.delete("except"))
-    options[:except] = excluded.map(&:to_sym) | SENSITIVE_JSON_ATTRIBUTES
-    super(options)
   end
 end
