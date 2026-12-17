@@ -13,13 +13,14 @@ class V2UsersController < ApplicationController
 
   def public_profile_json(user)
     stats = user.stats
+    preferences = user.preferences_hash
     {
       id: user.id,
       nickname: user.username || user.name,
       name: user.name,
-      specialty: user.preferences&.dig("specialty"),
+      specialty: preferences["specialty"],
       verified: user.achievements.any?,
-      avatar: user.preferences&.dig("avatar"),
+      avatar: preferences["avatar"],
       stats: {
         totalPoints: user.total_points,
         casesSolved: stats[:questions_answered],
