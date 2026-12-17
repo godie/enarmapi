@@ -194,6 +194,28 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal original_name, @existing_clinical_case.name # Changed from title
   end
 
+  test "index includes questions_count per case without extra queries per case" do
+    case_with_two = ClinicalCase.create!(name: "ConDos", category: @category, status: :published)
+    case_with_two.questions.create!(text: "q1")
+    case_with_two.questions.create!(text: "q2")
+    case_with_none = ClinicalCase.create!(name: "SinNinguna", category: @category, status: :published)
+
+    # Una sola consulta agregada de conteo (no una por caso).
+    queries = 0
+    counter = ->(*, payload) { queries += 1 unless payload[:name] == "SCHEMA" }
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+      get clinical_cases_url, headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    cases = JSON.parse(response.body)["clinical_cases"].index_by { |c| c["id"] }
+    assert_equal 2, cases[case_with_two.id]["questions_count"]
+    assert_equal 0, cases[case_with_none.id]["questions_count"]
+
+    # Casos en el indice de esta pagina + el conteo agregado no deben escalar con el numero de casos.
+    assert_operator queries, :<, 12, "index must not run a query per case"
+  end
+
   # --- Player visibility (solo published; el admin ve todo y filtra por status) ---
   test "player index only returns published cases" do
     player = users(:user_one)

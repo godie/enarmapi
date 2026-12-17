@@ -18,7 +18,11 @@ class ClinicalCasesController < ApplicationController
       query = "%#{params[:q].to_s.strip.downcase}%"
       @cases = @cases.where("LOWER(name) LIKE ?", query)
     end
-    render json: { current_page: @cases.current_page, per_page: @cases.per_page, total_entries: @cases.total_entries, clinical_cases: @cases }
+    # Conteo de preguntas en una sola consulta agregada (evita N+1 en el admin).
+    counts = Question.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
+    cases_json = @cases.map { |c| c.as_json.merge("questions_count" => counts[c.id] || 0) }
+
+    render json: { current_page: @cases.current_page, per_page: @cases.per_page, total_entries: @cases.total_entries, clinical_cases: cases_json }
   end
 
   def show
