@@ -1,11 +1,26 @@
 class UsersController < ApplicationController
   before_action :authenticate_admin!, only: %i[index destroy]
   before_action :authenticate_user!, only: %i[show update stats contributions]
+  # create es publico (registro), pero si viene token de admin lo cargamos para
+  # permitir :role. Un jugador o anonimo no puede auto-asignarse rol.
+  before_action :set_current_user_if_present, only: :create
   before_action :set_user, only: %i[show update destroy]
 
   # GET /users
   def index
-    render json: User.all.map { |user| public_user_json(user) }
+    users = User.order(id: :desc)
+    if params[:q].present?
+      query = "%#{params[:q].to_s.strip.downcase}%"
+      users = users.where("LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q", q: query)
+    end
+    users = users.paginate(page: params[:page], per_page: params[:per_page] || 20)
+
+    render json: {
+      current_page: users.current_page,
+      per_page: users.per_page,
+      total_entries: users.total_entries,
+      users: users.map { |user| public_user_json(user) }
+    }
   end
 
   # GET /users/1
@@ -127,6 +142,16 @@ class UsersController < ApplicationController
   end
 
   private
+
+  # Carga @current_user solo si el token es valido; nunca corta la peticion
+  # (create es publico). Un token invalido, ausente o de jugador deja
+  # @current_user nil, asi nadie se auto-asigna rol al registrarse.
+  def set_current_user_if_present
+    token = decoded_token
+    user_id = token[:user_id] || token[:player_id]
+    @current_user = User.find_by(id: user_id) if user_id
+    @current_user = nil unless @current_user&.admin?
+  end
 
   def set_user
     @user = User.find(params[:id])
