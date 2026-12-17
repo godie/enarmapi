@@ -186,4 +186,55 @@ class UserTest < ActiveSupport::TestCase
     assert user_with_nil_name.save
     assert_nil user_with_nil_name.reload.name
   end
+
+  test "as_json omits sensitive credential and social provider fields by default" do
+    user = User.create!(
+      name: "JSON Test User",
+      username: "json_user_#{SecureRandom.hex(4)}",
+      email: "json_user_#{SecureRandom.hex(4)}@example.com",
+      password: "secret_password",
+      password_confirmation: "secret_password",
+      google_id: "google_#{SecureRandom.hex(4)}",
+      facebook_id: "facebook_#{SecureRandom.hex(4)}"
+    )
+
+    json = user.as_json
+    assert_not json.key?("password_digest")
+    assert_not json.key?("google_id")
+    assert_not json.key?("facebook_id")
+    assert_equal user.id, json["id"]
+    assert_equal user.username, json["username"]
+  end
+
+  test "as_json merges caller except options with default sensitive exclusions" do
+    user = User.create!(
+      name: "JSON Merge User",
+      username: "json_merge_#{SecureRandom.hex(4)}",
+      email: "json_merge_#{SecureRandom.hex(4)}@example.com",
+      password: "secret_password",
+      password_confirmation: "secret_password",
+      google_id: "google_#{SecureRandom.hex(4)}",
+      facebook_id: "facebook_#{SecureRandom.hex(4)}"
+    )
+
+    custom_options = { except: :email }
+    json = user.as_json(custom_options)
+    assert_not json.key?("email")
+    assert_not json.key?("password_digest")
+    assert_not json.key?("google_id")
+    assert_not json.key?("facebook_id")
+    assert_equal({ except: :email }, custom_options)
+
+    json_from_array = user.as_json(except: [ :email, :preferences ])
+    assert_not json_from_array.key?("email")
+    assert_not json_from_array.key?("preferences")
+    assert_not json_from_array.key?("password_digest")
+    assert_not json_from_array.key?("google_id")
+    assert_not json_from_array.key?("facebook_id")
+
+    json_from_nil = user.as_json(nil)
+    assert_not json_from_nil.key?("password_digest")
+    assert_not json_from_nil.key?("google_id")
+    assert_not json_from_nil.key?("facebook_id")
+  end
 end
