@@ -43,8 +43,12 @@ class PasswordResetsController < ApplicationController
   # POST /users/password/reset/validate
   # Body: { token }
   # Permite al frontend saber si el link sigue siendo valido.
+  # Solo acepta el token en el cuerpo del POST (nunca en la query string).
   def validate
-    token = PasswordResetToken.usable.find_by(token_digest: PasswordResetToken.digest(params[:token].to_s))
+    raw_token = request.request_parameters["token"]
+    if raw_token.is_a?(String) && raw_token.present?
+      token = PasswordResetToken.usable.find_by(token_digest: PasswordResetToken.digest(raw_token))
+    end
 
     render json: { valid: token.present? }
   end
