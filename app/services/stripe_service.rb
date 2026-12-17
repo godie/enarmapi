@@ -13,6 +13,8 @@ class StripeService
       amount_cents: 9900,
       currency: "mxn",
       interval: "month",
+      # No hay regla de IVA en el proyecto: el monto es lo que cobra Stripe.
+      tax_included: false,
       price_env: "STRIPE_PRICE_PREMIUM_MONTHLY"
     }
   }.freeze

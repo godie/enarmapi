@@ -13,6 +13,7 @@ Rails.application.routes.draw do
   get "v2/admin/flashcards/pending", to: "v2_admin#pending_flashcards"
   post "v2/admin/flashcards/:id/approve", to: "v2_admin#approve_flashcard"
   post "v2/admin/flashcards/:id/reject", to: "v2_admin#reject_flashcard"
+  get "v2/payments/plans", to: "v2_payments#plans"
   post "v2/payments/create-checkout-session", to: "v2_payments#create_checkout_session"
   get "v2/payments/subscription", to: "v2_payments#subscription"
   post "v2/payments/webhook", to: "v2_payments#webhook"

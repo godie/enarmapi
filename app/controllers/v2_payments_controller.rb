@@ -24,6 +24,23 @@ class V2PaymentsController < ApplicationController
     }
   end
 
+  # GET /v2/payments/plans
+  # Precios reales desde StripeService::PLANS. No llama a Stripe.
+  def plans
+    render json: {
+      plans: StripeService::PLANS.map { |id, plan|
+        {
+          id: id,
+          name: plan[:name],
+          amount_cents: plan[:amount_cents],
+          currency: plan[:currency],
+          interval: plan[:interval],
+          tax_included: plan.fetch(:tax_included, false)
+        }
+      }
+    }
+  end
+
   # POST /v2/payments/create-checkout-session
   # Crea la sesion de checkout en Stripe. El frontend recibe { url } y redirige.
   def create_checkout_session
