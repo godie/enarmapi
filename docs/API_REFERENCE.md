@@ -203,6 +203,7 @@ Content-Type: application/json
 ### POST `/categories`
 - Purpose: Create category (admin only).
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- **Requiere `current_password`** (la contraseña del admin autenticado), ver abajo.
 - Status codes: `201`, `401`, `403`, `422`, `400`
 - Example response (`201`):
 ```json
@@ -221,6 +222,7 @@ Content-Type: application/json
 ### PUT/PATCH `/categories/:id`
 - Purpose: Update category (admin only).
 - Required headers: `Authorization: Bearer <JWT>`, `Content-Type: application/json`
+- **Requiere `current_password`** (la contraseña del admin autenticado), ver abajo.
 - Status codes: `200`, `401`, `403`, `404`, `422`
 - Example response (`200`):
 ```json
@@ -230,8 +232,22 @@ Content-Type: application/json
 ### DELETE `/categories/:id`
 - Purpose: Delete a category (admin).
 - Required headers: `Authorization: Bearer <JWT>`
-- Status codes: `204` (deleted), `401`, `403` (not admin), `404` (unknown), `409` (category has associated clinical cases, questions, exams or flashcards)
+- **Requiere `current_password`** (la contraseña del admin autenticado), ver abajo.
+- Status codes: `204` (deleted), `401`, `403` (not admin / password incorrecta), `404` (unknown), `409` (category has associated clinical cases, questions, exams or flashcards)
 - Blocked response (`409`): `{ "error": "La especialidad tiene contenido asociado; no se puede eliminar" }`
+
+### Confirmación de contraseña (`current_password`)
+
+Crear, modificar o borrar una especialidad es excepcional, así que `POST`, `PUT/PATCH` y `DELETE /categories` exigen la contraseña del admin autenticado:
+
+- Se puede mandar **en el body** (`current_password`) o **dentro de `category`** (`category.current_password`).
+- Sin `current_password` → `401` `{ "error": "Se requiere current_password" }`.
+- Con `current_password` incorrecta → `403` `{ "error": "current_password incorrecta" }`.
+- `GET /categories` y `GET /categories/:id` **no** lo requieren.
+
+```json
+{ "category": { "name": "Cardiología" }, "current_password": "****" }
+```
 
 ## Clinical Cases
 

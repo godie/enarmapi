@@ -8,6 +8,18 @@
 #     MovieGenre.find_or_create_by!(name: genre_name)
 #   end
 
+puts "--- Seeding Specialties (lista fija de especialidades medicas) ---"
+# La lista vive en db/seeds/specialties.rb. Es idempotente (find_or_create_by).
+# En produccion solo se carga si SEED_SPECIALTIES=1: la lista debe estar
+# confirmada antes de meter estas especialidades en la base de produccion
+# (ver enarmapi#191).
+if Rails.env.production? && ENV["SEED_SPECIALTIES"].to_s != "1"
+  puts "SKIP: especialidades no cargadas en produccion (falta SEED_SPECIALTIES=1)."
+else
+  load Rails.root.join("db/seeds/specialties.rb")
+  puts "Specialties seeded (#{Category.count} categories in total)."
+end
+
 puts "--- Seeding Categories and Clinical Cases ---"
 # Ensure 'Urgencias' category is created or found reliably
 urgencias_category = Category.find_or_create_by!(name: 'Urgencias') do |cat|

@@ -1,6 +1,9 @@
 class CategoriesController < ApplicationController
   before_action :authenticate_admin!, except: [ :index, :show ]
   before_action :set_category, only: %i[ update show destroy ]
+  # Modificar especialidades es excepcional: se exige confirmar la contrasena
+  # del admin que opera. Ver enarmapi#191.
+  before_action :verify_current_password!, only: %i[ create update destroy ]
 
   # GET /categories
   def index
@@ -45,6 +48,17 @@ class CategoriesController < ApplicationController
   end
 
   private
+
+  # Exige `current_password` (el password del admin autenticado) para crear,
+  # modificar o borrar una especialidad. Sin el -> 401; incorrecto -> 403.
+  def verify_current_password!
+    password = params[:current_password].presence || params.dig(:category, :current_password)
+    return render json: { error: "Se requiere current_password" }, status: :unauthorized if password.blank?
+
+    return if @current_user&.authenticate(password)
+
+    render json: { error: "current_password incorrecta" }, status: :forbidden
+  end
 
   def category_in_use?
     ClinicalCase.exists?(category_id: @category.id) ||

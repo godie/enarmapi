@@ -41,7 +41,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
   # --- CREATE action tests ---
   test "should create category with valid parameters" do
     assert_difference("Category.count", 1) do # Assert that one Category record is created
-      post categories_url, params: { category: { name: "New Category", description: "A brand new category" } }, headers: @auth_headers, as: :json
+      post categories_url, params: { category: { name: "New Category", description: "A brand new category" }, current_password: "password" }, headers: @auth_headers, as: :json
     end
 
     assert_response :created # Assert that the response status is 201 Created
@@ -60,7 +60,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
 
   test "should not create category with invalid parameters (missing name)" do
     assert_no_difference("Category.count") do # Assert that no Category record is created
-      post categories_url, params: { category: { description: "Invalid category" } }, headers: @auth_headers, as: :json
+      post categories_url, params: { category: { description: "Invalid category" }, current_password: "password" }, headers: @auth_headers, as: :json
     end
 
     assert_response :unprocessable_entity # Assert status 422 Unprocessable Entity
@@ -73,7 +73,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     # You would need to add this validation to your Category model first if you want this test to pass.
     # For now, let's just test a basic invalid (e.g., empty) name if your model handles it.
     assert_no_difference("Category.count") do
-      post categories_url, params: { category: { name: "", description: "Empty name" } }, headers: @auth_headers, as: :json
+      post categories_url, params: { category: { name: "", description: "Empty name" }, current_password: "password" }, headers: @auth_headers, as: :json
     end
     assert_response :unprocessable_entity
     json_response = JSON.parse(response.body)
@@ -103,7 +103,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
 
   # --- UPDATE action tests ---
   test "should update category with valid parameters" do
-    patch category_url(@category_one), params: { category: { name: "Updated Category Name", description: "New description" } }, headers: @auth_headers, as: :json
+    patch category_url(@category_one), params: { category: { name: "Updated Category Name", description: "New description" }, current_password: "password" }, headers: @auth_headers, as: :json
     assert_response :ok # Assert 200 OK
 
     @category_one.reload # Reload the fixture object to get updated data from the DB
@@ -117,7 +117,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
 
   test "should not update category with invalid parameters (missing name)" do
     original_name = @category_one.name
-    patch category_url(@category_one), params: { category: { name: "" } }, headers: @auth_headers, as: :json
+    patch category_url(@category_one), params: { category: { name: "" }, current_password: "password" }, headers: @auth_headers, as: :json
     assert_response :unprocessable_entity # Assert 422 Unprocessable Entity
 
     @category_one.reload # Reload to ensure it was NOT updated
@@ -128,7 +128,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should not update non-existent category" do
-    patch category_url(999999), params: { category: { name: "Non-Existent" } }, headers: @auth_headers, as: :json
+    patch category_url(999999), params: { category: { name: "Non-Existent" }, current_password: "password" }, headers: @auth_headers, as: :json
     assert_response :not_found # Assert 404 Not Found
   end
 
@@ -137,7 +137,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     empty = Category.create!(name: "Vacia #{SecureRandom.hex(3)}")
 
     assert_difference("Category.count", -1) do
-      delete category_url(empty), headers: @auth_headers, as: :json
+      delete category_url(empty), params: { current_password: "password" }, headers: @auth_headers, as: :json
     end
     assert_response :no_content
   end
@@ -146,7 +146,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     ClinicalCase.create!(name: "C", category: @category_one, status: :published)
 
     assert_no_difference("Category.count") do
-      delete category_url(@category_one), headers: @auth_headers, as: :json
+      delete category_url(@category_one), params: { current_password: "password" }, headers: @auth_headers, as: :json
     end
     assert_response :conflict
     assert JSON.parse(response.body)["error"].present?
@@ -156,7 +156,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     Exam.create!(name: "E", category: @category_two)
 
     assert_no_difference("Category.count") do
-      delete category_url(@category_two), headers: @auth_headers, as: :json
+      delete category_url(@category_two), params: { current_password: "password" }, headers: @auth_headers, as: :json
     end
     assert_response :conflict
   end
@@ -166,7 +166,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     Flashcard.create!(front: "f", back: "b", category: empty)
 
     assert_no_difference("Category.count") do
-      delete category_url(empty), headers: @auth_headers, as: :json
+      delete category_url(empty), params: { current_password: "password" }, headers: @auth_headers, as: :json
     end
     assert_response :conflict
   end
@@ -176,13 +176,13 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     Question.create!(text: "q", category: empty)
 
     assert_no_difference("Category.count") do
-      delete category_url(empty), headers: @auth_headers, as: :json
+      delete category_url(empty), params: { current_password: "password" }, headers: @auth_headers, as: :json
     end
     assert_response :conflict
   end
 
   test "delete requires admin" do
-    delete category_url(@category_one), headers: player_auth_headers(users(:player_one)), as: :json
+    delete category_url(@category_one), params: { current_password: "password" }, headers: player_auth_headers(users(:player_one)), as: :json
     assert_response :forbidden
   end
 
@@ -192,7 +192,90 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "delete returns 404 for unknown id" do
-    delete category_url(999999), headers: @auth_headers, as: :json
+    delete category_url(999999), params: { current_password: "password" }, headers: @auth_headers, as: :json
     assert_response :not_found
+  end
+
+  # --- current_password obligatorio para crear/modificar/borrar (#191) ---
+  test "create without current_password is 401" do
+    assert_no_difference("Category.count") do
+      post categories_url, params: { category: { name: "Sin pass" } }, headers: @auth_headers, as: :json
+    end
+    assert_response :unauthorized
+  end
+
+  test "create with a wrong current_password is 403" do
+    assert_no_difference("Category.count") do
+      post categories_url, params: { category: { name: "Pass mala" }, current_password: "nope" }, headers: @auth_headers, as: :json
+    end
+    assert_response :forbidden
+  end
+
+  test "create with the correct current_password works" do
+    assert_difference("Category.count", 1) do
+      post categories_url, params: { category: { name: "Con pass" }, current_password: "password" }, headers: @auth_headers, as: :json
+    end
+    assert_response :created
+  end
+
+  test "update without current_password is 401 and does not change the category" do
+    original_name = @category_one.name
+    patch category_url(@category_one), params: { category: { name: "Cambiada" } }, headers: @auth_headers, as: :json
+    assert_response :unauthorized
+    assert_equal original_name, @category_one.reload.name
+  end
+
+  test "update with a wrong current_password is 403" do
+    original_name = @category_one.name
+    patch category_url(@category_one), params: { category: { name: "Cambiada" }, current_password: "nope" }, headers: @auth_headers, as: :json
+    assert_response :forbidden
+    assert_equal original_name, @category_one.reload.name
+  end
+
+  test "update with the correct current_password works" do
+    patch category_url(@category_one), params: { category: { name: "Cambiada" }, current_password: "password" }, headers: @auth_headers, as: :json
+    assert_response :ok
+    assert_equal "Cambiada", @category_one.reload.name
+  end
+
+  test "delete without current_password is 401 and does not delete" do
+    empty = Category.create!(name: "Vacia #{SecureRandom.hex(3)}")
+
+    assert_no_difference("Category.count") do
+      delete category_url(empty), headers: @auth_headers, as: :json
+    end
+    assert_response :unauthorized
+  end
+
+  test "delete with a wrong current_password is 403" do
+    empty = Category.create!(name: "Vacia #{SecureRandom.hex(3)}")
+
+    assert_no_difference("Category.count") do
+      delete category_url(empty), params: { current_password: "nope" }, headers: @auth_headers, as: :json
+    end
+    assert_response :forbidden
+  end
+
+  test "delete with the correct current_password works" do
+    empty = Category.create!(name: "Vacia #{SecureRandom.hex(3)}")
+
+    assert_difference("Category.count", -1) do
+      delete category_url(empty), params: { current_password: "password" }, headers: @auth_headers, as: :json
+    end
+    assert_response :no_content
+  end
+
+  test "current_password also accepts being nested inside category" do
+    assert_difference("Category.count", 1) do
+      post categories_url, params: { category: { name: "Anidada", current_password: "password" } }, headers: @auth_headers, as: :json
+    end
+    assert_response :created
+  end
+
+  test "read endpoints do not require current_password" do
+    get categories_url, as: :json
+    assert_response :success
+    get category_url(@category_one), headers: @auth_headers, as: :json
+    assert_response :success
   end
 end
