@@ -5,8 +5,7 @@ class ClinicalCasesController < ApplicationController
 
   # before_action :authenticate_request
   def index
-    page = params[:page]
-    @cases = ClinicalCase.paginate(page: page).order(id: :desc)
+    @cases = ClinicalCase.paginate(pagination_params).order(id: :desc)
     # El jugador solo ve casos publicados (los suyos, en cualquier estado, los
     # ve en /users/me/contributions). El admin ve todo y puede filtrar por status.
     @cases = @cases.where(status: :published) unless @current_user.admin?
