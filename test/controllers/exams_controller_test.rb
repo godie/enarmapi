@@ -316,4 +316,40 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     end
     assert_response :unprocessable_entity # Or :bad_request depending on how model handles this
   end
+
+  # --- Nested exam_questions: agregar / quitar / reordenar ---
+  test "update can add, remove and reorder exam_questions" do
+    exam = Exam.create!(name: "Editor", category: @category)
+    eq_a = exam.exam_questions.create!(question: @question1, position: 1, points: 10)
+    eq_b = exam.exam_questions.create!(question: @question2, position: 2, points: 5)
+    new_question = Question.create!(text: "Suma", category: @category)
+
+    put exam_url(exam), params: { exam: { exam_questions_attributes: [
+      { id: eq_a.id, position: 3 },
+      { id: eq_b.id, _destroy: true },
+      { question_id: new_question.id, position: 1, points: 20 }
+    ] } }, headers: @auth_headers, as: :json
+
+    assert_response :success
+    exam.reload
+    assert_equal 2, exam.exam_questions.count
+    assert_not ExamQuestion.exists?(eq_b.id), "removed question must be gone"
+    assert_equal 3, eq_a.reload.position, "position must be updated"
+    added = exam.exam_questions.find_by(question_id: new_question.id)
+    assert_not_nil added
+    assert_equal 1, added.position
+    assert_equal 20, added.points
+  end
+
+  test "update rejects adding the same question twice" do
+    exam = Exam.create!(name: "Dup", category: @category)
+    exam.exam_questions.create!(question: @question1, position: 1)
+
+    assert_no_difference("ExamQuestion.count") do
+      put exam_url(exam), params: { exam: { exam_questions_attributes: [
+        { question_id: @question1.id, position: 2 }
+      ] } }, headers: @auth_headers, as: :json
+    end
+    assert_response :unprocessable_entity
+  end
 end
