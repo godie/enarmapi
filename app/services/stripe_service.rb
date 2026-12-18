@@ -1,10 +1,14 @@
 require "stripe"
+require "uri"
 
 # Integracion con Stripe. La cuenta es de Mexico: las tarjetas mexicanas
 # (Visa/Mastercard/Amex) se cobran en MXN, ver https://stripe.com/mx/pricing
 class StripeService
   class NotConfigured < StandardError; end
   class UnknownPlan < StandardError; end
+  class InvalidRedirectUrl < StandardError; end
+
+  DEFAULT_APP_URL = "https://enarm.godieboy.com".freeze
 
   # Precios del servidor: el cliente nunca manda el monto.
   PLANS = {
@@ -29,7 +33,7 @@ class StripeService
     end
 
     def app_url
-      ENV["APP_URL"].presence
+      (ENV["APP_URL"].presence || DEFAULT_APP_URL).strip.sub(%r{/+\z}, "")
     end
 
     def configured?
@@ -40,12 +44,15 @@ class StripeService
       plan = PLANS.fetch(plan_id) { raise UnknownPlan, "Plan desconocido: #{plan_id}" }
       raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
 
+      validated_success_url = validate_redirect_url!(success_url)
+      validated_cancel_url = validate_redirect_url!(cancel_url)
+
       Stripe.api_key = secret_key
       params = {
         mode: "subscription",
         line_items: [ line_item_for(plan) ],
-        success_url: success_url,
-        cancel_url: cancel_url,
+        success_url: validated_success_url,
+        cancel_url: validated_cancel_url,
         client_reference_id: user.id.to_s,
         metadata: metadata_for(user, plan_id),
         subscription_data: { metadata: metadata_for(user, plan_id) }
@@ -86,6 +93,34 @@ class StripeService
 
     def metadata_for(user, plan_id)
       { "user_id" => user.id.to_s, "plan" => plan_id }
+    end
+
+    def validate_redirect_url!(url)
+      raise InvalidRedirectUrl, "URL de redirección inválida" unless url.is_a?(String) && url.present? && url == url.strip
+
+      allowed_origin = parse_http_uri(app_url)
+      parsed = parse_http_uri(url)
+
+      unless allowed_origin && parsed && same_origin?(parsed, allowed_origin) && parsed.userinfo.blank?
+        raise InvalidRedirectUrl, "URL de redirección inválida"
+      end
+
+      url
+    end
+
+    def parse_http_uri(value)
+      uri = URI.parse(value.to_s)
+      return nil unless uri.is_a?(URI::HTTP) && uri.host.present?
+
+      uri
+    rescue URI::InvalidURIError
+      nil
+    end
+
+    def same_origin?(uri, allowed)
+      uri.scheme == allowed.scheme &&
+        uri.host.casecmp?(allowed.host) &&
+        uri.port == allowed.port
     end
   end
 end

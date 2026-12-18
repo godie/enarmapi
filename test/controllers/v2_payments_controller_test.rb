@@ -20,6 +20,48 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "cs_test_123", json_response["session_id"]
   end
 
+  test "ignores client-supplied external successUrl and cancelUrl and derives them from APP_URL" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "https://enarm.test/"
+
+    session = mock(url: "https://checkout.stripe.com/c/pay/cs_test_456", id: "cs_test_456")
+    StripeService.expects(:create_checkout_session).with(
+      user: @user,
+      plan_id: "premium_monthly",
+      success_url: "https://enarm.test/dashboard?payment=success",
+      cancel_url: "https://enarm.test/checkout?payment=cancelled"
+    ).returns(session)
+
+    post "/v2/payments/create-checkout-session",
+      params: {
+        planId: "premium_monthly",
+        successUrl: "https://example.invalid/marker-success",
+        cancelUrl: "https://example.invalid/marker-cancel"
+      },
+      headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_456", json_response["url"]
+    assert_equal "cs_test_456", json_response["session_id"]
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "returns 400 when StripeService rejects an invalid redirect url" do
+    StripeService.stubs(:create_checkout_session).raises(StripeService::InvalidRedirectUrl)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :bad_request
+    assert_equal "URL de redirección inválida", json_response["error"]
+  end
+
   test "returns 400 for an unknown plan" do
     StripeService.stubs(:create_checkout_session).raises(StripeService::UnknownPlan)
 
