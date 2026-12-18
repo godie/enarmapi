@@ -219,6 +219,68 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_not cc.reload.image.attached?
   end
 
+  test "a non-owner cannot upload an image to someone else's pending case" do
+    other_owner = users(:user_two)
+    cc = ClinicalCase.create!(name: "AjenaPendiente", category: @category, status: :pending, user_id: other_owner.id)
+    intruder = users(:user_one)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(intruder)
+
+    assert_response :forbidden
+    assert_equal "No autorizado", JSON.parse(response.body)["error"]
+    assert_not cc.reload.image.attached?
+  end
+
+  test "rejects owner upload when case is published concurrently before locked save" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(name: "ModeradoConcurrente", category: @category, status: :pending, user_id: owner.id)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+
+    stale_case = ClinicalCase.find(cc.id)
+    assert stale_case.pending?
+
+    put clinical_case_url(cc), params: { clinical_case: { status: "published" } }, headers: @auth_headers, as: :json
+    assert_response :success
+    assert cc.reload.published?
+
+    ClinicalCase.stubs(:find).with(cc.id.to_s).returns(stale_case)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(owner)
+
+    assert_response :forbidden
+    assert_equal "No autorizado", JSON.parse(response.body)["error"]
+    cc.reload
+    assert cc.published?
+    assert cc.image.attached?, "existing image must remain attached"
+    assert_equal original_blob_id, cc.image.blob_id, "concurrent upload must not replace existing image"
+  end
+
+  test "malformed image parameter returns 422 without removing existing valid image" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(name: "MalformedImageParam", category: @category, status: :pending, user_id: owner.id)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: "not-a-file" }, headers: admin_auth_headers(owner)
+
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+    cc.reload
+    assert cc.image.attached?, "existing valid image must remain attached"
+    assert_equal original_blob_id, cc.image.blob_id
+  end
+
   test "case owner cannot upload an image to their own published case" do
     owner = users(:user_one)
     cc = ClinicalCase.create!(name: "PublicadoPropio", category: @category, status: :published, user_id: owner.id)

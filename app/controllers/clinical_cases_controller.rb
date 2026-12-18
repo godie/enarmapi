@@ -57,8 +57,26 @@ class ClinicalCasesController < ApplicationController
       return render json: { errors: validation_errors }, status: :unprocessable_entity
     end
 
-    @clinical_case.image = file
-    if @clinical_case.save
+    outcome = nil
+    @clinical_case.with_lock do
+      unless can_upload_image?(@clinical_case)
+        outcome = :forbidden
+        next
+      end
+
+      @clinical_case.image = file
+      if @clinical_case.save
+        outcome = :ok
+      else
+        outcome = :unprocessable_entity
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    case outcome
+    when :forbidden
+      render json: { error: "No autorizado" }, status: :forbidden
+    when :ok
       render json: { id: @clinical_case.id, image_url: image_url(@clinical_case) }
     else
       render json: { errors: @clinical_case.errors.full_messages }, status: :unprocessable_entity
@@ -92,7 +110,11 @@ class ClinicalCasesController < ApplicationController
 
   def update
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
-    if @clinical_case.update(clinical_case_params)
+    updated = @clinical_case.with_lock do
+      @clinical_case.update(clinical_case_params)
+    end
+
+    if updated
       render json: clinical_case_json(@clinical_case)
     else
       render json: @clinical_case.errors, status: :unprocessable_entity
