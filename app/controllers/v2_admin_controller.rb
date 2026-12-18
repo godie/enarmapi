@@ -21,7 +21,7 @@ class V2AdminController < ApplicationController
 
   # GET /v2/admin/flashcards/pending — flashcards generadas por IA en espera
   def pending_flashcards
-    cards = Flashcard.where(status: "waiting_approval").order(:created_at)
+    cards = Flashcard.where(status: "waiting_approval").order(:created_at, :id)
     render json: cards.map { |c| { id: c.id, front: c.front, back: c.back, status: c.status } }
   end
 
