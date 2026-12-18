@@ -1,7 +1,25 @@
 class V2AiController < ApplicationController
+  MAX_FLASHCARDS = 20
+  MAX_TOPIC_LENGTH = 200
+  MAX_PENDING_FLASHCARDS_PER_USER = 50
+  RATE_LIMIT_REQUESTS = 10
+  RATE_LIMIT_WINDOW = 1.minute
+
+  DIFFICULTY_MAP = {
+    "facil" => "fácil",
+    "fácil" => "fácil",
+    "intermedio" => "intermedio",
+    "dificil" => "difícil",
+    "difícil" => "difícil"
+  }.freeze
+
   before_action :authenticate_user!
 
-  MAX_FLASHCARDS = 20
+  rate_limit to: RATE_LIMIT_REQUESTS,
+    within: RATE_LIMIT_WINDOW,
+    only: :generate_flashcards,
+    by: -> { Current.user.id },
+    with: -> { render json: { error: "Demasiadas solicitudes de generación. Intenta de nuevo más tarde." }, status: :too_many_requests }
 
   # POST /v2/ai/generate-flashcards
   # Genera flashcards con IA a partir de { topic, count, difficulty, save }.
@@ -15,14 +33,24 @@ class V2AiController < ApplicationController
   #
   # Rol: cualquier usuario autenticado. Las tarjetas generadas quedan en
   # "waiting_approval" para revision por un admin.
-  #
-  # shortcut: sin rate limiting por usuario; agregarlo si el endpoint se expone a trafico alto.
   def generate_flashcards
     topic = params[:topic].to_s.strip
     return render json: { error: "El tema es obligatorio" }, status: :bad_request if topic.blank?
 
+    if topic.length > MAX_TOPIC_LENGTH
+      return render json: { error: "El tema no puede superar #{MAX_TOPIC_LENGTH} caracteres" }, status: :unprocessable_entity
+    end
+
+    difficulty = normalized_difficulty
+    if difficulty.nil?
+      return render json: { error: "La dificultad debe ser fácil, intermedio o difícil" }, status: :unprocessable_entity
+    end
+
     count = (params[:count].presence&.to_i || 5).clamp(1, MAX_FLASHCARDS)
-    difficulty = params[:difficulty].presence || "intermedio"
+
+    if persist? && pending_flashcard_cap_exceeded?(count)
+      return render json: { error: "Has alcanzado el límite de #{MAX_PENDING_FLASHCARDS_PER_USER} flashcards pendientes de aprobación" }, status: :unprocessable_entity
+    end
 
     suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
 
@@ -37,6 +65,18 @@ class V2AiController < ApplicationController
   end
 
   private
+
+  def normalized_difficulty
+    raw = params[:difficulty].to_s.strip
+    return "intermedio" if raw.blank?
+
+    DIFFICULTY_MAP[raw.downcase]
+  end
+
+  def pending_flashcard_cap_exceeded?(requested_count)
+    pending_count = Flashcard.where(user: Current.user, status: "waiting_approval").count
+    pending_count + requested_count > MAX_PENDING_FLASHCARDS_PER_USER
+  end
 
   def persist?
     params[:save].to_s != "false"

@@ -53,8 +53,9 @@ Rails.application.configure do
   # Don't log any deprecations.
   config.active_support.report_deprecations = false
 
-  # Replace the default in-process memory cache store with a durable alternative.
-  # config.cache_store = :mem_cache_store
+  # Share cache across Puma workers on the same host (e.g. for rate_limit).
+  # Switch to a distributed store (Redis/Memcached/Solid Cache) if scaled to multiple instances.
+  config.cache_store = :file_store, Rails.root.join("tmp/cache")
 
   # Replace the default in-process and non-durable queuing backend for Active Job.
   # config.active_job.queue_adapter = :resque

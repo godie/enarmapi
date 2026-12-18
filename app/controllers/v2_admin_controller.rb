@@ -19,9 +19,13 @@ class V2AdminController < ApplicationController
     }
   end
 
+  DEFAULT_PENDING_PER_PAGE = 50
+
   # GET /v2/admin/flashcards/pending — flashcards generadas por IA en espera
   def pending_flashcards
-    cards = Flashcard.where(status: "waiting_approval").order(:created_at)
+    cards = Flashcard.where(status: "waiting_approval")
+      .order(:created_at, :id)
+      .paginate(pagination_params(default_per_page: DEFAULT_PENDING_PER_PAGE))
     render json: cards.map { |c| { id: c.id, front: c.front, back: c.back, status: c.status } }
   end
 
