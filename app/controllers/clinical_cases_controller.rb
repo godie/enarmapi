@@ -43,20 +43,42 @@ class ClinicalCasesController < ApplicationController
   end
 
   # POST /clinical_cases/:id/image (multipart, campo `image`)
-  # Solo admin o el autor del caso. No toca los demas campos.
+  # Solo admin o el autor del caso (unicamente mientras este pendiente). No toca los demas campos.
   def upload_image
-    unless @current_user.admin? || @clinical_case.user_id == @current_user.id
+    unless can_upload_image?(@clinical_case)
       return render json: { error: "No autorizado" }, status: :forbidden
     end
 
     file = params[:image]
     return render json: { error: "Imagen requerida" }, status: :bad_request if file.blank?
 
-    @clinical_case.image.attach(file)
-    if @clinical_case.save
+    validation_errors = validate_uploaded_image(file)
+    if validation_errors.any?
+      return render json: { errors: validation_errors }, status: :unprocessable_entity
+    end
+
+    outcome = nil
+    @clinical_case.with_lock do
+      unless can_upload_image?(@clinical_case)
+        outcome = :forbidden
+        next
+      end
+
+      @clinical_case.image = file
+      if @clinical_case.save
+        outcome = :ok
+      else
+        outcome = :unprocessable_entity
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    case outcome
+    when :forbidden
+      render json: { error: "No autorizado" }, status: :forbidden
+    when :ok
       render json: { id: @clinical_case.id, image_url: image_url(@clinical_case) }
     else
-      @clinical_case.image.purge
       render json: { errors: @clinical_case.errors.full_messages }, status: :unprocessable_entity
     end
   end
@@ -88,7 +110,11 @@ class ClinicalCasesController < ApplicationController
 
   def update
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
-    if @clinical_case.update(clinical_case_params)
+    updated = @clinical_case.with_lock do
+      @clinical_case.update(clinical_case_params)
+    end
+
+    if updated
       render json: clinical_case_json(@clinical_case)
     else
       render json: @clinical_case.errors, status: :unprocessable_entity
@@ -133,6 +159,33 @@ class ClinicalCasesController < ApplicationController
     return true if @current_user.admin?
 
     clinical_case.status == "published" || clinical_case.user_id == @current_user.id
+  end
+
+  def can_upload_image?(clinical_case)
+    @current_user.admin? || (clinical_case.user_id == @current_user.id && clinical_case.pending?)
+  end
+
+  def validate_uploaded_image(file)
+    unless file.respond_to?(:tempfile) || file.respond_to?(:to_io)
+      return [ "Image debe ser PNG o JPG" ]
+    end
+
+    io = file.respond_to?(:tempfile) ? file.tempfile : file.to_io
+    io.rewind if io.respond_to?(:rewind)
+    detected_type = Marcel::MimeType.for(io)
+    io.rewind if io.respond_to?(:rewind)
+
+    errors = []
+    unless ClinicalCase::ALLOWED_IMAGE_TYPES.include?(detected_type)
+      errors << "Image debe ser PNG o JPG"
+    end
+
+    byte_size = file.respond_to?(:size) ? file.size : io.size
+    if byte_size > ClinicalCase::MAX_IMAGE_SIZE
+      errors << "Image no debe superar 5 MB"
+    end
+
+    errors
   end
 
   def clinical_case_params
