@@ -73,4 +73,79 @@ class StripeServiceTest < ActiveSupport::TestCase
   ensure
     ENV.delete("STRIPE_PRICE_PREMIUM_MONTHLY")
   end
+
+  test "app_url strips trailing slashes and falls back to default when blank" do
+    original_app_url = ENV["APP_URL"]
+
+    ENV["APP_URL"] = "https://enarm.test///"
+    assert_equal "https://enarm.test", StripeService.app_url
+
+    ENV["APP_URL"] = ""
+    assert_equal StripeService::DEFAULT_APP_URL, StripeService.app_url
+
+    ENV.delete("APP_URL")
+    assert_equal StripeService::DEFAULT_APP_URL, StripeService.app_url
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "rejects off-origin success_url without calling Stripe" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidRedirectUrl) do
+      StripeService.create_checkout_session(
+        user: @user,
+        plan_id: "premium_monthly",
+        success_url: "https://example.invalid/marker-success",
+        cancel_url: "https://enarm.test/checkout?payment=cancelled"
+      )
+    end
+  end
+
+  test "rejects off-origin cancel_url without calling Stripe" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidRedirectUrl) do
+      StripeService.create_checkout_session(
+        user: @user,
+        plan_id: "premium_monthly",
+        success_url: "https://enarm.test/dashboard?payment=success",
+        cancel_url: "https://example.invalid/marker-cancel"
+      )
+    end
+  end
+
+  test "rejects non-http, relative, mismatched scheme, and mismatched port redirect URLs" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::Checkout::Session.expects(:create).never
+
+    invalid_urls = [
+      "javascript:alert(1)",
+      "/dashboard?payment=success",
+      "//example.invalid/dashboard",
+      "http://enarm.test/dashboard?payment=success",
+      "https://enarm.test:8443/dashboard?payment=success",
+      "https://enarm.test@example.invalid/dashboard"
+    ]
+
+    invalid_urls.each do |bad_url|
+      assert_raises(StripeService::InvalidRedirectUrl, "Expected #{bad_url.inspect} to be rejected") do
+        StripeService.create_checkout_session(
+          user: @user,
+          plan_id: "premium_monthly",
+          success_url: bad_url,
+          cancel_url: "https://enarm.test/checkout?payment=cancelled"
+        )
+      end
+    end
+  end
 end

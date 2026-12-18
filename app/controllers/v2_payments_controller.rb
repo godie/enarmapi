@@ -54,6 +54,8 @@ class V2PaymentsController < ApplicationController
     render json: { url: session.url, session_id: session.id }
   rescue StripeService::UnknownPlan
     render json: { error: "Plan desconocido" }, status: :bad_request
+  rescue StripeService::InvalidRedirectUrl
+    render json: { error: "URL de redirección inválida" }, status: :bad_request
   rescue StripeService::NotConfigured
     render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
@@ -108,12 +110,12 @@ class V2PaymentsController < ApplicationController
     subscription.save!
   end
 
-  # El frontend manda successUrl/cancelUrl; si faltan se usan los de APP_URL.
+  # Las URLs de retorno se construyen siempre desde APP_URL para evitar open redirects.
   def success_url
-    params[:successUrl].presence || "#{StripeService.app_url}/dashboard?payment=success"
+    "#{StripeService.app_url}/dashboard?payment=success"
   end
 
   def cancel_url
-    params[:cancelUrl].presence || "#{StripeService.app_url}/checkout?payment=cancelled"
+    "#{StripeService.app_url}/checkout?payment=cancelled"
   end
 end
