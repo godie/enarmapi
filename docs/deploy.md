@@ -3,35 +3,50 @@
 La app corre en Render (Docker + MySQL). Este documento cubre solo lo que un
 despliegue **debe** hacer además de arrancar el contenedor.
 
-## Las migraciones NO corren solas
+## Las migraciones no corren solas (plan free)
 
-Un deploy de Render **no** ejecuta migraciones. `docker-entrypoint` corre
-`db:prepare`, y eso solo **crea** una base nueva o aplica el esquema **si la
-base está vacía**; en una base que ya existe **no** aplica migraciones nuevas.
+En el plan **free de Render no hay *Pre-Deploy Command***. El entrypoint de la
+imagen (`bin/docker-entrypoint`) solo corre `db:prepare` **si el Docker
+Command del servicio empieza con `./bin/rails server`**:
 
-Por eso, cuando un deploy incluye una migración nueva:
+```bash
+if [ "${1}" == "./bin/rails" ] && [ "${2}" == "server" ]; then
+  ./bin/rails db:prepare
+fi
+```
 
-**Ejecutar `bin/rails db:migrate` como comando de pre-deploy.**
+Si el servicio define un **Docker Command** propio que no arranca exactamente
+así (p. ej. `bundle exec puma ...`), esa rama **no se ejecuta** y no se corre
+ni `db:prepare`. Aun cuando sí corre, `db:prepare` **sí aplica migraciones
+pendientes en una base existente**: el motivo por el que en Render no se
+migró no es «que solo funcione con bases vacías», sino que la rama del
+entrypoint no se disparó (y el proceso quedó con la cache de esquema vieja).
 
-- En Render: *Settings → Deploy → Pre-Deploy Command*:
-  ```
-  bin/rails db:migrate
-  ```
-- Manual (una vez, desde una consola del servicio):
-  ```
-  bin/rails db:migrate
-  ```
+### Procedimiento actual (plan free)
 
-### Síntoma de una migración sin aplicar
+Para un deploy que incluye una migración, **antes de nada verificar el Docker
+Command del servicio en Render**: si no empieza con `./bin/rails server`,
+cámbialo a ese valor (o agrega la ejecución de migraciones al arranque) para
+que el entrypoint corra `db:prepare` automáticamente en cada deploy.
 
-Un 500 en **producción** con un `NoMethodError` como
-`undefined method '<columna_nueva>'` significa que el proceso quedó con la
-**cache del esquema vieja**: la migración se aplicó a la base pero el servicio
-no se reinició. Basta **reiniciar el servicio** (o hacer un deploy nuevo) para
-que ActiveRecord recargue el esquema.
+Mientras tanto, con el command actual:
 
-> Regla práctica: **cada migración aplicada a mano se reinicia el servicio**.
-> Con el pre-deploy command, el reinicio es parte del mismo deploy.
+1. **Aplicar la migración a mano**, desde una consola local contra la base de
+   producción (con las variables de entorno de producción, **sin escribirlas
+   en el repo ni en logs**):
+   ```
+   RAILS_ENV=production bin/rails db:migrate
+   ```
+2. **Reiniciar el servicio** justo después. El proceso que seguía corriendo
+   tiene la **cache del esquema vieja**: aunque la columna ya existe en la base,
+   un request puede terminar en 500 con `NoMethodError` de
+   `undefined method '<columna_nueva>'`. El reinicio la recarga.
+3. **Verificar** leyendo el endpoint que usa la columna nueva y confirmando
+   que ya no hay 500. Si sigue fallando, revisar el Docker Command (paso 1).
+
+> Regla práctica: **toda migración aplicada a mano ⇒ reiniciar el servicio**.
+> Con el Docker Command correcto (`./bin/rails server`), `db:prepare` corre
+> en el arranque y el reinicio ya es parte del deploy.
 
 ## Comprobar que una migración quedó aplicada
 
@@ -47,6 +62,13 @@ SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 5;
 
 La versión más reciente debe coincidir con `ActiveRecord::Schema.define(version:)`
 en `db/schema.rb`.
+
+## Pre-Deploy Command (solo planes de pago)
+
+En **planes de pago** Render ofrece *Settings → Deploy → Pre-Deploy Command*;
+ahí se puede configurar `bin/rails db:migrate` para que corra antes del
+build/deploy. **No está disponible en el plan free**, así que no es el
+procedimiento actual.
 
 ## Variables de entorno
 
