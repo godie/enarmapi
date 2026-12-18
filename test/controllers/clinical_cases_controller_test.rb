@@ -219,6 +219,120 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_not cc.reload.image.attached?
   end
 
+  test "case owner cannot upload an image to their own published case" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(name: "PublicadoPropio", category: @category, status: :published, user_id: owner.id)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(owner)
+
+    assert_response :forbidden
+    assert_equal "No autorizado", JSON.parse(response.body)["error"]
+    cc.reload
+    assert cc.image.attached?, "existing image must remain attached"
+    assert_equal original_blob_id, cc.image.blob_id, "existing image must not be replaced"
+  end
+
+  test "case owner cannot upload an image to their own rejected case" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(
+      name: "RechazadoPropio",
+      category: @category,
+      status: :rejected,
+      rejection_reason: "Falta informacion",
+      user_id: owner.id
+    )
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: png }, headers: admin_auth_headers(owner)
+
+    assert_response :forbidden
+    assert_equal "No autorizado", JSON.parse(response.body)["error"]
+    assert_not cc.reload.image.attached?
+  end
+
+  test "upload returns bad request when image param is blank" do
+    cc = ClinicalCase.create!(name: "SinImagen", category: @category, status: :published)
+
+    post "/clinical_cases/#{cc.id}/image", params: {}, headers: @auth_headers
+
+    assert_response :bad_request
+    assert_equal "Imagen requerida", JSON.parse(response.body)["error"]
+  end
+
+  test "invalid replacement upload returns 422 without removing existing valid image" do
+    owner = users(:user_one)
+    cc = ClinicalCase.create!(name: "ConImagenValida", category: @category, status: :pending, user_id: owner.id)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+    svg = fixture_file_upload("test/fixtures/files/sample.svg", "image/svg+xml")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: svg }, headers: admin_auth_headers(owner)
+
+    assert_response :unprocessable_entity
+    cc.reload
+    assert cc.image.attached?, "existing valid image must not be purged on invalid replacement"
+    assert_equal original_blob_id, cc.image.blob_id
+  end
+
+  test "upload rejects spoofed png extension with non-image content without removing existing image" do
+    cc = ClinicalCase.create!(name: "SpoofedPng", category: @category, status: :published)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+    spoofed = Rack::Test::UploadedFile.new(
+      Rails.root.join("test/fixtures/files/sample.svg"),
+      "image/png",
+      original_filename: "evil.png"
+    )
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: spoofed }, headers: @auth_headers
+
+    assert_response :unprocessable_entity
+    cc.reload
+    assert cc.image.attached?, "existing valid image must remain attached"
+    assert_equal original_blob_id, cc.image.blob_id
+  end
+
+  test "oversized replacement upload returns 422 without removing existing valid image" do
+    cc = ClinicalCase.create!(name: "BigReplacement", category: @category, status: :published)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+
+    file = Tempfile.new([ "big", ".png" ])
+    file.binmode
+    file.write(File.binread(Rails.root.join("test/fixtures/files/sample.png")))
+    file.write("a" * (5.megabytes + 1))
+    file.rewind
+    big = Rack::Test::UploadedFile.new(file.path, "image/png", original_filename: "big.png")
+
+    post "/clinical_cases/#{cc.id}/image", params: { image: big }, headers: @auth_headers
+
+    assert_response :unprocessable_entity
+    cc.reload
+    assert cc.image.attached?, "existing valid image must remain attached"
+    assert_equal original_blob_id, cc.image.blob_id
+  ensure
+    file&.close!
+  end
+
   test "upload rejects a non-image file" do
     cc = ClinicalCase.create!(name: "MalUpload", category: @category, status: :published)
     gif = fixture_file_upload("test/fixtures/files/sample.gif", "image/gif")
