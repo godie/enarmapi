@@ -1,7 +1,6 @@
 class PasswordResetsController < ApplicationController
   # El flujo de reset es el unico endpoint sin auth: el usuario todavia no
   # puede iniciar sesion.
-
   # POST /users/password/forgot
   # Body: { email }
   # Siempre responde 200, exista o no el email: no se filtra que correos estan
@@ -27,14 +26,41 @@ class PasswordResetsController < ApplicationController
     saved = false
 
     PasswordResetToken.transaction do
-      record = PasswordResetToken.consume(params[:token])
+      # Un solo bloqueo cubre lectura del token, validacion del usuario,
+      # guardado de la clave y marcado del token como usado. Cualquier fallo
+      # revierte TODO (incluido el consumo). Ver enarmapi#204 / #215.
+      record = PasswordResetToken.usable.lock.find_by(
+        token_digest: PasswordResetToken.digest(params[:token])
+      )
       break if record.nil?
 
-      user = record.user
-      user.password = params[:password]
-      user.password_confirmation = params[:password_confirmation]
-      user.email_verified_at ||= Time.current if record.matches_user_email?(user)
-      saved = user.save
+      user = record.user.lock!
+      unless record.matches_user_email?(user)
+        user = nil
+        break
+      end
+
+      new_password = params[:password]
+      confirmation = params[:password_confirmation]
+      # Rechazar antes de asignar: bcrypt lanza ArgumentError con NUL bytes, y
+      # un password blank o una confirmacion ausente dejarian el digest intacto
+      # pero consumirian el token. Los espacios validos se conservan.
+      valid_input = new_password.is_a?(String) && new_password.present? &&
+                    !new_password.include?("\0") && new_password.bytesize <= 72 &&
+                    confirmation.is_a?(String) && confirmation == new_password
+      unless valid_input
+        user.errors.add(:password, "es invalida")
+        raise ActiveRecord::Rollback
+      end
+      user.password = new_password
+      user.password_confirmation = confirmation
+      user.email_verified_at ||= Time.current
+
+      raise ActiveRecord::Rollback unless user.save
+
+      # Solo tras guardar con exito se consume el token, bajo el mismo lock.
+      record.update!(used_at: Time.current)
+      saved = true
     end
 
     if user.nil?
