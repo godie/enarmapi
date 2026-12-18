@@ -53,9 +53,11 @@ Rails.application.configure do
   # Don't log any deprecations.
   config.active_support.report_deprecations = false
 
-  # Share cache across Puma workers on the same host (e.g. for rate_limit).
-  # Switch to a distributed store (Redis/Memcached/Solid Cache) if scaled to multiple instances.
-  config.cache_store = :file_store, Rails.root.join("tmp/cache")
+  # Supported deployment runs single-process multi-threaded Puma (config/puma.rb).
+  # MemoryStore#increment is atomic across threads (unlike FileStore).
+  # Switch to a distributed store with atomic increments (Redis/Memcached/Solid Cache)
+  # if scaled to multiple Puma workers or instances.
+  config.cache_store = :memory_store
 
   # Replace the default in-process and non-durable queuing backend for Active Job.
   # config.active_job.queue_adapter = :resque

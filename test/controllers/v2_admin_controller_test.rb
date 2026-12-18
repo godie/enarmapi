@@ -150,19 +150,17 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal "not_approved", other.reload.status
   end
 
-  test "pending flashcards supports bounded pagination" do
-    3.times do |i|
+  test "pending flashcards returns all waiting_approval cards for queues larger than one page" do
+    55.times do |i|
       Flashcard.create!(front: "Pending #{i + 1}", back: "A", status: "waiting_approval", user: @player)
     end
 
-    get "/v2/admin/flashcards/pending", params: { page: 1, per_page: 2 }, headers: @admin_headers
+    get "/v2/admin/flashcards/pending", headers: @admin_headers
     assert_response :success
-    first_page = JSON.parse(response.body).map { |c| c["front"] }
-    assert_equal [ "Pending 1", "Pending 2" ], first_page
 
-    get "/v2/admin/flashcards/pending", params: { page: 2, per_page: 2 }, headers: @admin_headers
-    assert_response :success
-    second_page = JSON.parse(response.body).map { |c| c["front"] }
-    assert_equal [ "Pending 3" ], second_page
+    fronts = JSON.parse(response.body).map { |c| c["front"] }
+    assert_equal 55, fronts.size
+    assert_equal "Pending 1", fronts.first
+    assert_equal "Pending 55", fronts.last
   end
 end
