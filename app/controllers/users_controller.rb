@@ -123,9 +123,12 @@ class UsersController < ApplicationController
     new_password = params[:password]
     confirmation = params[:password_confirmation]
 
-    # Sin coerciones: numeros/arrays/hashes no son contrasenas validas.
+    # Sin coerciones: numeros/arrays/hashes no son contrasenas validas. bcrypt
+    # tampoco acepta NUL bytes: se rechazan antes de hashear (evita 500).
+    inputs = [ current_password, new_password, confirmation ].compact
     unless current_password.is_a?(String) && new_password.is_a?(String) &&
-           (confirmation.nil? || confirmation.is_a?(String))
+           (confirmation.nil? || confirmation.is_a?(String)) &&
+           inputs.none? { |value| value.include?("\0") }
       return render json: { error: "Datos de contrasena invalidos" }, status: :unprocessable_entity
     end
     if new_password.blank?
@@ -184,7 +187,7 @@ class UsersController < ApplicationController
       @current_user.reload
       if username.casecmp?(@current_user.username.to_s)
         # No cambio real: no consumir el cooldown.
-        result = username_response
+        result = { status: :ok, body: username_response }
         next
       end
       unless @current_user.username_changeable?

@@ -27,13 +27,30 @@ class PasswordResetsController < ApplicationController
     saved = false
 
     PasswordResetToken.transaction do
-      record = PasswordResetToken.consume(params[:token])
+      record = PasswordResetToken.find_usable_for_current_email(params[:token])
       break if record.nil?
 
       user = record.user
-      user.password = params[:password]
-      user.password_confirmation = params[:password_confirmation]
+      new_password = params[:password]
+      confirmation = params[:password_confirmation]
+      # NUL bytes/tipos no string hacen que bcrypt lanze ArgumentError (500):
+      # rechazarlos antes de asignar, sin consumir el token.
+      unless new_password.is_a?(String) && !new_password.include?("\0") &&
+             (confirmation.nil? || confirmation.is_a?(String))
+        user.errors.add(:password, "es invalida")
+        raise ActiveRecord::Rollback
+      end
+      user.password = new_password
+      user.password_confirmation = confirmation
       user.email_verified_at ||= Time.current if record.matches_user_email?(user)
+
+      # Validar ANTES de consumir: una contrasena invalida no debe quemar el
+      # token de un solo uso. Ver enarmapi#204 (fix forward).
+      unless user.valid?
+        raise ActiveRecord::Rollback
+      end
+
+      PasswordResetToken.consume(params[:token])
       saved = user.save
     end
 

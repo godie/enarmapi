@@ -1,9 +1,9 @@
 require "test_helper"
 
-# Carreras de cambio de contrasena/username con conexiones independientes.
-# Ver enarmapi#200 (review PR #204).
-class ProfileAccountConcurrencyTest < ActiveSupport::TestCase
-  # Los hilos necesitan ver los cambios confirmados: sin transaccion envolvente.
+# Carreras reales contra los endpoints: dos sesiones de integracion
+# independientes, cada una con su propia conexion, sin transaccion envolvente.
+# Ver enarmapi#200 / PR #204 (fix forward).
+class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
   self.use_transactional_tests = false
 
   setup do
@@ -12,65 +12,58 @@ class ProfileAccountConcurrencyTest < ActiveSupport::TestCase
       name: "Race User", email: "race-#{@suffix}@example.com",
       username: "race_#{@suffix}", password: "password123", password_confirmation: "password123"
     )
+    @headers = admin_auth_headers(@user)
   end
 
   teardown do
     @user.destroy! if @user&.persisted?
   end
 
-  # Reproduce la logica del controlador: bloqueo, recarga, recheck, escritura.
-  def change_username_in_thread(username)
-    winner = false
-    @user.with_lock do
-      @user.reload
-      if @user.username_changeable? && !username.casecmp?(@user.username.to_s)
-        @user.update!(username: username, username_changed_at: Time.current)
-        winner = true
+  # Dos peticiones reales simultaneas, sincronizadas en una barrera.
+  def race(path, params_list, method: :patch)
+    ready = Queue.new
+    go = Queue.new
+    results = Queue.new
+
+    threads = params_list.map do |params|
+      Thread.new do
+        session = ActionDispatch::Integration::Session.new(Rails.application)
+        ready << true
+        go.pop
+        session.public_send(method, path, params: params, headers: @headers, as: :json)
+        results << [ session.response.status, session.response.body ]
+      rescue StandardError => e
+        results << [ :error, "#{e.class}: #{e.message}" ]
       end
     end
-    winner
-  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
-    false
-  end
-  def change_password_in_thread(new_password, against:)
-    winner = false
-    @user.with_lock do
-      @user.reload
-      if @user.authenticate(against) && new_password != against
-        @user.update!(password: new_password, password_confirmation: new_password)
-        winner = true
-      end
-    end
-    winner
+    threads.each { |_t| ready.pop }
+    threads.each { |_t| go << true }
+    threads.each(&:join)
+    Array.new(results.size) { results.pop }
   end
 
   test "exactly one concurrent username change wins" do
-    results = []
-    threads = [ "gana_#{@suffix}", "pierde_#{@suffix}" ].map do |name|
-      Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection { results << change_username_in_thread(name) }
-      end
-    end
-    threads.each(&:join)
+    results = race("/users/me/username", [
+      { username: "gana_#{@suffix}" },
+      { username: "pierde_#{@suffix}" }
+    ])
 
-    assert_equal 1, results.count(true), "solo un cambio debe ganar: #{results.inspect}"
-    assert @user.reload.username_changed_at.present?
+    assert_equal [ 200, 422 ].sort, results.map(&:first).sort,
+                 "solo un cambio debe ganar: #{results.inspect}"
+    @user.reload
+    assert [ "gana_#{@suffix}", "pierde_#{@suffix}" ].include?(@user.username)
+    assert @user.username_changed_at.present?
   end
 
   test "two concurrent password changes against the same old password: one wins" do
-    results = []
-    threads = [ "clave_uno_#{@suffix}", "clave_dos_#{@suffix}" ].map do |name|
-      Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          results << change_password_in_thread(name, against: "password123")
-        end
-      end
-    end
-    threads.each(&:join)
+    results = race("/users/me/password", [
+      { current_password: "password123", password: "clave_uno_#{@suffix}", password_confirmation: "clave_uno_#{@suffix}" },
+      { current_password: "password123", password: "clave_dos_#{@suffix}", password_confirmation: "clave_dos_#{@suffix}" }
+    ], method: :post)
 
-    assert_equal 1, results.count(true), "solo un cambio debe ganar: #{results.inspect}"
+    assert_equal [ 200, 403 ].sort, results.map(&:first).sort,
+                 "solo un cambio debe ganar: #{results.inspect}"
     @user.reload
     assert @user.authenticate("clave_uno_#{@suffix}") || @user.authenticate("clave_dos_#{@suffix}")
-    assert_not @user.authenticate("password123"), "la contrasena vieja ya no debe servir"
   end
 end

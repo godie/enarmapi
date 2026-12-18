@@ -175,4 +175,31 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     get "/users/password/reset/validate", params: { token: raw_token }
     assert_response :not_found
   end
+
+  test "an invalid password does not burn the reset token (can retry)" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "corta", password_confirmation: "corta" }
+    assert_response :unprocessable_entity
+    assert_nil token_record.reload.used_at, "una validacion fallida no debe consumir el token"
+
+    # El mismo token todavia sirve con una contrasena valida.
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+    assert @user.reload.authenticate("nueva123")
+    assert token_record.reload.used_at.present?
+  end
+
+  test "a NUL byte password in reset is 422 and does not burn the token" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "abc\0def", password_confirmation: "abc\0def" }
+    assert_response :unprocessable_entity
+    assert_nil token_record.reload.used_at
+  end
 end
