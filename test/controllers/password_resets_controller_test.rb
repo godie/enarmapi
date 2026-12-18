@@ -51,7 +51,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     @user.update!(email: "changed-after-issue@example.com")
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
 
@@ -73,7 +73,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     token_record.update!(email: nil)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
 
@@ -117,7 +117,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
   test "validates a token" do
     raw_token = PasswordResetToken.issue_for(@user)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal true, json_response["valid"]
   end
@@ -126,7 +126,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     raw_token = PasswordResetToken.issue_for(@user)
     PasswordResetToken.consume(raw_token)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
   end
@@ -136,8 +136,43 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     token_record.update!(used_at: Time.current)
 
-    get "/users/password/reset/validate", params: { token: token_record.token_digest }
+    post "/users/password/reset/validate", params: { token: token_record.token_digest }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
+  end
+
+  test "validate rejects a token passed only in the query string" do
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    post "/users/password/reset/validate?token=#{raw_token}", params: {}, as: :json
+    assert_response :success
+    assert_equal false, json_response["valid"]
+  end
+
+  test "validate reports an expired token as invalid" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    token_record.update!(expires_at: 1.minute.ago)
+
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
+    assert_response :success
+    assert_equal false, json_response["valid"]
+  end
+
+  test "rejects an expired token on reset" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    token_record.update!(expires_at: 1.minute.ago)
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :bad_request
+  end
+
+  test "does not expose validate over GET" do
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    get "/users/password/reset/validate", params: { token: raw_token }
+    assert_response :not_found
   end
 end

@@ -1,9 +1,9 @@
-# Redirige al frontend. El link del correo apunta a la API (que es donde se
-# genera), pero el usuario debe caer en la app web.
+# Redirige al frontend usando el origen validado en APP_URL. Los correos nuevos
+# enlazan directo al frontend, pero esta ruta se conserva como fallback seguro.
 class RedirectsController < ApplicationController
   def reset_password
-    app_url = ENV.fetch("APP_URL", "https://enarm.godieboy.com").chomp("/")
-    token = params[:token]
-    redirect_to "#{app_url}/reset-password?token=#{CGI.escape(token.to_s)}", allow_other_host: true
+    origin = FrontendUrl.origin
+    token = CGI.escape(params[:token].to_s)
+    redirect_to "#{origin}/reset-password#token=#{token}", allow_other_host: true
   end
 end
