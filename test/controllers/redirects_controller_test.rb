@@ -47,4 +47,27 @@ class RedirectsControllerTest < ActionDispatch::IntegrationTest
       assert_equal "#{FrontendUrl::DEFAULT_ORIGIN}/reset-password#token=tok123", response.redirect_url
     end
   end
+
+  test "enforces the expected HTTPS frontend origin in production" do
+    non_production_origins = [
+      "http://enarm.godieboy.com",
+      "http://localhost:5173",
+      "https://evil.example.com",
+      "https://enarm.godieboy.com:8443"
+    ]
+
+    Rails.env.stub(:production?, true) do
+      ENV["APP_URL"] = "https://enarm.godieboy.com/"
+      get "/reset-password", params: { token: "prod-tok" }
+      assert_response :redirect
+      assert_equal "#{FrontendUrl::DEFAULT_ORIGIN}/reset-password#token=prod-tok", response.redirect_url
+
+      non_production_origins.each do |unexpected_url|
+        ENV["APP_URL"] = unexpected_url
+        get "/reset-password", params: { token: "prod-tok" }
+        assert_response :redirect
+        assert_equal "#{FrontendUrl::DEFAULT_ORIGIN}/reset-password#token=prod-tok", response.redirect_url
+      end
+    end
+  end
 end

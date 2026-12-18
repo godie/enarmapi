@@ -15,7 +15,10 @@ class FrontendUrl
     return DEFAULT_ORIGIN unless valid_origin?(uri)
 
     port_suffix = uri.port && uri.port != uri.default_port ? ":#{uri.port}" : ""
-    "#{uri.scheme}://#{uri.host}#{port_suffix}"
+    normalized_origin = "#{uri.scheme}://#{uri.host.downcase}#{port_suffix}"
+    return DEFAULT_ORIGIN if production? && normalized_origin != DEFAULT_ORIGIN
+
+    normalized_origin
   rescue URI::InvalidURIError
     DEFAULT_ORIGIN
   end
@@ -25,7 +28,9 @@ class FrontendUrl
   end
 
   def self.valid_origin?(uri)
-    ALLOWED_SCHEMES.include?(uri.scheme) &&
+    allowed_schemes = production? ? [ "https" ] : ALLOWED_SCHEMES
+
+    allowed_schemes.include?(uri.scheme) &&
       !uri.host.to_s.empty? &&
       uri.userinfo.nil? &&
       uri.query.nil? &&
@@ -33,4 +38,9 @@ class FrontendUrl
       (uri.path.empty? || uri.path == "/")
   end
   private_class_method :valid_origin?
+
+  def self.production?
+    defined?(Rails) && Rails.env.production?
+  end
+  private_class_method :production?
 end

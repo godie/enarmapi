@@ -122,6 +122,24 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, json_response["valid"]
   end
 
+  test "repeated validation does not consume the reset record before password update" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+
+    2.times do
+      post "/users/password/reset/validate", params: { token: raw_token }, as: :json
+      assert_response :success
+      assert_equal true, json_response["valid"]
+      assert_nil token_record.reload.used_at
+    end
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+    assert_not_nil token_record.reload.used_at
+    assert @user.reload.authenticate("nueva123")
+  end
+
   test "validate reports a consumed token as invalid" do
     raw_token = PasswordResetToken.issue_for(@user)
     PasswordResetToken.consume(raw_token)
