@@ -84,6 +84,8 @@ Detailed reference (headers, status codes, examples per endpoint):
 
 - `docs/API_REFERENCE.md`
 
+Deployment (Render): guía de migraciones y reinicios en `docs/deploy.md`.
+
 ### Health Check
 
 *   **GET /up**
