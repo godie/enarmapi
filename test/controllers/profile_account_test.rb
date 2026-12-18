@@ -169,4 +169,61 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "editado@example.com", @user.reload.email
   end
+
+  # --- admin editandose a si mismo: mismo bloqueo que cualquier usuario ---
+
+  test "an admin cannot change their own password/email/username through PATCH /users/:id" do
+    admin = users(:admin)
+    headers = admin_auth_headers(admin)
+    original_email = admin.email
+    original_username = admin.username
+
+    patch user_url(admin), params: { user: { password: "nuevaclave", password_confirmation: "nuevaclave" } }, headers: headers, as: :json
+    assert_response :forbidden
+    patch user_url(admin), params: { user: { email: "admin-nuevo@example.com" } }, headers: headers, as: :json
+    assert_response :forbidden
+    patch user_url(admin), params: { user: { username: "admin_nuevo" } }, headers: headers, as: :json
+    assert_response :forbidden
+
+    admin.reload
+    assert_not admin.authenticate("nuevaclave"), "la contrasena del admin no debe cambiar"
+    assert_equal original_email, admin.email
+    assert_equal original_username, admin.username
+  end
+
+  # --- validaciones de tipo / longitud en bytes / cooldown ---
+  test "password rejects non-string values" do
+    [ 123456, [ "password123" ], { "password" => "password123" } ].each do |bad|
+      post me_password_users_url, params: { current_password: "password123", password: bad, password_confirmation: bad }, headers: @headers, as: :json
+      assert_response :unprocessable_entity
+    end
+    assert @user.reload.authenticate("password123")
+  end
+
+  test "password over 72 bytes is rejected before hashing" do
+    long = "a" * 73
+    post me_password_users_url, params: { current_password: "password123", password: long, password_confirmation: long }, headers: @headers, as: :json
+    assert_response :unprocessable_entity
+    assert @user.reload.authenticate("password123")
+  end
+  test "password without confirmation is 422" do
+    post me_password_users_url, params: { current_password: "password123", password: "nuevaclave" }, headers: @headers, as: :json
+    assert_response :unprocessable_entity
+    assert @user.reload.authenticate("password123")
+  end
+  test "submitting the same username does not consume the 30-day cooldown" do
+    patch me_username_users_url, params: { username: @user.username }, headers: @headers, as: :json
+    assert_response :success
+    assert_nil @user.reload.username_changed_at
+  end
+  test "password params are filtered from the log with fake values" do
+    fake_old = "fake-old-#{SecureRandom.hex(4)}"
+    fake_new = "fake-new-#{SecureRandom.hex(4)}"
+    # La config de Rails ya compilo :passw a un regex; probamos el filtrador real.
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    result = filter.filter(current_password: fake_old, password: fake_new, password_confirmation: fake_new)
+    payload = result.to_s
+    refute_includes payload, fake_old
+    refute_includes payload, fake_new
+  end
 end

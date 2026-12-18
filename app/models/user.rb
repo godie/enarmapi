@@ -36,7 +36,13 @@ class User < ApplicationRecord
   validates :username, uniqueness: { case_sensitive: false }, allow_nil: true
   validates :facebook_id, uniqueness: true, allow_nil: true
   validates :google_id, uniqueness: true, allow_nil: true
+  # has_secure_password.validations: false: replicamos aqui sus validaciones,
+  # con el limite de 72 BYTES que impone bcrypt (no caracteres). Ver #200.
   validates :password, length: { minimum: 6 }, confirmation: true, if: -> { password.present? }
+  validate :password_bytesize_within_bcrypt_limit
+  def password_bytesize_within_bcrypt_limit
+    errors.add(:password, "no puede superar los 72 bytes") if password.is_a?(String) && password.bytesize > 72
+  end
 
   before_save :reset_email_verification, if: -> { persisted? && will_save_change_to_email? && !will_save_change_to_email_verified_at? }
 

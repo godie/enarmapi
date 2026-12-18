@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_03_16_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_03_17_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.json "criteria"
@@ -290,6 +290,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_03_16_000003) do
     t.integer "role", default: 0
     t.datetime "updated_at", null: false
     t.string "username"
+    t.datetime "username_changed_at"
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["facebook_id"], name: "index_users_on_facebook_id", unique: true
     t.index ["google_id"], name: "index_users_on_google_id", unique: true
