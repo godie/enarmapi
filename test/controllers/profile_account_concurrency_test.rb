@@ -1,4 +1,5 @@
 require "test_helper"
+require "timeout"
 
 # Carreras reales contra los endpoints: dos sesiones de integracion
 # independientes, cada una con su propia conexion, sin transaccion envolvente.
@@ -36,9 +37,9 @@ class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
         results << [ :error, "#{e.class}: #{e.message}" ]
       end
     end
-    threads.each { |_t| ready.pop }
+    threads.each { |_t| Timeout.timeout(10) { ready.pop } }
     threads.each { |_t| go << true }
-    threads.each(&:join)
+    threads.each { |t| Timeout.timeout(20) { t.join } }
     Array.new(results.size) { results.pop }
   end
 
@@ -51,8 +52,12 @@ class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
     assert_equal [ 200, 422 ].sort, results.map(&:first).sort,
                  "solo un cambio debe ganar: #{results.inspect}"
     @user.reload
-    assert [ "gana_#{@suffix}", "pierde_#{@suffix}" ].include?(@user.username)
     assert @user.username_changed_at.present?
+    if @user.username == "gana_#{@suffix}"
+      assert_not User.exists?(username: "pierde_#{@suffix}"), "el username perdedor no debe persistirse"
+    else
+      assert_not User.exists?(username: "gana_#{@suffix}"), "el username perdedor no debe persistirse"
+    end
   end
 
   test "two concurrent password changes against the same old password: one wins" do
@@ -64,6 +69,8 @@ class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
     assert_equal [ 200, 403 ].sort, results.map(&:first).sort,
                  "solo un cambio debe ganar: #{results.inspect}"
     @user.reload
-    assert @user.authenticate("clave_uno_#{@suffix}") || @user.authenticate("clave_dos_#{@suffix}")
+    assert_not @user.authenticate("password123"), "la contrasena vieja debe dejar de servir"
+    assert !!@user.authenticate("clave_uno_#{@suffix}") ^ !!@user.authenticate("clave_dos_#{@suffix}"),
+           "solo una clave debe estar activa"
   end
 end

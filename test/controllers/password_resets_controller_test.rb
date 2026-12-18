@@ -1,4 +1,5 @@
 require "test_helper"
+require "timeout"
 
 class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
   fixtures :users
@@ -201,5 +202,79 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
          params: { token: raw_token, password: "abc\0def", password_confirmation: "abc\0def" }
     assert_response :unprocessable_entity
     assert_nil token_record.reload.used_at
+  end
+
+  test "empty password and absent confirmation are 422 and keep the token usable" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+
+    [ { password: "", password_confirmation: "" }, { password: "nueva123" } ].each do |extra|
+      post "/users/password/reset", params: { token: raw_token }.merge(extra)
+      assert_response :unprocessable_entity
+      assert_nil token_record.reload.used_at
+    end
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+  end
+
+  test "UTF-8 password over 72 bytes is rejected, then the same token works with a valid one" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+    long = "á" * 37 # 74 bytes
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: long, password_confirmation: long }
+    assert_response :unprocessable_entity
+    assert_nil token_record.reload.used_at
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+    assert @user.reload.authenticate("nueva123")
+  end
+end
+
+# Dos resets concurrentes con el MISMO token: solo uno debe ganar.
+# Sin transaccion envolvente: cada hilo usa su propia conexion.
+class PasswordResetConcurrencyTest < ActionDispatch::IntegrationTest
+  self.use_transactional_tests = false
+  fixtures :users
+
+  setup do
+    @user = users(:user_one)
+    @raw_token = PasswordResetToken.issue_for(@user)
+  end
+
+  teardown do
+    PasswordResetToken.where(user_id: @user.id).delete_all
+  end
+
+  test "two concurrent resets with the same token: exactly one wins" do
+    ready = Queue.new
+    go = Queue.new
+    results = Queue.new
+    threads = [ "clave_uno", "clave_dos" ].map do |name|
+      Thread.new do
+        session = ActionDispatch::Integration::Session.new(Rails.application)
+        ready << true
+        go.pop
+        session.post("/users/password/reset", params: {
+          token: @raw_token, password: name, password_confirmation: name
+        })
+        results << [ session.response.status, session.response.body ]
+      end
+    end
+    threads.each { |_t| Timeout.timeout(10) { ready.pop } }
+    threads.each { |_t| go << true }
+    threads.each { |t| Timeout.timeout(20) { t.join } }
+
+    outcomes = Array.new(results.size) { results.pop }
+    assert_equal [ 200, 400 ].sort, outcomes.map(&:first).sort, "resultados: #{outcomes.inspect}"
+    @user.reload
+    assert !!@user.authenticate("clave_uno") ^ !!@user.authenticate("clave_dos"),
+           "solo una de las dos claves debe estar activa"
+    assert PasswordResetToken.where(user_id: @user.id, used_at: nil).count.zero?,
+           "el token debe quedar consumido exactamente una vez"
   end
 end
