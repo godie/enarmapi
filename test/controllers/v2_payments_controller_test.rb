@@ -62,6 +62,25 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "URL de redirección inválida", json_response["error"]
   end
 
+  test "returns 400 when APP_URL is misconfigured with query, fragment, or credentials" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "https://user:pass@enarm.test?foo=bar#frag"
+    StripeService.expects(:create_checkout_session).never
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :bad_request
+    assert_equal "URL de redirección inválida", json_response["error"]
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
   test "returns 400 for an unknown plan" do
     StripeService.stubs(:create_checkout_session).raises(StripeService::UnknownPlan)
 

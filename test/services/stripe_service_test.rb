@@ -93,6 +93,49 @@ class StripeServiceTest < ActiveSupport::TestCase
     end
   end
 
+  test "rejects malformed APP_URL values with query, fragment, credentials, path, or invalid scheme" do
+    original_app_url = ENV["APP_URL"]
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    Stripe::Checkout::Session.expects(:create).never
+
+    malformed_app_urls = [
+      "https://enarm.test?foo=bar",
+      "https://enarm.test?",
+      "https://enarm.test#section",
+      "https://enarm.test#",
+      "https://user:pass@enarm.test",
+      "https://user@enarm.test",
+      "https://@enarm.test",
+      "https://enarm.test/subpath",
+      "ftp://enarm.test",
+      "javascript:alert(1)",
+      "not a url"
+    ]
+
+    malformed_app_urls.each do |bad_app_url|
+      ENV["APP_URL"] = bad_app_url
+
+      assert_raises(StripeService::InvalidRedirectUrl, "Expected APP_URL #{bad_app_url.inspect} to be rejected") do
+        StripeService.app_url
+      end
+
+      assert_raises(StripeService::InvalidRedirectUrl, "Expected checkout with APP_URL #{bad_app_url.inspect} to fail") do
+        StripeService.create_checkout_session(
+          user: @user,
+          plan_id: "premium_monthly",
+          success_url: "https://enarm.test/dashboard?payment=success",
+          cancel_url: "https://enarm.test/checkout?payment=cancelled"
+        )
+      end
+    end
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
   test "rejects off-origin success_url without calling Stripe" do
     StripeService.stubs(:secret_key).returns("sk_test_123")
     StripeService.stubs(:app_url).returns("https://enarm.test")
