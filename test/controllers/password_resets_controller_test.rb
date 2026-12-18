@@ -233,6 +233,24 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert @user.reload.authenticate("nueva123")
   end
+
+  test "a failure after saving the user rolls back the digest and the verification flag" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    @user.update!(email_verified_at: nil)
+    original_digest = @user.password_digest
+
+    PasswordResetToken.any_instance.stubs(:update!).raises(StandardError, "fallo al marcar token")
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :internal_server_error
+
+    @user.reload
+    assert_equal original_digest, @user.password_digest, "el digest debe revertirse"
+    assert_nil @user.email_verified_at, "la verificacion debe revertirse"
+    assert_nil token_record.reload.used_at, "el token no debe quedar consumido"
+  end
 end
 
 # Dos resets concurrentes con el MISMO token: solo uno debe ganar.
@@ -263,11 +281,20 @@ class PasswordResetConcurrencyTest < ActionDispatch::IntegrationTest
           token: @raw_token, password: name, password_confirmation: name
         })
         results << [ session.response.status, session.response.body ]
+      ensure
+        go << true # desbloquear al hermano si la barrera falla
       end
     end
-    threads.each { |_t| Timeout.timeout(10) { ready.pop } }
-    threads.each { |_t| go << true }
-    threads.each { |t| Timeout.timeout(20) { t.join } }
+    begin
+      threads.each { |_t| Timeout.timeout(10) { ready.pop } }
+      threads.each { |_t| go << true }
+      threads.each { |t| Timeout.timeout(20) { t.join } }
+    ensure
+      threads.each do |t|
+        go << true unless t.join(0.1)
+        t.kill unless t.join(0.1)
+      end
+    end
 
     outcomes = Array.new(results.size) { results.pop }
     assert_equal [ 200, 400 ].sort, outcomes.map(&:first).sort, "resultados: #{outcomes.inspect}"

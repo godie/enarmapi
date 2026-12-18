@@ -35,12 +35,23 @@ class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
         results << [ session.response.status, session.response.body ]
       rescue StandardError => e
         results << [ :error, "#{e.class}: #{e.message}" ]
+      ensure
+        # Si la barrera falla, desbloquear al hermano para no colgar CI.
+        go << true
       end
     end
-    threads.each { |_t| Timeout.timeout(10) { ready.pop } }
-    threads.each { |_t| go << true }
-    threads.each { |t| Timeout.timeout(20) { t.join } }
-    Array.new(results.size) { results.pop }
+    begin
+      threads.each { |_t| Timeout.timeout(10) { ready.pop } }
+      threads.each { |_t| go << true }
+      threads.each { |t| Timeout.timeout(20) { t.join } }
+      Array.new(results.size) { results.pop }
+    ensure
+      # Un timeout antes del join no debe dejar hilos vivos en teardown.
+      threads.each do |t|
+        go << true unless t.join(0.1)
+        t.kill unless t.join(0.1)
+      end
+    end
   end
 
   test "exactly one concurrent username change wins" do
