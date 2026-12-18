@@ -1,6 +1,6 @@
 class UsersController < ApplicationController
   before_action :authenticate_admin!, only: %i[index destroy]
-  before_action :authenticate_user!, only: %i[show update stats contributions]
+  before_action :authenticate_user!, only: %i[show update stats contributions change_password change_username]
   # create es publico (registro), pero si viene token de admin lo cargamos para
   # permitir :role. Un jugador o anonimo no puede auto-asignarse rol.
   before_action :set_current_user_if_present, only: :create
@@ -51,6 +51,18 @@ class UsersController < ApplicationController
   # PATCH/PUT /users/1
   def update
     if @current_user.admin? || @user.id == @current_user.id
+      # Toda autoedicion (incluso la de un admin) requiere los endpoints dedicados
+      # para contrasena/correo/username. El admin solo puede editar a OTROS por
+      # aqui. Ver enarmapi#200.
+      if @user.id == @current_user.id
+        attempted = user_params.keys.map(&:to_sym) & %i[password password_confirmation email username]
+        if attempted.any?
+          return render json: {
+            error: "Usa POST /users/me/password y PATCH /users/me/username para cambiar esos datos"
+          }, status: :forbidden
+        end
+      end
+
       if @user.update(user_params)
         render json: user_json(@user)
       else
@@ -102,6 +114,99 @@ class UsersController < ApplicationController
     }
   end
 
+  # POST /users/me/password
+  # Body: { current_password, password, password_confirmation }
+  # Cambia la contrasena del usuario autenticado. No devuelve token ni datos
+  # sensibles. Ver enarmapi#200.
+  def change_password
+    current_password = params[:current_password]
+    new_password = params[:password]
+    confirmation = params[:password_confirmation]
+
+    # Sin coerciones: numeros/arrays/hashes no son contrasenas validas.
+    unless current_password.is_a?(String) && new_password.is_a?(String) &&
+           (confirmation.nil? || confirmation.is_a?(String))
+      return render json: { error: "Datos de contrasena invalidos" }, status: :unprocessable_entity
+    end
+    if new_password.blank?
+      return render json: { error: "La nueva contrasena es obligatoria" }, status: :unprocessable_entity
+    end
+    unless confirmation == new_password
+      return render json: { errors: { password_confirmation: [ "no coincide" ] } }, status: :unprocessable_entity
+    end
+    # bcrypt solo usa los primeros 72 bytes; rechazar entradas mas largas.
+    if new_password.bytesize > 72
+      return render json: { error: "La contrasena no puede superar los 72 bytes" }, status: :unprocessable_entity
+    end
+
+    result = nil
+    @current_user.with_lock do
+      # Recargar dentro de la transaccion: otra peticion pudo cambiar la clave.
+      @current_user.reload
+      unless @current_user.authenticate(current_password)
+        result = { status: :forbidden, body: { error: "La contrasena actual no es correcta" } }
+        next
+      end
+      if new_password == current_password
+        result = { status: :unprocessable_entity, body: { error: "La nueva contrasena debe ser distinta de la actual" } }
+        next
+      end
+
+      @current_user.password = new_password
+      @current_user.password_confirmation = confirmation
+      if @current_user.save
+        result = { status: :ok, body: { message: "Contrasena actualizada" } }
+      else
+        result = { status: :unprocessable_entity, body: { errors: @current_user.errors.full_messages } }
+      end
+    end
+    render json: result[:body], status: result[:status]
+  end
+
+  # PATCH /users/me/username
+  # Body: { username }. Una vez cada 30 dias. Ver enarmapi#200.
+  def change_username
+    requested = params[:username]
+    unless requested.is_a?(String)
+      return render json: { error: "Username invalido" }, status: :unprocessable_entity
+    end
+    username = requested.strip
+
+    unless User::USERNAME_REGEX.match?(username)
+      return render json: {
+        errors: { username: [ "debe tener entre 3 y 30 caracteres (letras, numeros, _ y .)" ] }
+      }, status: :unprocessable_entity
+    end
+
+    result = nil
+    @current_user.with_lock do
+      # Recargar dentro de la transaccion: solo un cambio gana la carrera.
+      @current_user.reload
+      if username.casecmp?(@current_user.username.to_s)
+        # No cambio real: no consumir el cooldown.
+        result = username_response
+        next
+      end
+      unless @current_user.username_changeable?
+        result = {
+          status: :unprocessable_entity,
+          body: {
+            error: "El username solo se puede cambiar cada 30 dias",
+            next_change_at: @current_user.username_changeable_at.iso8601
+          }
+        }
+        next
+      end
+      @current_user.username = username
+      @current_user.username_changed_at = Time.current
+      result = @current_user.save ? { status: :ok, body: username_response } :
+                                   { status: :unprocessable_entity, body: { errors: @current_user.errors.full_messages } }
+    end
+    render json: result[:body], status: result[:status]
+  rescue ActiveRecord::RecordNotUnique
+    render json: { errors: { username: [ "ya esta en uso" ] } }, status: :unprocessable_entity
+  end
+
   # POST /google_login
   # Params: { google_id_token: "<token from Google>" } or { id_token: "<token from Google>" }
   # The token is verified server-side using Google's public keys.
@@ -144,6 +249,14 @@ class UsersController < ApplicationController
   end
 
   private
+
+  def username_response
+    {
+      username: @current_user.username,
+      username_changed_at: @current_user.username_changed_at&.iso8601,
+      username_changeable_at: @current_user.username_changeable_at&.iso8601
+    }
+  end
 
   # Carga @current_user solo si el token es valido; nunca corta la peticion
   # (create es publico). Un token invalido, ausente o de jugador deja
@@ -197,6 +310,9 @@ class UsersController < ApplicationController
       name: user.name,
       email: user.email,
       username: user.username,
+      # Cuando se puede volver a cambiar el username (nil = se puede ya).
+      username_changed_at: user.username_changed_at&.iso8601,
+      username_changeable_at: user.username_changeable_at&.iso8601,
       role: user.role,
       preferences: user.preferences_hash,
       token: token
