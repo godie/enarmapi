@@ -36,6 +36,20 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "nested include hashes and methods are preserved by serializable_hash" do
+    json = @question.as_json(include: { answers: { only: [ :id, :text ] } }, methods: [ :effective_category ])
+    assert json.key?("answers"), "la asociacion pasada como Hash no debe perderse"
+    assert_equal [ "id", "text" ], json["answers"].first.keys.sort
+    assert json.key?("effective_category")
+    INTERNAL_KEYS.each { |key| assert_not_includes json.keys, key }
+
+    # Las claves string tambien se normalizan.
+    json2 = @question.as_json("include" => [ :answers ], "only" => [ "id", "key_confirmation_required" ])
+    assert json2.key?("answers")
+    assert json2.key?("id")
+    assert_not_includes json2.keys, "key_confirmation_required"
+  end
+
   test "no player representation leaks the internal key fields" do
     [ "/exams", "/exams?page=1", "/exams/#{@exam.id}",
       "/clinical_cases/#{@case.id}", "/user_exams/#{@user_exam.id}" ].each do |path|
@@ -46,12 +60,41 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "player responses keep the nested shape the frontend consumes" do
+    get "/clinical_cases/#{@case.id}", headers: @player_headers, as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    question = body["questions"].find { |q| q["id"] == @question.id }
+    assert question["id"]
+    assert_equal "Pregunta sintetica", question["text"]
+    assert question["answers"].any?
+    assert question["answers"].first.key?("id")
+    assert question["answers"].first.key?("text")
+    assert question["answers"].first.key?("description")
+
+    get "/user_exams/#{@user_exam.id}", headers: @player_headers, as: :json
+    assert_response :success
+    eq = JSON.parse(response.body).dig("exam", "exam_questions").find { |e| e["question_id"] == @question.id }
+    assert_equal "Pregunta sintetica", eq.dig("question", "text")
+    assert_not eq.dig("question", "answers").first.key?("is_correct"), "jugador no ve la clave"
+  end
+
   test "practice answers do not expose internal key fields" do
+    # Pendiente: no se califica (#232).
     post "/player_answers",
          params: { user_answers: [ { question_id: @question.id, answer_id: @other.id } ] },
          headers: @player_headers, as: :json
-    assert_response :unprocessable_entity # pregunta pendiente: no se califica (#232)
+    assert_response :unprocessable_entity
     assert_no_internal_keys(response.body, "player_answers")
+
+    # Confirmada: respuesta 201 sin campos internos.
+    @answer.update_columns(is_correct: true)
+    @question.update!(needs_review: false)
+    post "/player_answers",
+         params: { user_answers: [ { question_id: @question.id, answer_id: @answer.id } ] },
+         headers: @player_headers, as: :json
+    assert_response :created
+    assert_no_internal_keys(response.body, "player_answers 201")
   end
 
   test "admin review path is the only place that exposes suggestions" do
@@ -68,11 +111,17 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
   end
 
   test "admin serializers keep the same public contract as players" do
-    [ "/exams/#{@exam.id}", "/clinical_cases/#{@case.id}", "/questions/#{@question.id}" ].each do |path|
+    [ "/exams/#{@exam.id}", "/clinical_cases/#{@case.id}",
+      "/questions", "/questions/#{@question.id}" ].each do |path|
       get path, headers: @admin_headers, as: :json
       assert_response :success, path
       assert_no_internal_keys(response.body, path)
     end
+  end
+
+  test "anonymous access to a question endpoint is unauthorized" do
+    get "/questions/#{@question.id}", as: :json
+    assert_response :unauthorized
   end
 
   private

@@ -30,14 +30,13 @@ class Question < ApplicationRecord
     id text category_id clinical_case_id created_at updated_at needs_review
   ].freeze
 
-  # Rails usa serializable_hash tambien para los includes anidados: ademas de
-  # los atributos publicos se conservan las claves de asociaciones/metodos
-  # pedidas explicitamente (contrato actual de respuestas anidadas).
+  # Se filtra con :only (intersecado con la lista blanca) y se delega a Rails
+  # la resolucion de :include/:methods: asi no se pierden asociaciones pasadas
+  # como Hash (p. ej. include: { answers: { only: [...] } }). Ver #234.
   def serializable_hash(options = nil)
-    hash = super(options)
-    extra = Array(options && options[:include]).flat_map { |item| item.is_a?(Hash) ? item.keys : [ item ] }.map(&:to_s)
-    extra += Array(options && options[:methods]).map(&:to_s)
-    hash.slice(*(PUBLIC_ATTRIBUTES + extra))
+    options = (options || {}).symbolize_keys
+    requested = options[:only] ? Array(options[:only]).map(&:to_s) : PUBLIC_ATTRIBUTES
+    super(options.merge(only: requested & PUBLIC_ATTRIBUTES))
   end
 
   def confirming_key?

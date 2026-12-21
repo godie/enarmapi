@@ -14,9 +14,11 @@ class Answer < ApplicationRecord
   after_save :invalidate_exams_if_key_invalid
   after_destroy :invalidate_exams_if_key_invalid
 
-  # Rails usa serializable_hash tambien para los includes anidados.
+  # Mismo patron que Question: :only intersecado y :include/:methods nativos.
   def serializable_hash(options = nil)
-    super(options).slice(*PUBLIC_ATTRIBUTES)
+    options = (options || {}).symbolize_keys
+    requested = options[:only] ? Array(options[:only]).map(&:to_s) : PUBLIC_ATTRIBUTES
+    super(options.merge(only: requested & PUBLIC_ATTRIBUTES))
   end
 
   private
