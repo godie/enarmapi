@@ -13,6 +13,8 @@ Rails.application.routes.draw do
   get "v2/admin/flashcards/pending", to: "v2_admin#pending_flashcards"
   post "v2/admin/flashcards/:id/approve", to: "v2_admin#approve_flashcard"
   post "v2/admin/flashcards/:id/reject", to: "v2_admin#reject_flashcard"
+  post "v2/admin/contributions/:id/approve", to: "v2_admin#approve_contribution"
+  post "v2/admin/contributions/:id/reject", to: "v2_admin#reject_contribution"
   put "v2/admin/flashcards/:id", to: "v2_admin#update_flashcard"
   patch "v2/admin/flashcards/:id", to: "v2_admin#update_flashcard"
   delete "v2/admin/flashcards/:id", to: "v2_admin#destroy_flashcard"

@@ -34,6 +34,17 @@ class V2AdminController < ApplicationController
     moderate_flashcard("not_approved")
   end
 
+  # POST /v2/admin/contributions/:id/approve|reject
+  # Solo casos pendientes: las contribuciones ya moderadas responden 404 con
+  # mensaje generico. Ver enarmapi#145.
+  def approve_contribution
+    moderate_contribution("published")
+  end
+
+  def reject_contribution
+    moderate_contribution("rejected")
+  end
+
   # PUT/PATCH /v2/admin/flashcards/:id
   def update_flashcard
     card = Flashcard.find_by(id: params[:id])
@@ -77,6 +88,19 @@ class V2AdminController < ApplicationController
 
     card.update!(status: status)
     render json: { id: card.id, status: card.status }
+  end
+
+  def moderate_contribution(status)
+    clinical_case = ClinicalCase.find_by(id: params[:id], status: :pending)
+    return render(json: { error: "Contribución no encontrada" }, status: :not_found) unless clinical_case
+
+    attrs = { status: status }
+    attrs[:rejection_reason] = params[:rejection_reason].to_s.strip if status == "rejected"
+    if clinical_case.update(attrs)
+      render json: { id: clinical_case.id, status: clinical_case.status }
+    else
+      render json: { errors: clinical_case.errors.full_messages }, status: :unprocessable_entity
+    end
   end
 
   # La tabla subscriptions no guarda importe; se toma del plan en StripeService.

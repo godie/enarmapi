@@ -1,6 +1,8 @@
 require "test_helper"
 
 class V2AdminControllerTest < ActionDispatch::IntegrationTest
+  fixtures :categories
+
   setup do
     @admin = User.create!(email: "admin-v2@example.com", password: "password123", username: "adminv2", role: :admin)
     @player = User.create!(email: "player-v2@example.com", password: "password123", username: "playerv2")
@@ -162,5 +164,62 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal 55, fronts.size
     assert_equal "Pending 1", fronts.first
     assert_equal "Pending 55", fronts.last
+  end
+
+  test "admin approves a pending contribution" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
+
+    assert_response :success
+    assert_equal "published", contribution.reload.status
+  end
+
+  test "admin rejects a pending contribution with a reason" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/reject",
+         params: { rejection_reason: "Contenido duplicado" }, headers: @admin_headers, as: :json
+
+    assert_response :success
+    assert_equal "rejected", contribution.reload.status
+    assert_equal "Contenido duplicado", contribution.rejection_reason
+  end
+
+  test "rejecting without a reason is rejected" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "pending", contribution.reload.status
+  end
+
+  test "an already moderated contribution cannot be moderated again" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :published)
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
+    assert_response :not_found
+    assert_not_includes response.body, "Contribucion"
+
+    post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
+    assert_response :not_found
+  end
+
+  test "players and anonymous users cannot moderate contributions" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", headers: @player_headers, as: :json
+    assert_response :forbidden
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", as: :json
+    assert_response :unauthorized
+
+    assert_equal "pending", contribution.reload.status
   end
 end

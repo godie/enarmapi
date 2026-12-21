@@ -56,6 +56,20 @@ El frontend (`enarmweb`) tiene sus servicios alineados a estas mismas rutas.
 
 ---
 
+## Moderación de contribuciones (issue #145)
+
+El listado de contribuciones pendientes usa `GET /clinical_cases?status=pending`
+(solo admin; el jugador ve únicamente `published`).
+
+- `POST /v2/admin/contributions/:id/approve` — publica un caso `pending`.
+- `POST /v2/admin/contributions/:id/reject` — rechaza con `rejection_reason`
+  obligatoria; sin ella responde 422.
+
+Ambos exigen admin (401 sin auth, 403 para jugadores). Un caso ya moderado
+responde 404 con mensaje genérico. Los errores no incluyen contenido del caso.
+
+---
+
 Pendientes de backend, con su issue de seguimiento en GitHub:
 1. Configurar `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `APP_URL` en el entorno y
    apuntar el webhook de Stripe a `POST /v2/payments/webhook`.
