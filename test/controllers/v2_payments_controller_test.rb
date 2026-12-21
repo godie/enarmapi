@@ -62,7 +62,32 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "URL de redirección inválida", json_response["error"]
   end
 
-  test "returns 400 when APP_URL is misconfigured with query, fragment, or credentials" do
+  test "uses canonical default origin when APP_URL is blank or unset" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "   "
+
+    session = mock(url: "https://checkout.stripe.com/c/pay/cs_test_default", id: "cs_test_default")
+    StripeService.expects(:create_checkout_session).with(
+      user: @user,
+      plan_id: "premium_monthly",
+      success_url: "#{FrontendUrl::DEFAULT_ORIGIN}/dashboard?payment=success",
+      cancel_url: "#{FrontendUrl::DEFAULT_ORIGIN}/checkout?payment=cancelled"
+    ).returns(session)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :success
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "returns 503 with fixed diagnostic when APP_URL is invalid without calling Stripe" do
     original_app_url = ENV["APP_URL"]
     ENV["APP_URL"] = "https://user:pass@enarm.test?foo=bar#frag"
     StripeService.expects(:create_checkout_session).never
@@ -71,8 +96,28 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
       params: { planId: "premium_monthly" },
       headers: player_auth_headers(@user)
 
-    assert_response :bad_request
-    assert_equal "URL de redirección inválida", json_response["error"]
+    assert_response :service_unavailable
+    assert_equal ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR, json_response["error"]
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "returns 503 in production when APP_URL uses loopback HTTP without calling Stripe" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "http://localhost:5173"
+    Rails.stubs(:env).returns(ActiveSupport::StringInquirer.new("production"))
+    StripeService.expects(:create_checkout_session).never
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR, json_response["error"]
   ensure
     if original_app_url.nil?
       ENV.delete("APP_URL")

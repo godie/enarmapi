@@ -6,6 +6,8 @@ class PasswordResetsController < ApplicationController
   # Siempre responde 200, exista o no el email: no se filtra que correos estan
   # registrados.
   def create
+    FrontendUrl.origin!
+
     email = params[:email].to_s.strip.downcase
     user = User.find_by("lower(email) = ?", email)
 
