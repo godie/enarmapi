@@ -62,15 +62,24 @@ class Exam < ApplicationRecord
     end
   end
 
-  # Un examen no puede ACTIVARSE sin preguntas. Se limita al cambio de active
-  # (no a la creacion con valores por defecto) para no romper flujos que crean
-  # el examen primero y le agregan preguntas despues. Ver enarmapi#236.
+  # Un examen activo debe conservar al menos una pregunta. Se valida el estado
+  # FINAL cuando cambia `active` o cuando se tocan las exam_questions (incluidas
+  # nested attributes/_destroy). Examenes activos vacios heredados siguen
+  # siendo editables si no se tocan las preguntas. Ver #236 y su follow-up.
   def active_exam_requires_questions
-    return unless persisted? && will_save_change_to_active?
+    return unless persisted?
     return unless ActiveModel::Type::Boolean.new.cast(active)
+    return unless will_save_change_to_active? || exam_questions_touched?
 
     if final_question_ids.empty?
       errors.add(:active, "no se puede activar un examen sin preguntas")
+    end
+  end
+
+  def exam_questions_touched?
+    # El target trae los cambios pendientes aunque loaded? sea false.
+    association(:exam_questions).target.any? do |eq|
+      eq.new_record? || eq.marked_for_destruction? || eq.changed?
     end
   end
 end
