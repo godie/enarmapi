@@ -17,7 +17,9 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   test "should create player" do
     new_player_attrs = {
       name: "New Player Name",
-      email: "newplayer_#{SecureRandom.hex(8)}@example.com" # Ensure unique email
+      email: "newplayer_#{SecureRandom.hex(8)}@example.com", # Ensure unique email
+      password: "password123",
+      password_confirmation: "password123"
     }
     # The controller finds by email first, so if email exists it returns existing user
     # We need to ensure the email is unique
@@ -41,6 +43,8 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     new_player_attrs = {
       name: "Social Ignored Player",
       email: email,
+      password: "password123",
+      password_confirmation: "password123",
       facebook_id: "fb_should_be_ignored",
       google_id: "google_should_be_ignored"
     }

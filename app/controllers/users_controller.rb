@@ -34,12 +34,19 @@ class UsersController < ApplicationController
 
   # POST /users (Registro)
   def create
-    if User.exists?(email: user_params[:email])
+    attrs = user_params
+
+    if User.exists?(email: attrs[:email])
       render json: { error: "Ese correo ya está registrado" }, status: :conflict
       return
     end
 
-    @user = User.new(user_params)
+    unless valid_registration_password_input?(params.dig(:user, :password), params.dig(:user, :password_confirmation))
+      render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_entity
+      return
+    end
+
+    @user = User.new(attrs)
 
     if @user.save
       render json: user_json(@user), status: :created
@@ -252,6 +259,13 @@ class UsersController < ApplicationController
   end
 
   private
+
+  def valid_registration_password_input?(password, confirmation)
+    return false unless password.is_a?(String) && password.present? && !password.include?("\0")
+    return false unless confirmation.nil? || (confirmation.is_a?(String) && !confirmation.include?("\0"))
+
+    true
+  end
 
   def username_response
     {

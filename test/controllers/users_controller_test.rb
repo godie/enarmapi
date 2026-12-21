@@ -359,6 +359,59 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     # assert_not_nil response_json["errors"]["email"]
   end
 
+  test "POST /users rejects omitted, empty, whitespace-only, non-string, and NUL-byte passwords with 422" do
+    invalid_payloads = [
+      { email: "lockout-test@example.com", name: "Test User" },
+      { email: "empty-pass@example.com", name: "Test User", password: "", password_confirmation: "" },
+      { email: "whitespace-pass@example.com", name: "Test User", password: "      ", password_confirmation: "      " },
+      { email: "int-pass@example.com", name: "Test User", password: 123456, password_confirmation: 123456 },
+      { email: "array-pass@example.com", name: "Test User", password: [ "password123" ], password_confirmation: [ "password123" ] },
+      { email: "nul-pass@example.com", name: "Test User", password: "abc\0def", password_confirmation: "abc\0def" }
+    ]
+
+    invalid_payloads.each do |payload|
+      assert_no_difference("User.count") do
+        post users_url, params: { user: payload }, as: :json
+      end
+      assert_response :unprocessable_entity
+      response_json = JSON.parse(response.body)
+      assert_not response_json.key?("token"), "POST /users must not issue a JWT when password is invalid (#{payload[:email]})"
+      assert_nil User.find_by(email: payload[:email])
+    end
+  end
+
+  test "POST /players rejects omitted, empty, whitespace-only, non-string, and NUL-byte passwords with 422" do
+    invalid_payloads = [
+      { email: "player-lockout@example.com", name: "Test Player" },
+      { email: "player-empty@example.com", name: "Test Player", password: "", password_confirmation: "" },
+      { email: "player-ws@example.com", name: "Test Player", password: "      ", password_confirmation: "      " },
+      { email: "player-int@example.com", name: "Test Player", password: 123456, password_confirmation: 123456 },
+      { email: "player-nul@example.com", name: "Test Player", password: "abc\0def", password_confirmation: "abc\0def" }
+    ]
+
+    invalid_payloads.each do |payload|
+      assert_no_difference("User.count") do
+        post players_url, params: { user: payload }, as: :json
+      end
+      assert_response :unprocessable_entity
+      response_json = JSON.parse(response.body)
+      assert_not response_json.key?("token"), "POST /players must not issue a JWT when password is invalid (#{payload[:email]})"
+      assert_nil User.find_by(email: payload[:email])
+    end
+  end
+
+  test "existing legacy social user without password_digest can update non-password fields via PATCH /users/:id" do
+    legacy_social = users(:player_one)
+    assert_nil legacy_social.password_digest
+
+    patch user_url(legacy_social),
+          params: { user: { name: "Updated Legacy Social" } },
+          headers: player_auth_headers(legacy_social), as: :json
+
+    assert_response :success
+    assert_equal "Updated Legacy Social", legacy_social.reload.name
+  end
+
   test "should not update user with invalid data" do
     user_to_update = User.create!(username: "validupdate", email: "validupdate@example.com", password: "password")
     original_email = user_to_update.email
