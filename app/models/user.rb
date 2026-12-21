@@ -38,10 +38,37 @@ class User < ApplicationRecord
   validates :google_id, uniqueness: true, allow_nil: true
   # has_secure_password.validations: false: replicamos aqui sus validaciones,
   # con el limite de 72 BYTES que impone bcrypt (no caracteres). Ver #200.
+  validates :password, presence: true, on: :create, if: :password_required_on_create?
   validates :password, length: { minimum: 6 }, confirmation: true, if: -> { password.present? }
   validate :password_bytesize_within_bcrypt_limit
+  validate :password_without_nul_bytes
+  validate :password_not_whitespace_only
+
+  def password=(unencrypted_password)
+    if unencrypted_password.is_a?(String) && unencrypted_password.include?("\0")
+      @password = unencrypted_password
+      return
+    end
+
+    super
+  end
+
   def password_bytesize_within_bcrypt_limit
     errors.add(:password, "no puede superar los 72 bytes") if password.is_a?(String) && password.bytesize > 72
+  end
+
+  def password_without_nul_bytes
+    errors.add(:password, "contiene caracteres inválidos") if password.is_a?(String) && password.include?("\0")
+  end
+
+  def password_not_whitespace_only
+    if password.is_a?(String) && !password.empty? && password.blank? && !errors.of_kind?(:password, :blank)
+      errors.add(:password, :blank)
+    end
+  end
+
+  def password_required_on_create?
+    facebook_id.blank? && google_id.blank? && (password_digest.blank? || (password.is_a?(String) && password.blank?))
   end
 
   before_save :reset_email_verification, if: -> { persisted? && will_save_change_to_email? && !will_save_change_to_email_verified_at? }

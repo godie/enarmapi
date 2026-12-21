@@ -1,4 +1,5 @@
 require "test_helper"
+require "timeout"
 
 class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
   fixtures :users
@@ -51,7 +52,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     @user.update!(email: "changed-after-issue@example.com")
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
 
@@ -73,7 +74,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     token_record.update!(email: nil)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
 
@@ -117,7 +118,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
   test "validates a token" do
     raw_token = PasswordResetToken.issue_for(@user)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal true, json_response["valid"]
   end
@@ -126,7 +127,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     raw_token = PasswordResetToken.issue_for(@user)
     PasswordResetToken.consume(raw_token)
 
-    get "/users/password/reset/validate", params: { token: raw_token }
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
   end
@@ -136,8 +137,171 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     token_record = PasswordResetToken.order(:id).last
     token_record.update!(used_at: Time.current)
 
-    get "/users/password/reset/validate", params: { token: token_record.token_digest }
+    post "/users/password/reset/validate", params: { token: token_record.token_digest }, as: :json
     assert_response :success
     assert_equal false, json_response["valid"]
+  end
+
+  test "validate rejects a token passed only in the query string" do
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    post "/users/password/reset/validate?token=#{raw_token}", params: {}, as: :json
+    assert_response :success
+    assert_equal false, json_response["valid"]
+  end
+
+  test "validate reports an expired token as invalid" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    token_record.update!(expires_at: 1.minute.ago)
+
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
+    assert_response :success
+    assert_equal false, json_response["valid"]
+  end
+
+  test "rejects an expired token on reset" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    token_record.update!(expires_at: 1.minute.ago)
+
+    post "/users/password/reset",
+      params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :bad_request
+  end
+
+  test "does not expose validate over GET" do
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    get "/users/password/reset/validate", params: { token: raw_token }
+    assert_response :not_found
+  end
+
+  test "an invalid password does not burn the reset token (can retry)" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "corta", password_confirmation: "corta" }
+    assert_response :unprocessable_entity
+    assert_nil token_record.reload.used_at, "una validacion fallida no debe consumir el token"
+
+    # El mismo token todavia sirve con una contrasena valida.
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+    assert @user.reload.authenticate("nueva123")
+    assert token_record.reload.used_at.present?
+  end
+
+  test "a NUL byte password in reset is 422 and does not burn the token" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "abc\0def", password_confirmation: "abc\0def" }
+    assert_response :unprocessable_entity
+    assert_nil token_record.reload.used_at
+  end
+
+  test "empty password and absent confirmation are 422 and keep the token usable" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+
+    [ { password: "", password_confirmation: "" }, { password: "nueva123" } ].each do |extra|
+      post "/users/password/reset", params: { token: raw_token }.merge(extra)
+      assert_response :unprocessable_entity
+      assert_nil token_record.reload.used_at
+    end
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+  end
+
+  test "UTF-8 password over 72 bytes is rejected, then the same token works with a valid one" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.order(:id).last
+    long = "á" * 37 # 74 bytes
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: long, password_confirmation: long }
+    assert_response :unprocessable_entity
+    assert_nil token_record.reload.used_at
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+    assert @user.reload.authenticate("nueva123")
+  end
+
+  test "a failure after saving the user rolls back the digest and the verification flag" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    @user.update!(email_verified_at: nil)
+    original_digest = @user.password_digest
+
+    PasswordResetToken.any_instance.stubs(:update!).raises(StandardError, "fallo al marcar token")
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :internal_server_error
+
+    @user.reload
+    assert_equal original_digest, @user.password_digest, "el digest debe revertirse"
+    assert_nil @user.email_verified_at, "la verificacion debe revertirse"
+    assert_nil token_record.reload.used_at, "el token no debe quedar consumido"
+  end
+end
+
+# Dos resets concurrentes con el MISMO token: solo uno debe ganar.
+# Sin transaccion envolvente: cada hilo usa su propia conexion.
+class PasswordResetConcurrencyTest < ActionDispatch::IntegrationTest
+  self.use_transactional_tests = false
+  fixtures :users
+
+  setup do
+    @user = users(:user_one)
+    @raw_token = PasswordResetToken.issue_for(@user)
+  end
+
+  teardown do
+    PasswordResetToken.where(user_id: @user.id).delete_all
+  end
+
+  test "two concurrent resets with the same token: exactly one wins" do
+    ready = Queue.new
+    go = Queue.new
+    results = Queue.new
+    threads = [ "clave_uno", "clave_dos" ].map do |name|
+      Thread.new do
+        session = ActionDispatch::Integration::Session.new(Rails.application)
+        ready << true
+        go.pop
+        session.post("/users/password/reset", params: {
+          token: @raw_token, password: name, password_confirmation: name
+        })
+        results << [ session.response.status, session.response.body ]
+      ensure
+        go << true # desbloquear al hermano si la barrera falla
+      end
+    end
+    begin
+      threads.each { |_t| Timeout.timeout(10) { ready.pop } }
+      threads.each { |_t| go << true }
+      threads.each { |t| Timeout.timeout(20) { t.join } }
+    ensure
+      threads.each do |t|
+        go << true unless t.join(0.1)
+        t.kill unless t.join(0.1)
+      end
+    end
+
+    outcomes = Array.new(results.size) { results.pop }
+    assert_equal [ 200, 400 ].sort, outcomes.map(&:first).sort, "resultados: #{outcomes.inspect}"
+    @user.reload
+    assert !!@user.authenticate("clave_uno") ^ !!@user.authenticate("clave_dos"),
+           "solo una de las dos claves debe estar activa"
+    assert PasswordResetToken.where(user_id: @user.id, used_at: nil).count.zero?,
+           "el token debe quedar consumido exactamente una vez"
   end
 end

@@ -226,4 +226,47 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     refute_includes payload, fake_old
     refute_includes payload, fake_new
   end
+
+  # --- PR #204 fix forward ---
+  test "same username (including casing variants) returns 200 with a full body and keeps dates" do
+    set_at = 5.days.ago.change(usec: 0)
+    @user.update!(username_changed_at: set_at)
+
+    [ @user.username, @user.username.upcase, @user.username.capitalize ].each do |variant|
+      patch me_username_users_url, params: { username: variant }, headers: @headers, as: :json
+      assert_response :success
+      body = JSON.parse(response.body)
+      assert_equal @user.username, body["username"]
+      assert_equal set_at.utc.iso8601, Time.parse(body["username_changed_at"]).utc.iso8601
+      assert_equal (set_at + User::USERNAME_CHANGE_COOLDOWN).utc.iso8601,
+                   Time.parse(body["username_changeable_at"]).utc.iso8601
+      assert_equal set_at.to_i, @user.reload.username_changed_at.to_i, "no debe consumir cooldown"
+    end
+  end
+
+  test "password with NUL bytes is 422 (no 500 from bcrypt)" do
+    post me_password_users_url,
+         params: { current_password: "password123", password: "abc\0def", password_confirmation: "abc\0def" },
+         headers: @headers, as: :json
+    assert_response :unprocessable_entity
+    assert @user.reload.authenticate("password123")
+  end
+
+  test "non-string current_password is 422" do
+    post me_password_users_url,
+         params: { current_password: [ "password123" ], password: "nuevaclave", password_confirmation: "nuevaclave" },
+         headers: @headers, as: :json
+    assert_response :unprocessable_entity
+    assert @user.reload.authenticate("password123")
+  end
+
+  test "UTF-8 password over 72 bytes is 422" do
+    long = "á" * 37 # 74 bytes en UTF-8
+    assert_operator long.bytesize, :>, 72
+    post me_password_users_url,
+         params: { current_password: "password123", password: long, password_confirmation: long },
+         headers: @headers, as: :json
+    assert_response :unprocessable_entity
+    assert @user.reload.authenticate("password123")
+  end
 end

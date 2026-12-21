@@ -34,12 +34,19 @@ class UsersController < ApplicationController
 
   # POST /users (Registro)
   def create
-    if User.exists?(email: user_params[:email])
+    attrs = user_params
+
+    if User.exists?(email: attrs[:email])
       render json: { error: "Ese correo ya está registrado" }, status: :conflict
       return
     end
 
-    @user = User.new(user_params)
+    unless valid_registration_password_input?(params.dig(:user, :password), params.dig(:user, :password_confirmation))
+      render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_entity
+      return
+    end
+
+    @user = User.new(attrs)
 
     if @user.save
       render json: user_json(@user), status: :created
@@ -123,9 +130,12 @@ class UsersController < ApplicationController
     new_password = params[:password]
     confirmation = params[:password_confirmation]
 
-    # Sin coerciones: numeros/arrays/hashes no son contrasenas validas.
+    # Sin coerciones: numeros/arrays/hashes no son contrasenas validas. bcrypt
+    # tampoco acepta NUL bytes: se rechazan antes de hashear (evita 500).
+    inputs = [ current_password, new_password, confirmation ].compact
     unless current_password.is_a?(String) && new_password.is_a?(String) &&
-           (confirmation.nil? || confirmation.is_a?(String))
+           (confirmation.nil? || confirmation.is_a?(String)) &&
+           inputs.none? { |value| value.include?("\0") }
       return render json: { error: "Datos de contrasena invalidos" }, status: :unprocessable_entity
     end
     if new_password.blank?
@@ -184,7 +194,7 @@ class UsersController < ApplicationController
       @current_user.reload
       if username.casecmp?(@current_user.username.to_s)
         # No cambio real: no consumir el cooldown.
-        result = username_response
+        result = { status: :ok, body: username_response }
         next
       end
       unless @current_user.username_changeable?
@@ -249,6 +259,13 @@ class UsersController < ApplicationController
   end
 
   private
+
+  def valid_registration_password_input?(password, confirmation)
+    return false unless password.is_a?(String) && password.present? && !password.include?("\0")
+    return false unless confirmation.nil? || (confirmation.is_a?(String) && !confirmation.include?("\0"))
+
+    true
+  end
 
   def username_response
     {

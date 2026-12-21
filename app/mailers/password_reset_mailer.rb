@@ -3,7 +3,7 @@ class PasswordResetMailer < ApplicationMailer
   def reset_password(user, token)
     @user = user
     @token = token
-    @reset_url = reset_password_url(token: token)
+    @reset_url = FrontendUrl.reset_password_url(token)
 
     mail to: user.email, subject: "Restablece tu contraseña de ENARM"
   end
