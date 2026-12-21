@@ -4,7 +4,7 @@ class FlashcardsController < ApplicationController
 
   # GET /flashcards
   def index
-    @flashcards = Flashcard.all
+    @flashcards = Flashcard.visible_to(@current_user)
     @flashcards = @flashcards.where(category_id: params[:category_id]) if params[:category_id].present?
     render json: @flashcards
   end
@@ -16,7 +16,11 @@ class FlashcardsController < ApplicationController
 
   # GET /flashcards/due
   def due
-    @due_cards = @current_user.user_flashcards.due.includes(:flashcard)
+    @due_cards = @current_user.user_flashcards
+                              .due
+                              .joins(:flashcard)
+                              .merge(Flashcard.visible_to(@current_user))
+                              .includes(:flashcard)
     render json: @due_cards.as_json(include: :flashcard)
   end
 
@@ -35,7 +39,7 @@ class FlashcardsController < ApplicationController
   private
 
   def set_flashcard
-    @flashcard = Flashcard.find(params[:id])
+    @flashcard = Flashcard.visible_to(@current_user).find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "Flashcard not found" }, status: :not_found
   end
