@@ -764,6 +764,14 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, JSON.parse(response.body)["confirmed"]
   end
 
+  test "the activation transition is blocked for an empty exam" do
+    exam = Exam.create!(name: "Vacio a activar", category: @category, active: false)
+
+    patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not exam.reload.active
+  end
+
   test "update rejects adding the same question twice" do
     exam = Exam.create!(name: "Dup", category: @category)
     exam.exam_questions.create!(question: @question1, position: 1)
