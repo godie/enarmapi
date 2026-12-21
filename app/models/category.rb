@@ -42,7 +42,9 @@ class Category < ApplicationRecord
 
   private
 
+  # Solo espacios: titleize cambiaba mayusculas de nombres canonicos y
+  # marcadores ("Medicina de Urgencias", "E2E T5"). Ver enarmapi#209.
   def normalize_name
-    self.name = name.strip.titleize if name.present?
+    self.name = name.strip.gsub(/\s+/, " ") if name.present?
   end
 end

@@ -82,6 +82,20 @@ jobs:
             sleep 2
           done
 
+      - name: Check migrations against schema
+        env:
+          RAILS_ENV: test
+          DATABASE_HOST: 127.0.0.1
+          DATABASE_PORT: "3306"
+          MYSQL_USER: root
+          MYSQL_ROOT_PASSWORD: password
+          MYSQL_DATABASE: enarmapi_test
+          DISABLE_SPRING: 1
+        run: |
+          cp config/database.ci.yml config/database.yml
+          bin/rails db:schema:load
+          bin/rails migrations:check_pending
+
       - name: Run tests
         env:
           RAILS_ENV: test
