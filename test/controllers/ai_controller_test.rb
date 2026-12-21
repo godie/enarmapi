@@ -94,12 +94,13 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     category = categories(:one)
     fake_parsed_data = {
       "exam_name" => "Synthetic Exam",
+      "answer_key_text" => "1. B\n2. A",
       "clinical_cases" => [
         {
           "name" => "Synthetic Case", "description" => "Synthetic description",
           "questions" => [
             {
-              "text" => "Q-found", "key_status" => "found",
+              "text" => "Q-found", "key_ref" => "1", "key_status" => "found",
               "answers" => [
                 { "text" => "A", "is_correct" => false },
                 { "text" => "B", "is_correct" => true },
@@ -107,7 +108,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
               ]
             },
             {
-              "text" => "Q-ambiguous", "key_status" => "ambiguous",
+              "text" => "Q-ambiguous", "key_ref" => "2", "key_status" => "ambiguous",
               "answers" => [ { "text" => "A", "is_correct" => true } ]
             }
           ]
@@ -115,11 +116,11 @@ class AiControllerTest < ActionDispatch::IntegrationTest
       ],
       "standalone_questions" => [
         {
-          "text" => "Q-missing", "key_status" => "missing",
+          "text" => "Q-missing", "key_ref" => "3", "key_status" => "missing",
           "answers" => [ { "text" => "A", "is_correct" => true } ]
         },
         {
-          "text" => "Q-inconsistent", "key_status" => "found",
+          "text" => "Q-inconsistent", "key_ref" => "4", "key_status" => "found",
           "answers" => [ { "text" => "A", "is_correct" => false } ]
         }
       ]
@@ -143,6 +144,81 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_equal 3, JSON.parse(@response.body).dig("warnings", "needs_review_questions")
+  end
+
+  test "an exam with questions needing key review stays inactive and cannot be started" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Pending Synthetic Exam",
+      "answer_key_text" => "",
+      "standalone_questions" => [
+        {
+          "text" => "Q-no-key", "key_ref" => "1", "key_status" => "found",
+          "answers" => [ { "text" => "A", "is_correct" => true } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    exam = Exam.find_by!(name: "Pending Synthetic Exam")
+    assert_not exam.active, "examen con clave sin confirmar debe quedar inactivo"
+    assert exam.questions.where(needs_review: true).exists?
+
+    # Un jugador no puede arrancarlo (ni siquiera si se activa a fuerza).
+    player = users(:player_one)
+    assert_no_difference "UserExam.count" do
+      post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+
+    exam.update!(active: true)
+    assert_no_difference "UserExam.count" do
+      post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "a fully keyed exam is active and a player can start it" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Keyed Synthetic Exam",
+      "answer_key_text" => "1. B",
+      "standalone_questions" => [
+        {
+          "text" => "Q-keyed", "key_ref" => "1", "key_status" => "found",
+          "answers" => [ { "text" => "A", "is_correct" => false },
+                         { "text" => "B", "is_correct" => true } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    exam = Exam.find_by!(name: "Keyed Synthetic Exam")
+    assert exam.active
+    assert_equal 0, JSON.parse(@response.body).dig("warnings", "needs_review_questions")
+  end
+
+  test "provider failure text never reaches logs or the response" do
+    marker = "SENSITIVE-SYNTHETIC-MARKER-7B2"
+    category = categories(:one)
+    GenerativeAiService.stubs(:parse_pdf_to_exam).raises(StandardError, "provider said: #{marker}")
+    logged = []
+    Rails.logger.stubs(:error).with { |message| logged << message.to_s; true }
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+
+    assert_response :unprocessable_entity
+    refute_includes @response.body, marker
+    refute_includes logged.join, marker
   end
 
   test "returns 503 when the AI service is not configured" do

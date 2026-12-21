@@ -39,6 +39,11 @@ class UserExamsController < ApplicationController
   # POST /user_exams
   def create
     @exam = Exam.find(params[:exam_id])
+    # Nunca se califica un examen con preguntas sin clave confirmada, tampoco
+    # para el admin. Ver enarmapi#164.
+    if @exam.questions.where(needs_review: true).exists?
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
+    end
     # Un jugador no puede arrancar un examen desactivado; el admin si (pruebas).
     if !@exam.active && !@current_user.admin?
       return render json: { error: "Examen no disponible" }, status: :unprocessable_entity

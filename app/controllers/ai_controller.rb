@@ -27,11 +27,15 @@ class AiController < ApplicationController
 
         parsed_data = GenerativeAiService.parse_pdf_to_exam(file)
         @needs_review_count = 0
+        @answer_key_text = parsed_data["answer_key_text"]
 
         ActiveRecord::Base.transaction do
+            # Se crea inactivo: solo se activa si ninguna pregunta requiere
+            # revision de clave. Ver enarmapi#164.
             @exam = Exam.create!(
                 name: parsed_data["exam_name"],
-                category_id: category_id
+                category_id: category_id,
+                active: false
             )
 
             if parsed_data["clinical_cases"]
@@ -67,6 +71,8 @@ class AiController < ApplicationController
                     )
                 end
             end
+
+            @exam.update!(active: true) if @needs_review_count.zero?
         end
 
         render json: @exam.as_json(include: {
@@ -80,8 +86,12 @@ class AiController < ApplicationController
         }).merge("warnings" => { "needs_review_questions" => @needs_review_count }), status: :created
     rescue GenerativeAiService::NotConfigured => e
         render json: { error: e.message, available: false }, status: :service_unavailable
-    rescue => e
-        render json: { error: e.message }, status: :unprocessable_entity
+    rescue GenerativeAiService::ParseFailed
+        render json: { error: GenerativeAiService::PARSE_ERROR_MESSAGE }, status: :unprocessable_entity
+    rescue StandardError => e
+        # Nunca e.message: puede contener fragmentos del documento.
+        Rails.logger.error "bulk_create_exam failed (#{e.class})"
+        render json: { error: "No se pudo importar el examen" }, status: :unprocessable_entity
     end
 
     private
@@ -89,7 +99,7 @@ class AiController < ApplicationController
     # Un solo punto de persistencia para los dos tipos de pregunta: el resolver
     # decide la clave y nunca se adivina. Ver enarmapi#164.
     def create_question_with_answers(scope, attributes, q_data)
-        result = AnswerKeyResolver.resolve(q_data)
+        result = AnswerKeyResolver.resolve(q_data, @answer_key_text)
         question = scope.create!(**attributes, needs_review: result[:status] == :needs_review)
 
         Array(q_data["answers"]).each_with_index do |a_data, index|
