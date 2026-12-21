@@ -22,13 +22,22 @@ class Question < ApplicationRecord
   # Ver enarmapi#164 y #232.
   after_save :invalidate_published_exams_without_key
 
-  # La justificacion nunca sale en el JSON automatico de jugadores/catalogos.
-  # (La lista blanca completa de atributos publicos va en issue aparte.)
-  SUGGESTION_FIELDS = %w[key_suggestion_justification].freeze
+  # Lista blanca de atributos publicos: ninguna columna nueva se expone por
+  # defecto en el JSON de jugadores/catalogos (ver enarmapi#234). Los campos
+  # internos de sugerencias solo se incluyen explicitamente en la ruta admin
+  # de revision de claves.
+  PUBLIC_ATTRIBUTES = %w[
+    id text category_id clinical_case_id created_at updated_at needs_review
+  ].freeze
 
-  # Rails usa serializable_hash tambien para los includes anidados.
+  # Rails usa serializable_hash tambien para los includes anidados: ademas de
+  # los atributos publicos se conservan las claves de asociaciones/metodos
+  # pedidas explicitamente (contrato actual de respuestas anidadas).
   def serializable_hash(options = nil)
-    super(options).except(*SUGGESTION_FIELDS)
+    hash = super(options)
+    extra = Array(options && options[:include]).flat_map { |item| item.is_a?(Hash) ? item.keys : [ item ] }.map(&:to_s)
+    extra += Array(options && options[:methods]).map(&:to_s)
+    hash.slice(*(PUBLIC_ATTRIBUTES + extra))
   end
 
   def confirming_key?
