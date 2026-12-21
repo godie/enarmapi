@@ -2,17 +2,25 @@ class V2FlashcardsController < ApplicationController
   before_action :authenticate_user!
 
   def create
-    flashcard = Flashcard.new(flashcard_params)
-    flashcard.user = Current.user
-    flashcard.status = Current.user.admin? ? "published" : "waiting_approval"
+    status = Current.user.admin? ? "published" : "waiting_approval"
+    attrs = flashcard_params.merge(status: status)
 
-    if flashcard.save
-      # Automatically add to user's cards
-      Current.user.user_flashcards.create!(flashcard: flashcard)
-      render json: flashcard, status: :created
-    else
-      render json: { errors: flashcard.errors.full_messages }, status: :unprocessable_entity
+    flashcard = Flashcard.new(attrs.merge(user: Current.user))
+    unless flashcard.valid?
+      return render json: { errors: flashcard.errors.full_messages }, status: :unprocessable_entity
     end
+
+    created = Flashcard.create_for_user!(
+      user: Current.user,
+      attributes_list: [ attrs ],
+      enforce_pending_cap: !Current.user.admin?
+    ).first
+
+    render json: created, status: :created
+  rescue Flashcard::PendingCapExceeded => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
   end
 
   def review

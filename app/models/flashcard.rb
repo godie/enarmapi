@@ -10,6 +10,10 @@ class Flashcard < ApplicationRecord
   # status: pending, published, deleted, waiting_approval, not_approved
   STATUSES = %w[pending published deleted waiting_approval not_approved].freeze
   AUTHOR_VISIBLE_STATUSES = %w[published waiting_approval pending].freeze
+  MAX_PENDING_PER_USER = 50
+
+  class PendingCapExceeded < StandardError; end
+
   validates :status, inclusion: { in: STATUSES }, allow_nil: true
 
   # Moderation-state visibility policy:
@@ -26,6 +30,34 @@ class Flashcard < ApplicationRecord
     where(status: "published")
       .or(where(user_id: user.id, status: AUTHOR_VISIBLE_STATUSES))
   }
+
+  def self.pending_cap_exceeded?(user, requested_count = 1)
+    return false unless user
+
+    pending_count = uncached { where(user: user, status: "waiting_approval").count }
+    pending_count + requested_count > MAX_PENDING_PER_USER
+  end
+
+  def self.pending_cap_error_message
+    "Has alcanzado el límite de #{MAX_PENDING_PER_USER} flashcards pendientes de aprobación"
+  end
+
+  def self.create_for_user!(user:, attributes_list:, enforce_pending_cap: true)
+    user.with_lock do
+      if enforce_pending_cap
+        pending_to_create = attributes_list.count { |attrs| (attrs[:status] || attrs["status"]) == "waiting_approval" }
+        if pending_to_create.positive? && pending_cap_exceeded?(user, pending_to_create)
+          raise PendingCapExceeded, pending_cap_error_message
+        end
+      end
+
+      attributes_list.map do |attrs|
+        flashcard = create!(attrs.merge(user: user))
+        user.user_flashcards.create!(flashcard: flashcard)
+        flashcard
+      end
+    end
+  end
 
   def visible_to?(user)
     return false unless user

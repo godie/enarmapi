@@ -208,4 +208,145 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
   end
+
+  test "player manual creation enforces shared pending flashcard cap" do
+    Flashcard::MAX_PENDING_PER_USER.times do |i|
+      Flashcard.create!(front: "Pending Q#{i}", back: "Pending A#{i}", status: "waiting_approval", user: @user)
+    end
+
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards",
+          params: { front: "Over cap Q", back: "Over cap A", specialty_id: @category.id },
+          headers: player_auth_headers(@user)
+      end
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal Flashcard.pending_cap_error_message, JSON.parse(response.body)["error"]
+  end
+
+  test "admin manual creation is not blocked by pending flashcard cap" do
+    admin = users(:admin)
+    Flashcard::MAX_PENDING_PER_USER.times do |i|
+      Flashcard.create!(front: "Admin Pending Q#{i}", back: "Admin Pending A#{i}", status: "waiting_approval", user: admin)
+    end
+
+    assert_difference("Flashcard.count", 1) do
+      assert_difference("UserFlashcard.count", 1) do
+        post "/v2/flashcards",
+          params: { front: "Admin Published Q", back: "Admin Published A", specialty_id: @category.id },
+          headers: admin_auth_headers(admin)
+      end
+    end
+
+    assert_response :created
+    assert_equal "published", Flashcard.last.status
+  end
+
+  test "manual creation rolls back flashcard if user_flashcard creation fails" do
+    UserFlashcard.any_instance.stubs(:save!).raises(ActiveRecord::RecordInvalid.new(UserFlashcard.new))
+
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards",
+          params: { front: "Atomic Q", back: "Atomic A", specialty_id: @category.id },
+          headers: player_auth_headers(@user)
+      end
+    end
+
+    assert_response :unprocessable_entity
+  end
+end
+
+class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest
+  self.use_transactional_tests = false
+
+  setup do
+    V2AiController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+    @user = User.create!(
+      email: "flashcards-concurrent-#{SecureRandom.hex(6)}@example.com",
+      password: "password123",
+      username: "fcconc_#{SecureRandom.hex(4)}"
+    )
+    @headers = player_auth_headers(@user)
+  end
+
+  teardown do
+    V2AiController.rate_limit_store = nil
+    if @user&.persisted?
+      UserFlashcard.where(user_id: @user.id).delete_all
+      Flashcard.where(user_id: @user.id).delete_all
+      @user.destroy
+    end
+  end
+
+  test "concurrent manual and AI creation coordinate pending flashcard cap atomically" do
+    existing_count = Flashcard::MAX_PENDING_PER_USER - 2
+    existing_count.times do |i|
+      Flashcard.create!(front: "Seed Q#{i}", back: "Seed A#{i}", status: "waiting_approval", user: @user)
+    end
+
+    mutex = Mutex.new
+    cv = ConditionVariable.new
+    arrived = 0
+    total_threads = 3
+    results = []
+
+    wait_at_barrier = lambda do
+      mutex.synchronize do
+        arrived += 1
+        if arrived == total_threads
+          cv.broadcast
+        else
+          cv.wait(mutex, 5)
+        end
+      end
+    end
+
+    stub_generate = lambda do |_topic, _count, _difficulty|
+      wait_at_barrier.call
+      [
+        { "front" => "Concurrent AI Q1", "back" => "Concurrent AI A1" },
+        { "front" => "Concurrent AI Q2", "back" => "Concurrent AI A2" }
+      ]
+    end
+
+    GenerativeAiService.stub(:generate_flashcards, stub_generate) do
+      ai_thread = Thread.new do
+        session = ActionDispatch::Integration::Session.new(Rails.application)
+        session.post "/v2/ai/generate-flashcards",
+          params: { topic: "Cardiologia", count: 2, save: true },
+          headers: @headers
+        mutex.synchronize { results << [ :ai, session.response.status ] }
+      end
+
+      manual_threads = 2.times.map do |idx|
+        Thread.new do
+          session = ActionDispatch::Integration::Session.new(Rails.application)
+          wait_at_barrier.call
+          session.post "/v2/flashcards",
+            params: { front: "Concurrent Manual Q#{idx}", back: "Concurrent Manual A#{idx}" },
+            headers: @headers
+          mutex.synchronize { results << [ :manual, session.response.status ] }
+        end
+      end
+
+      ([ ai_thread ] + manual_threads).each(&:join)
+    end
+
+    final_pending = Flashcard.where(user: @user, status: "waiting_approval").count
+    assert_equal Flashcard::MAX_PENDING_PER_USER, final_pending
+    assert_equal 2, UserFlashcard.where(user: @user).count
+
+    ai_status = results.find { |kind, _| kind == :ai }.last
+    manual_statuses = results.select { |kind, _| kind == :manual }.map(&:last)
+
+    if ai_status == 200
+      assert_equal [ 422, 422 ], manual_statuses
+    else
+      assert_equal 422, ai_status
+      assert_equal [ 201, 201 ], manual_statuses
+    end
+  end
 end
