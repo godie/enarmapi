@@ -17,7 +17,12 @@ class V2FlashcardsController < ApplicationController
 
   def review
     # Obtener flashcards pendientes de repaso para el usuario actual
-    user_flashcards = Current.user.user_flashcards.due.limit(20)
+    user_flashcards = Current.user.user_flashcards
+                             .due
+                             .joins(:flashcard)
+                             .merge(Flashcard.visible_to(Current.user))
+                             .includes(flashcard: :category)
+                             .limit(20)
 
     render json: {
       flashcards: user_flashcards.map { |uf|
@@ -32,7 +37,10 @@ class V2FlashcardsController < ApplicationController
   end
 
   def answer
-    user_flashcard = Current.user.user_flashcards.find_by(flashcard_id: params[:id])
+    user_flashcard = Current.user.user_flashcards
+                            .joins(:flashcard)
+                            .merge(Flashcard.visible_to(Current.user))
+                            .find_by(flashcard_id: params[:id])
 
     if user_flashcard
       user_flashcard.review(params[:quality].to_i)

@@ -93,4 +93,119 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
 
     assert_equal @category.id, Flashcard.last.category_id
   end
+
+  test "v2 review and answer enforce moderation policy for author, another player, and admin before and after approval" do
+    other_player = users(:player_two)
+    admin = users(:admin)
+
+    post "/v2/flashcards",
+      params: { front: "V2 Pending Q", back: "V2 Pending A", specialty_id: @category.id },
+      headers: player_auth_headers(@user)
+    assert_response :created
+    card = Flashcard.last
+    assert_equal "waiting_approval", card.status
+
+    UserFlashcard.create!(user: other_player, flashcard: card)
+    UserFlashcard.create!(user: admin, flashcard: card)
+
+    # Before approval:
+    # Author can review and answer their own waiting_approval card
+    get "/v2/flashcards/review", headers: player_auth_headers(@user)
+    assert_response :success
+    assert_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+    post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 4 }, headers: player_auth_headers(@user)
+    assert_response :success
+
+    # Another player cannot review or answer another user's waiting_approval card
+    get "/v2/flashcards/review", headers: player_auth_headers(other_player)
+    assert_response :success
+    assert_not_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+    post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 4 }, headers: player_auth_headers(other_player)
+    assert_response :not_found
+
+    # Admin can review and answer
+    get "/v2/flashcards/review", headers: admin_auth_headers(admin)
+    assert_response :success
+    assert_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+    post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 5 }, headers: admin_auth_headers(admin)
+    assert_response :success
+
+    # Admin approves card
+    post "/v2/admin/flashcards/#{card.id}/approve", headers: admin_auth_headers(admin)
+    assert_response :success
+    assert_equal "published", card.reload.status
+
+    # After approval: author, another player, and admin can all review and answer
+    UserFlashcard.where(flashcard: card).update_all(next_review: nil)
+
+    [
+      player_auth_headers(@user),
+      player_auth_headers(other_player),
+      admin_auth_headers(admin)
+    ].each do |headers|
+      get "/v2/flashcards/review", headers: headers
+      assert_response :success
+      assert_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+      post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 4 }, headers: headers
+      assert_response :success
+    end
+  end
+
+  test "v2 review and answer block rejected and soft-deleted flashcards for author and another player while admin retains access" do
+    other_player = users(:player_two)
+    admin = users(:admin)
+
+    post "/v2/flashcards",
+      params: { front: "V2 Reject Q", back: "V2 Reject A", specialty_id: @category.id },
+      headers: player_auth_headers(@user)
+    assert_response :created
+    card = Flashcard.last
+
+    UserFlashcard.create!(user: other_player, flashcard: card)
+    UserFlashcard.create!(user: admin, flashcard: card)
+
+    # Admin rejects card
+    post "/v2/admin/flashcards/#{card.id}/reject", headers: admin_auth_headers(admin)
+    assert_response :success
+    assert_equal "not_approved", card.reload.status
+
+    [ player_auth_headers(@user), player_auth_headers(other_player) ].each do |headers|
+      get "/v2/flashcards/review", headers: headers
+      assert_response :success
+      assert_not_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+      post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 3 }, headers: headers
+      assert_response :not_found
+    end
+
+    get "/v2/flashcards/review", headers: admin_auth_headers(admin)
+    assert_response :success
+    assert_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+    post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 3 }, headers: admin_auth_headers(admin)
+    assert_response :success
+
+    # Soft-deleted card is also blocked for author and another player
+    delete "/v2/admin/flashcards/#{card.id}?soft=true", headers: admin_auth_headers(admin)
+    assert_response :success
+    assert_equal "deleted", card.reload.status
+    UserFlashcard.where(flashcard: card).update_all(next_review: nil)
+
+    [ player_auth_headers(@user), player_auth_headers(other_player) ].each do |headers|
+      get "/v2/flashcards/review", headers: headers
+      assert_response :success
+      assert_not_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+
+      post "/v2/flashcards/review/#{card.id}/answer", params: { quality: 3 }, headers: headers
+      assert_response :not_found
+    end
+
+    get "/v2/flashcards/review", headers: admin_auth_headers(admin)
+    assert_response :success
+    assert_includes JSON.parse(response.body)["flashcards"].map { |c| c["id"] }, card.id
+  end
 end
