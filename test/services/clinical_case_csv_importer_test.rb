@@ -74,11 +74,29 @@ class ClinicalCaseCsvImporterTest < ActiveSupport::TestCase
       assert question.answers.none?(&:suggested_correct)
     end
 
+    # Por defecto, re-importar salta lo existente y no pisa ediciones.
     assert_no_difference([ "ClinicalCase.count", "Question.count", "Answer.count" ]) do
       second = ClinicalCaseCsvImporter.new(path).import!
-      assert_equal 1, second[:updated_cases]
-      assert_equal 2, second[:updated_questions]
+      assert_equal 0, second[:updated_cases]
+      assert_equal 2, second[:skipped_questions]
     end
+
+    # Con update_existing solo cambian los campos de clave.
+    ClinicalCase.find_by!(source_case_number: 1).update_columns(moderation_notes: "Nota del admin")
+    explicit = ClinicalCaseCsvImporter.new(path, update_existing: true).import!
+    assert_equal 1, explicit[:updated_cases]
+    assert_equal "Nota del admin", ClinicalCase.find_by!(source_case_number: 1).moderation_notes
+  end
+
+  test "re-import never un-publishes a case" do
+    path = csv_file(synthetic_rows).path
+    ClinicalCaseCsvImporter.new(path).import!
+    case_record = ClinicalCase.find_by!(source_case_number: 1)
+    case_record.update!(status: :published)
+
+    ClinicalCaseCsvImporter.new(path, update_existing: true).import!
+
+    assert case_record.reload.published?, "el importador no debe despublicar"
   end
 
   test "validation rejects missing, duplicated and invalid keys before writing" do
@@ -98,6 +116,49 @@ class ClinicalCaseCsvImporterTest < ActiveSupport::TestCase
       assert_not summary[:ok]
       assert_raises(ArgumentError) { importer.import! }
     end
+  end
+
+  test "duplicate detection normalizes whitespace in numeric keys" do
+    rows = synthetic_rows.deep_dup
+    rows.last["case_number"] = " 1 " # mismo caso que la primera fila
+    rows.last["question_number"] = " 1 " # misma pregunta
+
+    importer = ClinicalCaseCsvImporter.new(csv_file(rows).path)
+    assert importer.validate.any? { |error| error.include?("repetida") }
+  end
+
+  test "lowercase correct letter, quotes and newlines inside cells are accepted" do
+    rows = synthetic_rows.deep_dup
+    rows.first["correct_letter"] = "b"
+    rows.first["question_text"] = "Pregunta con \"comillas\" y\nsalto de linea"
+    rows.first["option_A"] = "Opcion, con coma"
+
+    importer = ClinicalCaseCsvImporter.new(csv_file(rows).path)
+    assert_empty importer.validate
+    importer.import!
+    assert_equal "Opcion, con coma",
+                 Question.find_by!(source_question_number: 1).answers.order(:id).first.text
+  end
+
+  test "a Latin-1 file returns a clean validation error instead of raising" do
+    file = Tempfile.new([ "latin1", ".csv" ])
+    latin = (HEADERS.join(",") + "\n1,Título,texto,Neumología,1,pregunta,A,B,C,D,B,\n").encode("ISO-8859-1")
+    File.binwrite(file.path, latin)
+    file.close
+
+    importer = ClinicalCaseCsvImporter.new(file.path)
+    assert importer.validate.any? { |error| error.include?("CSV ilegible") || error.include?("faltan columnas") }
+    assert_not importer.dry_run[:ok]
+  end
+
+  test "files over the size cap are rejected before reading" do
+    file = Tempfile.new([ "big", ".csv" ])
+    file.write("a" * 100)
+    file.close
+    File.stubs(:size).with(file.path).returns(ClinicalCaseCsvImporter::MAX_BYTES + 1)
+
+    importer = ClinicalCaseCsvImporter.new(file.path)
+    assert importer.validate.any? { |error| error.include?("demasiado grande") }
   end
 
   test "a CSV without BOM and with headers is still readable" do
