@@ -59,6 +59,7 @@ Rails.application.routes.draw do
     resources :clinical_cases, only: [ :index ]
   end
   post "clinical_cases/:id/image", to: "clinical_cases#upload_image"
+  post "achievements/:id/icon", to: "achievements#upload_icon"
   resources :clinical_cases
   resources :questions
   resources :exams
