@@ -64,9 +64,10 @@ class GenerativeAiService
           Para cada pregunta, extrae las opciones de respuesta.
           IMPORTANTE:
           1. Extrae SOLO la estructura: nombre del examen, casos clínicos, preguntas, sus opciones y 'key_ref' (el número con el que cada pregunta aparece en el documento). La clave de respuestas la confirma después una persona: NO marques ninguna opción como correcta, todas deben llevar 'is_correct' en false.
-          2. Si el documento trae una sección de clave de respuestas, transcríbela LITERALMENTE en 'answer_key_text' (una entrada por línea, p. ej. '1. B') para facilitar la revisión humana; si no existe, devuelve una cadena vacía. No la interpretes ni la inventes.
-          3. Si encuentras una imagen o figura en el documento, descríbela dentro del texto del caso clínico o de la pregunta usando el formato [IMAGEN: descripción detallada de la imagen].
-          4. Devuelve la información en formato JSON con la siguiente estructura:
+          2. Como AYUDA para la revisión humana (solo una sugerencia, nunca una clave confirmada), incluye en cada pregunta 'suggested_letters' (letras de las opciones que parecen correctas según el documento, p. ej. ["B"]; cadena vacía [] si no hay indicios) y 'suggestion_justification' (justificación breve en una frase). Puede haber más de una letra sugerida. No cambies 'is_correct' por esto.
+          3. Si el documento trae una sección de clave de respuestas, transcríbela LITERALMENTE en 'answer_key_text' (una entrada por línea, p. ej. '1. B') para facilitar la revisión humana; si no existe, devuelve una cadena vacía. No la interpretes ni la inventes.
+          4. Si encuentras una imagen o figura en el documento, descríbela dentro del texto del caso clínico o de la pregunta usando el formato [IMAGEN: descripción detallada de la imagen].
+          5. Devuelve la información en formato JSON con la siguiente estructura:
           {
             "exam_name": "Nombre del examen",
             "answer_key_text": "1. B\\n2. A",
@@ -78,6 +79,8 @@ class GenerativeAiService
                   {
                     "text": "Texto de la pregunta...",
                     "key_ref": "1",
+                    "suggested_letters": ["B"],
+                    "suggestion_justification": "Justificación breve de la sugerencia",
                     "answers": [
                       { "text": "Opción A", "is_correct": false },
                       { "text": "Opción B", "is_correct": false }
@@ -90,6 +93,8 @@ class GenerativeAiService
               {
                 "text": "Texto de la pregunta...",
                 "key_ref": "2",
+                "suggested_letters": [],
+                "suggestion_justification": "",
                 "answers": [
                   { "text": "Opción A", "is_correct": false },
                   { "text": "Opción B", "is_correct": false }

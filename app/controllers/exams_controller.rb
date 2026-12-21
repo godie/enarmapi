@@ -2,7 +2,7 @@ class ExamsController < ApplicationController
   # El jugador necesita listar/ver examenes para el simulacro; el admin ve todo.
   before_action :authenticate_user!, only: [ :index, :show ]
   before_action :authenticate_admin!, except: [ :index, :show ]
-  before_action :set_exam, only: [ :show, :update, :destroy, :confirm_answer_keys ]
+  before_action :set_exam, only: [ :show, :update, :destroy, :confirm_answer_keys, :review_answer_keys ]
 
   # GET /exams
   def index
@@ -47,29 +47,74 @@ class ExamsController < ApplicationController
     end
   end
 
+  # GET /exams/1/review_answer_keys
+  # Vista de revision para el admin: sugerencias + justificacion al lado de
+  # cada pregunta pendiente. Nunca se expone a jugadores. Ver enarmapi#232.
+  def review_answer_keys
+    questions = @exam.questions.where(needs_review: true).order(:id).map do |question|
+      {
+        id: question.id,
+        text: question.text,
+        key_suggestion_justification: question.key_suggestion_justification,
+        answers: question.answers.order(:id).map do |answer|
+          { id: answer.id, text: answer.text, suggested_correct: answer.suggested_correct }
+        end
+      }
+    end
+    render json: { exam_id: @exam.id, active: @exam.active, questions: questions }
+  end
+
   # POST /exams/1/confirm_answer_keys
-  # Via admin explicita para resolver la bandera: el admin ya marco a mano la
-  # respuesta correcta (questions#update). Sin clave confirmada no se resuelve.
-  # La publicacion (active) sigue siendo un paso separado. Ver enarmapi#164.
+  # Unico punto que fija is_correct y limpia needs_review. El admin confirma o
+  # corrige la sugerencia con exactamente una opcion por pregunta pendiente.
+  # La publicacion (active) sigue siendo un paso separado. Ver #164 y #232.
   def confirm_answer_keys
-    confirmed = nil
-    missing = []
-    # Un solo lock cubre re-validacion y escritura de flags: dos confirmaciones
-    # concurrentes no pueden pisarse ni confirmar un conjunto cambiado.
-    @exam.with_lock do
-      @exam.reload
-      pending = @exam.questions.where(needs_review: true).to_a
-      missing = pending.reject { |question| question.answers.where(is_correct: true).count == 1 }
-      if missing.empty?
-        pending.each { |question| question.update!(needs_review: false) }
-        confirmed = pending.size
+    choices = confirmations_by_question
+    return render json: { error: "Confirmaciones inválidas" }, status: :unprocessable_entity if choices.nil?
+
+    invalid = []
+    confirmed = 0
+    mismatch = false
+
+    # Una sola transaccion para TODO el conjunto: locks en orden estable por id
+    # y revalidacion completa ANTES de escribir. Cualquier invalida revierte.
+    ActiveRecord::Base.transaction do
+      @exam.lock!
+      pending = @exam.questions.where(needs_review: true).order(:id).to_a
+      if choices.keys.sort != pending.map(&:id).sort
+        mismatch = true
+        raise ActiveRecord::Rollback
       end
+
+      # Orden estable: evita deadlocks entre examenes que comparten preguntas.
+      pending.each(&:lock!)
+
+      applied = pending.map do |question|
+        answer = question.answers.find_by(id: choices[question.id])
+        if answer.nil? || !question.needs_review?
+          invalid << question.id
+          nil
+        else
+          [ question, answer ]
+        end
+      end
+      if invalid.any?
+        raise ActiveRecord::Rollback
+      end
+
+      applied.each do |question, answer|
+        question.confirming_key = true
+        question.answers.where.not(id: answer.id).update_all(is_correct: false)
+        answer.update!(is_correct: true)
+        question.update!(needs_review: false)
+      end
+      confirmed = applied.size
     end
 
-    if missing.any?
+    if mismatch || invalid.any?
       return render json: {
-        error: "Hay preguntas sin respuesta correcta confirmada",
-        question_ids: missing.map(&:id)
+        error: "Cada pregunta pendiente requiere exactamente una opción válida",
+        question_ids: invalid
       }, status: :unprocessable_entity
     end
     render json: { confirmed: confirmed, active: @exam.active }
@@ -91,6 +136,34 @@ class ExamsController < ApplicationController
   end
 
   private
+
+  # Estructura estricta: objetos con ids enteros positivos (o strings
+  # decimales canonicos), un unico answer_id escalar por pregunta, sin
+  # duplicados ni tipos anomalos. nil => entrada malformada (422).
+  def confirmations_by_question
+    list = params[:confirmations]
+    return nil unless list.is_a?(Array)
+
+    choices = {}
+    list.each do |entry|
+      return nil unless entry.is_a?(Hash) || entry.is_a?(ActionController::Parameters)
+
+      question_id = canonical_id(entry[:question_id])
+      answer_id = canonical_id(entry[:answer_id])
+      return nil if question_id.nil? || answer_id.nil?
+      return nil if choices.key?(question_id) # duplicado: una sola por pregunta
+
+      choices[question_id] = answer_id
+    end
+    choices
+  end
+
+  def canonical_id(value)
+    case value
+    when Integer then value.positive? ? value : nil
+    when String then value.match?(/\A[1-9]\d*\z/) ? value.to_i : nil
+    end
+  end
 
   def set_exam
     @exam = Exam.find(params[:id])

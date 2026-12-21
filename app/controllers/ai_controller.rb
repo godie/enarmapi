@@ -94,13 +94,35 @@ class AiController < ApplicationController
         question = (clinical_case&.questions || Question).create!(
             text: q_data["text"],
             category_id: clinical_case ? nil : category_id,
-            needs_review: true
+            needs_review: true,
+            key_confirmation_required: true,
+            key_suggestion_justification: suggestion_text(q_data["suggestion_justification"])
         )
-        q_data["answers"].each do |a_data|
-            question.answers.create!(text: a_data["text"], is_correct: false)
+        suggested = suggested_indices(q_data)
+        q_data["answers"].each_with_index do |a_data, index|
+            question.answers.create!(
+                text: a_data["text"],
+                is_correct: false,
+                suggested_correct: suggested.include?(index)
+            )
         end
         @exam.exam_questions.create!(question: question, position: @exam.exam_questions.count + 1)
         question
+    end
+
+    # Solo sugerencias: letras A-D convertidas a indices de opcion. Nunca toca
+    # is_correct ni needs_review. Reutilizable por otros importadores (#218).
+    def suggested_indices(q_data)
+        letters = q_data["suggested_letters"]
+        return [] unless letters.is_a?(Array)
+
+        letters.filter_map do |letter|
+          next unless letter.is_a?(String) && letter.strip.match?(/\A[A-D]\z/i)
+          letter.strip.upcase.ord - "A".ord
+        end.select { |index| index < Array(q_data["answers"]).size }.uniq
+    end
+    def suggestion_text(value)
+        value.is_a?(String) ? value.strip.slice(0, 500) : nil
     end
 
     # Sin GOOGLE_API_KEY la IA no esta disponible. Se responde 503 con un

@@ -19,6 +19,20 @@ class Exam < ApplicationRecord
     exam_questions.sum(:points)
   end
 
+  # Las preguntas del flujo de confirmacion (importadas) solo son utilizables
+  # si no estan pendientes Y tienen EXACTAMENTE una respuesta correcta.
+  # Lo usan la validacion de publicacion y el inicio/calificacion. Ver #232.
+  def key_confirmation_ok?(question_ids = nil)
+    relation = questions.where(key_confirmation_required: true)
+    relation = relation.where(id: question_ids) if question_ids
+    ids = relation.pluck(:id)
+    return true if ids.empty?
+    return false if Question.where(id: ids, needs_review: true).exists?
+
+    counts = Answer.where(question_id: ids, is_correct: true).group(:question_id).count
+    ids.all? { |id| counts[id] == 1 }
+  end
+
   private
 
   def active_requires_confirmed_keys
@@ -38,8 +52,8 @@ class Exam < ApplicationRecord
     ids = ids.uniq
     return if ids.empty?
 
-    if Question.where(id: ids, needs_review: true).exists?
-      errors.add(:active, "no se puede activar con preguntas pendientes de revisión de clave")
+    if Question.where(id: ids, needs_review: true).exists? || !key_confirmation_ok?(ids)
+      errors.add(:active, "no se puede activar con preguntas sin clave confirmada")
     end
   end
 end

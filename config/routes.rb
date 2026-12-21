@@ -61,6 +61,7 @@ Rails.application.routes.draw do
   resources :questions
   resources :exams
   post "exams/:id/confirm_answer_keys", to: "exams#confirm_answer_keys"
+  get "exams/:id/review_answer_keys", to: "exams#review_answer_keys"
   resources :achievements, only: [ :index, :create, :update, :destroy ]
   resources :user_exams, only: [ :index, :show, :create, :update ]
 

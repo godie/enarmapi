@@ -361,11 +361,14 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert question.reload.needs_review
 
-    # El admin marca la respuesta correcta a mano y confirma.
-    question.answers.create!(text: "Opcion sintetica", is_correct: true)
-    post "/exams/#{exam.id}/confirm_answer_keys", headers: @auth_headers, as: :json
+    # El admin elige la opcion (puede corregir la sugerencia) y confirma.
+    chosen = question.answers.create!(text: "Opcion sintetica", is_correct: false)
+    post "/exams/#{exam.id}/confirm_answer_keys",
+         params: { confirmations: [ { question_id: question.id, answer_id: chosen.id } ] },
+         headers: @auth_headers, as: :json
     assert_response :success
     assert_not question.reload.needs_review
+    assert chosen.reload.is_correct
     assert_not exam.reload.active, "la publicacion es un paso separado"
 
     patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
@@ -443,6 +446,322 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unprocessable_entity
     assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "admin review shows suggestions and justification, player is denied" do
+    exam = Exam.create!(name: "A revisar", category: @category, active: false)
+    question = Question.create!(text: "Pregunta con sugerencia", category: @category,
+                                needs_review: true,
+                                key_suggestion_justification: "Justificacion sintetica")
+    a = question.answers.create!(text: "Opcion A", suggested_correct: true)
+    b = question.answers.create!(text: "Opcion B", suggested_correct: true)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    get "/exams/#{exam.id}/review_answer_keys", headers: @auth_headers, as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal 1, body["questions"].size
+    q = body["questions"].first
+    assert_equal "Justificacion sintetica", q["key_suggestion_justification"]
+    assert_equal [ true, true ], q["answers"].map { |x| x["suggested_correct"] }
+    assert_equal [ a.id, b.id ], q["answers"].map { |x| x["id"] }
+
+    get "/exams/#{exam.id}/review_answer_keys",
+        headers: player_auth_headers(users(:player_one)), as: :json
+    assert_response :forbidden
+    refute_includes response.body, "Justificacion sintetica"
+  end
+
+  test "confirming corrects the suggestion and leaves exactly one correct answer" do
+    exam = Exam.create!(name: "Correccion", category: @category, active: false)
+    question = Question.create!(text: "Pregunta sugerida", category: @category,
+                                needs_review: true, key_suggestion_justification: "Sugerencia")
+    suggested = question.answers.create!(text: "Sugerida", suggested_correct: true)
+    corrected = question.answers.create!(text: "Corregida", suggested_correct: false)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    post "/exams/#{exam.id}/confirm_answer_keys",
+         params: { confirmations: [ { question_id: question.id, answer_id: corrected.id } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+
+    assert corrected.reload.is_correct
+    assert_not suggested.reload.is_correct
+    assert_not question.reload.needs_review
+    assert_equal 1, question.answers.where(is_correct: true).count
+  end
+
+  test "confirmation rejects duplicates, foreign answers and missing questions" do
+    exam = Exam.create!(name: "Validaciones", category: @category, active: false)
+    question = Question.create!(text: "Pregunta", category: @category, needs_review: true)
+    answer = question.answers.create!(text: "Opcion")
+    other_answer = Question.create!(text: "Otra", category: @category).answers.create!(text: "Ajena")
+    exam.exam_questions.create!(question: question, position: 1)
+
+    [ [ { question_id: question.id, answer_id: answer.id },
+        { question_id: question.id, answer_id: answer.id } ],
+      [ { question_id: question.id, answer_id: other_answer.id } ],
+      [] ].each do |confirmations|
+      post "/exams/#{exam.id}/confirm_answer_keys",
+           params: { confirmations: confirmations }, headers: @auth_headers, as: :json
+      assert_response :unprocessable_entity
+      assert question.reload.needs_review
+      assert_equal 0, question.answers.where(is_correct: true).count
+    end
+  end
+
+  # ---- #232 ronda 2: privacidad del catálogo ----
+  def published_exam_with_suggestion
+    question = Question.create!(text: "Pregunta con sugerencia", category: @category,
+                                key_confirmation_required: true, needs_review: true,
+                                key_suggestion_justification: "MARCADOR-SINTETICO-JUSTIFICACION")
+    answer = question.answers.create!(text: "Opcion sugerida", suggested_correct: true)
+    exam = Exam.create!(name: "Catalogo con sugerencias", category: @category, active: false)
+    exam.exam_questions.create!(question: question, position: 1)
+    post "/exams/#{exam.id}/confirm_answer_keys",
+         params: { confirmations: [ { question_id: question.id, answer_id: answer.id } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
+    assert_response :success
+    assert exam.reload.active
+    [ exam, question, answer ]
+  end
+
+  test "no player representation of the exams catalog leaks suggestion fields" do
+    exam, question, _answer = published_exam_with_suggestion
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    [ "/exams", "/exams?page=1", "/exams/#{exam.id}" ].each do |path|
+      get path, headers: headers, as: :json
+      assert_response :success
+      refute_includes response.body, "MARCADOR-SINTETICO-JUSTIFICACION", path
+      refute_includes response.body, "suggested_correct", path
+      refute_includes response.body, "key_suggestion_justification", path
+    end
+
+    # El admin las ve solo en la ruta de revision (ya no hay pendientes aqui).
+    get "/exams/#{exam.id}/review_answer_keys", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal [], JSON.parse(response.body)["questions"]
+    assert_equal "MARCADOR-SINTETICO-JUSTIFICACION", question.reload.key_suggestion_justification
+  end
+
+  test "clinical case and user_exam player serializers hide suggestions after confirmation" do
+    exam, question, _answer = published_exam_with_suggestion
+    player = users(:player_one)
+    case_record = ClinicalCase.create!(name: "Caso sintetico", description: "Descripcion",
+                                       category: @category, status: :published)
+    question.update!(clinical_case: case_record, category: nil)
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+
+    [ "/clinical_cases/#{case_record.id}", "/user_exams/#{user_exam.id}" ].each do |path|
+      get path, headers: player_auth_headers(player), as: :json
+      assert_response :success
+      refute_includes response.body, "MARCADOR-SINTETICO-JUSTIFICACION", path
+      refute_includes response.body, "suggested_correct", path
+      refute_includes response.body, "key_suggestion_justification", path
+    end
+  end
+
+  # ---- #232 ronda 2: writer unico a nivel modelo ----
+  test "generic question PATCH cannot set is_correct on a pending imported question" do
+    question = Question.create!(text: "Importada pendiente", category: @category,
+                                key_confirmation_required: true, needs_review: true)
+    answer = question.answers.create!(text: "Opcion")
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [ { id: answer.id, is_correct: true } ] } },
+          headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not answer.reload.is_correct
+    assert question.reload.needs_review
+  end
+
+  test "nested clinical case edit cannot set is_correct on a pending imported question" do
+    question = Question.create!(text: "Importada en caso", category: @category,
+                                key_confirmation_required: true, needs_review: true)
+    answer = question.answers.create!(text: "Opcion")
+    case_record = ClinicalCase.create!(name: "Caso", description: "Desc", category: @category)
+    question.update!(clinical_case: case_record, category: nil)
+
+    patch "/clinical_cases/#{case_record.id}",
+          params: { clinical_case: { questions_attributes: [
+            { id: question.id, answers_attributes: [ { id: answer.id, is_correct: true } ] }
+          ] } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not answer.reload.is_correct
+  end
+
+  test "a confirmed imported question cannot end up with two or zero correct answers" do
+    exam, question, answer = published_exam_with_suggestion
+    second = question.answers.create!(text: "Segunda opcion")
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [ { id: second.id, is_correct: true } ] } },
+          headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not second.reload.is_correct
+    assert_equal 1, question.answers.where(is_correct: true).count
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [ { id: answer.id, is_correct: false } ] } },
+          headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert answer.reload.is_correct
+    assert exam.reload.active
+  end
+
+  # ---- #232 ronda 2: parser estricto de confirmaciones ----
+  test "confirmation rejects malformed entries, duplicates, extras and missing ids" do
+    exam = Exam.create!(name: "Parser", category: @category, active: false)
+    question = Question.create!(text: "Pregunta pendiente", category: @category,
+                                needs_review: true, key_confirmation_required: true)
+    answer = question.answers.create!(text: "Opcion")
+    exam.exam_questions.create!(question: question, position: 1)
+    valid = { question_id: question.id, answer_id: answer.id }
+
+    [ [ "texto" ], [ [ valid ] ], [ { question_id: { x: 1 }, answer_id: answer.id } ],
+      [ { question_id: question.id, answer_id: [ answer.id, answer.id ] } ],
+      [ { question_id: question.id, answer_id: { id: answer.id } } ],
+      [ valid, valid ],
+      [ valid, { question_id: 999999, answer_id: answer.id } ],
+      [] ].each do |confirmations|
+      post "/exams/#{exam.id}/confirm_answer_keys",
+           params: { confirmations: confirmations }, headers: @auth_headers, as: :json
+      assert_response :unprocessable_entity, "confirmaciones=#{confirmations.inspect}"
+      assert question.reload.needs_review
+      assert_equal 0, question.answers.where(is_correct: true).count
+    end
+
+    # Strings decimales canonicos si son validos.
+    post "/exams/#{exam.id}/confirm_answer_keys",
+         params: { confirmations: [ { question_id: question.id.to_s, answer_id: answer.id.to_s } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert answer.reload.is_correct
+  end
+
+  test "confirmation requires admin authentication" do
+    exam = Exam.create!(name: "Restringido", category: @category, active: false)
+
+    post "/exams/#{exam.id}/confirm_answer_keys", params: { confirmations: [] }, as: :json
+    assert_response :unauthorized
+
+    post "/exams/#{exam.id}/confirm_answer_keys", params: { confirmations: [] },
+         headers: player_auth_headers(users(:player_one)), as: :json
+    assert_response :forbidden
+  end
+
+  # ---- #232 ronda 2 (final): ciclo de vida y atomicidad ----
+  test "destroying the only confirmed answer requires re-confirmation and blocks publish/start/grading" do
+    exam, question, answer = published_exam_with_suggestion
+    player = users(:player_one)
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [ { id: answer.id, _destroy: "1" } ] } },
+          headers: @auth_headers, as: :json
+    assert_response :success
+    assert question.reload.needs_review, "sin clave debe volver a revisión"
+    assert_equal 0, question.answers.where(is_correct: true).count
+    assert_not exam.reload.active
+
+    patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not exam.reload.active
+
+    assert_no_difference "UserExam.count" do
+      post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+    patch "/user_exams/#{user_exam.id}", params: { answers: [] },
+          headers: player_auth_headers(player), as: :json
+    assert_response :unprocessable_entity
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "a manual nested edit that swaps the correct answer keeps the exam active" do
+    exam = Exam.create!(name: "Edicion manual", category: @category, active: true)
+    question = Question.create!(text: "Pregunta manual", category: @category)
+    a = question.answers.create!(text: "A", is_correct: true)
+    b = question.answers.create!(text: "B", is_correct: false)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [
+            { id: a.id, is_correct: false }, { id: b.id, is_correct: true }
+          ] } }, headers: @auth_headers, as: :json
+    assert_response :success
+    assert exam.reload.active, "el estado final tiene una sola correcta"
+    assert_equal 1, question.answers.where(is_correct: true).count
+  end
+
+  test "legacy imported questions still block activation by needs_review" do
+    exam = Exam.create!(name: "Legado", category: @category, active: false)
+    question = Question.create!(text: "Importada antigua", category: @category, needs_review: true)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not exam.reload.active
+  end
+
+  test "confirming several pending questions is all-or-nothing (both orders)" do
+    exam = Exam.create!(name: "Atomico", category: @category, active: false)
+    q1 = Question.create!(text: "P1", category: @category,
+                          needs_review: true, key_confirmation_required: true)
+    a1 = q1.answers.create!(text: "A1")
+    q2 = Question.create!(text: "P2", category: @category,
+                          needs_review: true, key_confirmation_required: true)
+    a2 = q2.answers.create!(text: "A2")
+    foreign = q1.answers.create!(text: "Ajena a P2")
+    exam.exam_questions.create!(question: q1, position: 1)
+    exam.exam_questions.create!(question: q2, position: 2)
+
+    valid = { question_id: q1.id, answer_id: a1.id }
+    invalid = { question_id: q2.id, answer_id: foreign.id }
+    [ [ valid, invalid ], [ invalid, valid ] ].each do |confirmations|
+      post "/exams/#{exam.id}/confirm_answer_keys",
+           params: { confirmations: confirmations }, headers: @auth_headers, as: :json
+      assert_response :unprocessable_entity
+      assert q1.reload.needs_review, "no debe confirmarse parcialmente"
+      assert q2.reload.needs_review
+      assert_equal 0, Answer.where(question_id: [ q1.id, q2.id ], is_correct: true).count
+    end
+
+    post "/exams/#{exam.id}/confirm_answer_keys",
+         params: { confirmations: [ valid, { question_id: q2.id, answer_id: a2.id } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert_not q1.reload.needs_review
+    assert_not q2.reload.needs_review
+    assert_equal 1, q1.answers.where(is_correct: true).count
+    assert_equal 1, q2.answers.where(is_correct: true).count
+  end
+
+  test "a question shared by two exams is confirmed once under stable locks" do
+    question = Question.create!(text: "Compartida", category: @category,
+                                needs_review: true, key_confirmation_required: true)
+    answer = question.answers.create!(text: "Opcion")
+    exam1 = Exam.create!(name: "Examen 1", category: @category, active: false)
+    exam2 = Exam.create!(name: "Examen 2", category: @category, active: false)
+    exam1.exam_questions.create!(question: question, position: 1)
+    exam2.exam_questions.create!(question: question, position: 1)
+
+    post "/exams/#{exam1.id}/confirm_answer_keys",
+         params: { confirmations: [ { question_id: question.id, answer_id: answer.id } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert_not question.reload.needs_review
+    assert answer.reload.is_correct
+
+    post "/exams/#{exam2.id}/confirm_answer_keys", params: { confirmations: [] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 0, JSON.parse(response.body)["confirmed"]
   end
 
   test "update rejects adding the same question twice" do
