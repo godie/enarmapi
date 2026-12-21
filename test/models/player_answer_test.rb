@@ -78,6 +78,23 @@ class PlayerAnswerTest < ActiveSupport::TestCase
     assert_nil ua.is_correct
   end
 
+  test "should be invalid when question needs answer-key review" do
+    unconfirmed_question = Question.create!(
+      text: "Needs review question?",
+      clinical_case: clinical_cases(:one),
+      needs_review: true
+    )
+    unconfirmed_answer = Answer.create!(question: unconfirmed_question, text: "Option A", is_correct: false)
+
+    ua = UserAnswer.new(
+      user: @player_one,
+      question: unconfirmed_question,
+      answer: unconfirmed_answer
+    )
+    assert_not ua.valid?, "UserAnswer should be invalid when question needs review"
+    assert_includes ua.errors[:question], "no tiene una clave de respuestas confirmada"
+  end
+
   test "user_id can have multiple answers for the same question (no uniqueness validation)" do
     # Note: UserAnswer model does not have a uniqueness validation for (user_id, question_id)
     # This allows users to answer the same question multiple times

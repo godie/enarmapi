@@ -258,5 +258,29 @@ module Achievements
       assert_includes unlocked, @ach_urgencias_expert, "Latest correct attempt should count toward category accuracy"
       assert @player.achievements.exists?(@ach_urgencias_expert.id)
     end
+
+    test "does not unlock category accuracy when latest attempt is wrong including same-timestamp tie-break" do
+      min_exams_needed = @ach_urgencias_expert.criteria["min_exams_in_category"].to_i
+
+      min_exams_needed.times do |i|
+        exam = Exam.create!(name: "Latest Wrong Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, score: 90, completed_at: Time.current)
+      end
+
+      q1 = Question.create!(
+        clinical_case: ClinicalCase.create!(name: "Case U-Tie-1", category: @urgencias_category, description: "Desc T1"),
+        text: "Tie Q1?"
+      )
+      a1_correct = Answer.create!(question: q1, text: "Correct", is_correct: true)
+      a1_wrong = Answer.create!(question: q1, text: "Wrong", is_correct: false)
+
+      timestamp = Time.current.change(usec: 0)
+      UserAnswer.create!(user: @player, question: q1, answer: a1_correct, created_at: timestamp)
+      UserAnswer.create!(user: @player, question: q1, answer: a1_wrong, created_at: timestamp)
+
+      unlocked = Achievements::UnlockService.new(@player).call
+      assert_not_includes unlocked, @ach_urgencias_expert, "Latest wrong attempt (higher id on same timestamp) should govern accuracy"
+      assert_not @player.achievements.exists?(@ach_urgencias_expert.id)
+    end
   end
 end
