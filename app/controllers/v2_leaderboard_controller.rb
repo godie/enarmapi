@@ -4,7 +4,7 @@ class V2LeaderboardController < ApplicationController
   def national
     # total_points does two aggregates per user; load them in bulk to avoid 2N+1 queries.
     achievement_points = UserAchievement.joins(:achievement).group(:user_id).sum("achievements.points")
-    correct_answers = UserAnswer.correct.group(:user_id).count
+    correct_answers = UserAnswer.correct.group(:user_id).distinct.count(:question_id)
 
     scored = User.all.map { |user|
       [ user, achievement_points[user.id].to_i + correct_answers[user.id].to_i ]

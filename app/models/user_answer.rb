@@ -6,6 +6,7 @@ class UserAnswer < ApplicationRecord
 
   validates :question_id, presence: true
   validates :answer_id, presence: true
+  validate :answer_belongs_to_question
   # No se califica (como correcta ni incorrecta) una pregunta sin clave
   # confirmada. Ver enarmapi#164.
   validate :question_key_confirmed
@@ -20,6 +21,14 @@ class UserAnswer < ApplicationRecord
   scope :by_question, ->(question_id) { where(question_id: question_id) }
 
   private
+
+  def answer_belongs_to_question
+    return unless answer && question_id.present?
+
+    if answer.question_id != question_id
+      errors.add(:answer_id, "does not belong to the specified question")
+    end
+  end
 
   def question_key_confirmed
     errors.add(:question, "no tiene una clave de respuestas confirmada") if question&.needs_review
