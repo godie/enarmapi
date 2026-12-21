@@ -11,9 +11,14 @@ module Users
       user_achievements = @user.user_achievements.includes(:achievement)
 
       payload = user_achievements.map do |user_achievement|
-        user_achievement.achievement
-          .as_json(except: [ :created_at, :updated_at, :criteria ])
-          .merge(user_achievement.as_json(only: [ :achieved_at, :progress ]))
+        achievement = user_achievement.achievement
+        json = achievement.as_json(except: [ :created_at, :updated_at, :criteria ])
+        json["icon_url"] = if achievement.icon.attached?
+                             rails_blob_url(achievement.icon, host: request.base_url)
+        else
+                             achievement.icon_url
+        end
+        json.merge(user_achievement.as_json(only: [ :achieved_at, :progress ]))
       end
 
       render json: payload

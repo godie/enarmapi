@@ -74,6 +74,45 @@ class AchievementsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 15, @achievement1.points
   end
 
+  test "admin uploads a synthetic PNG icon and receives a signed URL" do
+    file = Rack::Test::UploadedFile.new(
+      Rails.root.join("test/fixtures/files/sample.png"), "image/png"
+    )
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: file }, headers: admin_auth_headers
+
+    assert_response :success
+    assert @achievement1.reload.icon.attached?
+    assert_includes JSON.parse(response.body), "icon_url"
+  end
+
+  test "players cannot upload icons" do
+    file = Rack::Test::UploadedFile.new(
+      Rails.root.join("test/fixtures/files/sample.png"), "image/png"
+    )
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: file },
+         headers: admin_auth_headers(users(:player_one))
+
+    assert_response :forbidden
+    assert_not @achievement1.reload.icon.attached?
+  end
+
+  test "icon upload rejects invalid type and oversized files" do
+    bad = Rack::Test::UploadedFile.new(
+      Rails.root.join("test/fixtures/files/test.pdf"), "application/pdf"
+    )
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: bad }, headers: admin_auth_headers
+    assert_response :unprocessable_entity
+    assert_not @achievement1.reload.icon.attached?
+
+    big = Tempfile.new([ "big-icon", ".png" ])
+    big.write("x" * (Achievement::MAX_ICON_SIZE + 1))
+    big.close
+    big_file = Rack::Test::UploadedFile.new(big.path, "image/png")
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: big_file }, headers: admin_auth_headers
+    assert_response :unprocessable_entity
+    assert_not @achievement1.reload.icon.attached?
+  end
+
   test "should destroy achievement as admin" do
     assert_difference("Achievement.count", -1) do
       delete achievement_url(@achievement2), headers: admin_auth_headers, as: :json
