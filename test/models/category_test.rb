@@ -44,10 +44,17 @@ class CategoryTest < ActiveSupport::TestCase
   end
 
   # Callbacks
-  test "normalize_name callback should titleize and strip whitespace from name before saving" do
+  test "normalize_name only strips and collapses whitespace, preserving case" do
     category = Category.new(name: "  a messy category name  ")
-    category.save! # Trigger callbacks
-    assert_equal "A Messy Category Name", category.name, "Name was not normalized correctly"
+    category.save!
+    assert_equal "a messy category name", category.name
+  end
+
+  test "normalize_name does not titleize specialty names or markers" do
+    [ "Medicina de Urgencias", "E2E T5", "Ginecología y Obstetricia" ].each do |name|
+      category = Category.create!(name: "  #{name.gsub(' ', '   ')}  ")
+      assert_equal name, category.name
+    end
   end
 
   test "normalize_name callback should not alter an already normalized name" do
