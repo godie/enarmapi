@@ -120,6 +120,61 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_not Exam.find_by!(name: "Fabricated Synthetic Exam").active
   end
 
+  test "the importer stores suggestions and justification without confirming a key" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Suggested Synthetic Exam",
+      "standalone_questions" => [
+        {
+          "text" => "Q-suggested", "key_ref" => "1",
+          "suggested_letters" => [ "B", "C" ],
+          "suggestion_justification" => "Justificacion sintetica de la sugerencia",
+          "answers" => [ { "text" => "A", "is_correct" => false },
+                         { "text" => "B", "is_correct" => true },
+                         { "text" => "C", "is_correct" => false } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    question = Question.find_by!(text: "Q-suggested")
+    assert question.needs_review
+    assert_equal "Justificacion sintetica de la sugerencia", question.key_suggestion_justification
+    assert_equal [ "B", "C" ], question.answers.where(suggested_correct: true).order(:id).pluck(:text)
+    assert_empty question.answers.where(is_correct: true)
+    assert_not Exam.find_by!(name: "Suggested Synthetic Exam").active
+  end
+
+  test "invalid or absent suggestions are ignored safely" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Bad Suggestions",
+      "standalone_questions" => [
+        {
+          "text" => "Q-bad", "key_ref" => "1",
+          "suggested_letters" => [ "Z", "B", 7 ],
+          "suggestion_justification" => 123,
+          "answers" => [ { "text" => "A", "is_correct" => false },
+                         { "text" => "B", "is_correct" => false } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    question = Question.find_by!(text: "Q-bad")
+    assert_nil question.key_suggestion_justification
+    assert_equal [ "B" ], question.answers.where(suggested_correct: true).pluck(:text)
+    assert_empty question.answers.where(is_correct: true)
+  end
+
   test "an exam with questions needing key review cannot be started or answered" do
     category = categories(:one)
     fake_parsed_data = {

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.json "criteria"
@@ -56,6 +56,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_000001) do
     t.bigint "question_id", null: false
     t.string "text"
     t.datetime "updated_at", null: false
+    t.boolean "suggested_correct", default: false, null: false
     t.index ["question_id"], name: "index_answers_on_question_id"
   end
 
@@ -167,6 +168,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_000001) do
     t.text "text"
     t.datetime "updated_at", null: false
     t.boolean "needs_review", default: false, null: false
+    t.text "key_suggestion_justification"
     t.index ["category_id"], name: "index_questions_on_category_id"
     t.index ["clinical_case_id"], name: "index_questions_on_clinical_case_id"
   end

@@ -713,6 +713,26 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_includes statuses, "pending"
   end
 
+  test "player never sees key suggestions or justification in a clinical case" do
+    player = users(:player_one)
+    @existing_clinical_case.update!(status: :published)
+    question = Question.create!(text: "Pregunta con sugerencia", clinical_case: @existing_clinical_case,
+                                needs_review: true,
+                                key_suggestion_justification: "JUSTIFICACION-SINTETICA")
+    question.answers.create!(text: "Opcion sugerida", suggested_correct: true)
+
+    get clinical_case_url(@existing_clinical_case), headers: admin_auth_headers(player), as: :json
+    assert_response :success
+    refute_includes response.body, "JUSTIFICACION-SINTETICA"
+    refute_includes response.body, "suggested_correct"
+    refute_includes response.body, "key_suggestion_justification"
+
+    # El admin si las ve en el serializer.
+    get clinical_case_url(@existing_clinical_case), headers: @auth_headers, as: :json
+    assert_response :success
+    assert_includes response.body, "JUSTIFICACION-SINTETICA"
+  end
+
   test "should allow player to create clinical_case and force pending status" do
     player_user = users(:user_one) # Assuming this is a player role (0)
     player_auth_headers = admin_auth_headers(player_user) # reusing helper for player token

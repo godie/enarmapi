@@ -2,7 +2,7 @@ class ExamsController < ApplicationController
   # El jugador necesita listar/ver examenes para el simulacro; el admin ve todo.
   before_action :authenticate_user!, only: [ :index, :show ]
   before_action :authenticate_admin!, except: [ :index, :show ]
-  before_action :set_exam, only: [ :show, :update, :destroy, :confirm_answer_keys ]
+  before_action :set_exam, only: [ :show, :update, :destroy, :confirm_answer_keys, :review_answer_keys ]
 
   # GET /exams
   def index
@@ -47,29 +47,61 @@ class ExamsController < ApplicationController
     end
   end
 
+  # GET /exams/1/review_answer_keys
+  # Vista de revision para el admin: sugerencias + justificacion al lado de
+  # cada pregunta pendiente. Nunca se expone a jugadores. Ver enarmapi#232.
+  def review_answer_keys
+    questions = @exam.questions.where(needs_review: true).order(:id).map do |question|
+      {
+        id: question.id,
+        text: question.text,
+        key_suggestion_justification: question.key_suggestion_justification,
+        answers: question.answers.order(:id).map do |answer|
+          { id: answer.id, text: answer.text, suggested_correct: answer.suggested_correct }
+        end
+      }
+    end
+    render json: { exam_id: @exam.id, active: @exam.active, questions: questions }
+  end
+
   # POST /exams/1/confirm_answer_keys
-  # Via admin explicita para resolver la bandera: el admin ya marco a mano la
-  # respuesta correcta (questions#update). Sin clave confirmada no se resuelve.
-  # La publicacion (active) sigue siendo un paso separado. Ver enarmapi#164.
+  # Unico punto que fija is_correct y limpia needs_review. El admin confirma o
+  # corrige la sugerencia con exactamente una opcion por pregunta pendiente.
+  # La publicacion (active) sigue siendo un paso separado. Ver #164 y #232.
   def confirm_answer_keys
-    confirmed = nil
-    missing = []
-    # Un solo lock cubre re-validacion y escritura de flags: dos confirmaciones
-    # concurrentes no pueden pisarse ni confirmar un conjunto cambiado.
+    pending_map = {}
+    invalid = []
+    confirmed = 0
+
     @exam.with_lock do
       @exam.reload
       pending = @exam.questions.where(needs_review: true).to_a
-      missing = pending.reject { |question| question.answers.where(is_correct: true).count == 1 }
-      if missing.empty?
-        pending.each { |question| question.update!(needs_review: false) }
-        confirmed = pending.size
+      choices = confirmations_by_question
+
+      pending.each do |question|
+        chosen = choices[question.id]
+        answer = question.answers.find_by(id: chosen) if chosen
+        if answer.nil?
+          invalid << question.id
+          next
+        end
+        pending_map[question] = answer
+      end
+
+      if invalid.empty?
+        pending_map.each do |question, answer|
+          question.answers.where.not(id: answer.id).update_all(is_correct: false)
+          answer.update!(is_correct: true)
+          question.update!(needs_review: false)
+        end
+        confirmed = pending_map.size
       end
     end
 
-    if missing.any?
+    if invalid.any?
       return render json: {
-        error: "Hay preguntas sin respuesta correcta confirmada",
-        question_ids: missing.map(&:id)
+        error: "Cada pregunta pendiente requiere exactamente una opción válida",
+        question_ids: invalid
       }, status: :unprocessable_entity
     end
     render json: { confirmed: confirmed, active: @exam.active }
@@ -91,6 +123,22 @@ class ExamsController < ApplicationController
   end
 
   private
+
+  # Exactamente una confirmacion por pregunta; duplicados o tipos raros se
+  # descartan (quedan como pregunta sin opcion valida -> 422).
+  def confirmations_by_question
+    list = params[:confirmations]
+    return {} unless list.is_a?(Array)
+
+    pairs = list.filter_map do |entry|
+      next unless entry.respond_to?(:[])
+
+      [ entry[:question_id].to_i, entry[:answer_id] ]
+    end
+    pairs.group_by(&:first).each_with_object({}) do |(question_id, values), acc|
+      acc[question_id] = values.first.last if values.size == 1
+    end
+  end
 
   def set_exam
     @exam = Exam.find(params[:id])
