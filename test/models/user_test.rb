@@ -135,6 +135,22 @@ class UserTest < ActiveSupport::TestCase
     assert_includes user_mismatch_confirm.errors[:password_confirmation], "doesn't match Password"
   end
 
+  test "UTF-8 password over 72 bytes is rejected before hashing" do
+    over_limit_utf8 = "á" * 37 # 37 chars, 74 UTF-8 bytes (> 72-byte bcrypt limit)
+    assert_operator over_limit_utf8.bytesize, :>, User::MAX_PASSWORD_BYTESIZE
+    BCrypt::Password.expects(:create).never
+
+    user_over_limit = User.new(
+      username: "user_utf8_#{SecureRandom.hex(3)}",
+      email: "utf8_#{SecureRandom.hex(3)}@example.com",
+      password: over_limit_utf8,
+      password_confirmation: over_limit_utf8
+    )
+    assert_not user_over_limit.valid?, "User creation should fail when UTF-8 password exceeds 72 bytes."
+    assert_includes user_over_limit.errors[:password], "no puede superar los 72 bytes"
+    assert_nil user_over_limit.password_digest
+  end
+
   test "existing legacy social user without password_digest can update non-password fields" do
     legacy_social = users(:player_one)
     assert_nil legacy_social.password_digest

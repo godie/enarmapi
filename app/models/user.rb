@@ -5,6 +5,8 @@ class User < ApplicationRecord
   USERNAME_REGEX = /\A[a-zA-Z0-9_.]{3,30}\z/
   # Dias entre cambios de username.
   USERNAME_CHANGE_COOLDOWN = 30.days
+  # Limite de bytes que impone bcrypt (no caracteres).
+  MAX_PASSWORD_BYTESIZE = 72
 
   has_secure_password validations: false
 
@@ -45,7 +47,8 @@ class User < ApplicationRecord
   validate :password_not_whitespace_only
 
   def password=(unencrypted_password)
-    if unencrypted_password.is_a?(String) && unencrypted_password.include?("\0")
+    if unencrypted_password.is_a?(String) &&
+       (unencrypted_password.include?("\0") || unencrypted_password.bytesize > MAX_PASSWORD_BYTESIZE)
       @password = unencrypted_password
       return
     end
@@ -54,7 +57,7 @@ class User < ApplicationRecord
   end
 
   def password_bytesize_within_bcrypt_limit
-    errors.add(:password, "no puede superar los 72 bytes") if password.is_a?(String) && password.bytesize > 72
+    errors.add(:password, "no puede superar los 72 bytes") if password.is_a?(String) && password.bytesize > MAX_PASSWORD_BYTESIZE
   end
 
   def password_without_nul_bytes

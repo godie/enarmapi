@@ -400,6 +400,29 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "POST /users and POST /players reject UTF-8 passwords over 72 bytes before hashing" do
+    over_limit_utf8 = "á" * 37 # 37 chars, 74 UTF-8 bytes (> 72-byte bcrypt limit)
+    assert_operator over_limit_utf8.bytesize, :>, User::MAX_PASSWORD_BYTESIZE
+
+    BCrypt::Password.expects(:create).never
+
+    [
+      [ users_url, "utf8-over-limit-user@example.com" ],
+      [ players_url, "utf8-over-limit-player@example.com" ]
+    ].each do |endpoint, email|
+      assert_no_difference("User.count") do
+        post endpoint,
+             params: { user: { email: email, name: "UTF8 Limit", password: over_limit_utf8, password_confirmation: over_limit_utf8 } },
+             as: :json
+      end
+
+      assert_response :unprocessable_entity
+      response_json = JSON.parse(response.body)
+      assert_not response_json.key?("token"), "#{endpoint} must not issue a JWT when password exceeds 72 UTF-8 bytes"
+      assert_nil User.find_by(email: email)
+    end
+  end
+
   test "existing legacy social user without password_digest can update non-password fields via PATCH /users/:id" do
     legacy_social = users(:player_one)
     assert_nil legacy_social.password_digest

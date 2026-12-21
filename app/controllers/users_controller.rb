@@ -41,8 +41,16 @@ class UsersController < ApplicationController
       return
     end
 
-    unless valid_registration_password_input?(params.dig(:user, :password), params.dig(:user, :password_confirmation))
+    password_input = params.dig(:user, :password)
+    confirmation_input = params.dig(:user, :password_confirmation)
+
+    unless valid_registration_password_input?(password_input, confirmation_input)
       render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_entity
+      return
+    end
+
+    if password_input.bytesize > User::MAX_PASSWORD_BYTESIZE
+      render json: { error: "La contraseña no puede superar los 72 bytes" }, status: :unprocessable_entity
       return
     end
 
