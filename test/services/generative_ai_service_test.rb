@@ -122,4 +122,22 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     @mock_gemini_client.verify
     @mock_response.verify
   end
+
+  test "the PDF prompt asks for the answer key and a key_status" do
+    captured = nil
+    fake_client = Object.new
+    fake_client.define_singleton_method(:generate_content) do |args|
+      captured = args
+      Struct.new(:content).new('{"exam_name":"synthetic"}')
+    end
+    GenerativeAiService.stubs(:client).returns(fake_client)
+
+    GenerativeAiService.parse_pdf_to_exam(StringIO.new("%PDF-1.4 synthetic"))
+
+    prompt = captured[:contents][:parts][0][:text]
+    assert_includes prompt, "key_status"
+    assert_includes prompt, "clave de respuestas"
+    assert_includes prompt, "[IMAGEN:"
+    refute_includes prompt, "Todas las respuestas deben tener el campo 'is_correct' en false"
+  end
 end

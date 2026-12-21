@@ -59,9 +59,10 @@ class GenerativeAiService
           El examen puede contener casos clínicos (que tienen un nombre, una descripción y una o más preguntas) y preguntas sueltas (que no pertenecen a ningún caso clínico).
           Para cada pregunta, extrae las opciones de respuesta.
           IMPORTANTE:
-          1. Todas las respuestas deben tener el campo 'is_correct' en false.
-          2. Si encuentras una imagen o figura en el documento, descríbela dentro del texto del caso clínico o de la pregunta usando el formato [IMAGEN: descripción detallada de la imagen].
-          3. Devuelve la información en formato JSON con la siguiente estructura:
+          1. Lee la clave de respuestas del documento (tabla de respuestas, letras o marcas junto a la opción correcta). Solo las opciones que la clave confirma deben llevar 'is_correct' en true; las demás en false. Puede haber más de una opción correcta si la clave lo indica.
+          2. Incluye en cada pregunta el campo 'key_status': 'found' si localizaste su clave y los campos is_correct la reflejan, 'missing' si el documento no trae clave para esa pregunta, o 'ambiguous' si la clave es poco clara o contradictoria. No infieras la respuesta del enunciado: ante la duda usa 'missing' o 'ambiguous'.
+          3. Si encuentras una imagen o figura en el documento, descríbela dentro del texto del caso clínico o de la pregunta usando el formato [IMAGEN: descripción detallada de la imagen].
+          4. Devuelve la información en formato JSON con la siguiente estructura:
           {
             "exam_name": "Nombre del examen",
             "clinical_cases": [
@@ -71,9 +72,10 @@ class GenerativeAiService
                 "questions": [
                   {
                     "text": "Texto de la pregunta...",
+                    "key_status": "found",
                     "answers": [
                       { "text": "Opción A", "is_correct": false },
-                      ...
+                      { "text": "Opción B", "is_correct": true }
                     ]
                   }
                 ]
@@ -82,9 +84,9 @@ class GenerativeAiService
             "standalone_questions": [
               {
                 "text": "Texto de la pregunta...",
+                "key_status": "missing",
                 "answers": [
-                  { "text": "Opción A", "is_correct": false },
-                  ...
+                  { "text": "Opción A", "is_correct": false }
                 ]
               }
             ]
