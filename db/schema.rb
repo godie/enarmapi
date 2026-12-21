@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000002) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -87,7 +87,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000001) do
     t.string "tags"
     t.text "moderation_notes"
     t.text "rejection_reason"
+    t.integer "source_case_number"
     t.index ["category_id"], name: "index_clinical_cases_on_category_id"
+    t.index ["source_case_number"], name: "index_clinical_cases_on_source_case_number", unique: true
     t.index ["status"], name: "index_clinical_cases_on_status"
     t.index ["user_id"], name: "index_clinical_cases_on_user_id"
   end
@@ -170,7 +172,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000001) do
     t.boolean "needs_review", default: false, null: false
     t.text "key_suggestion_justification"
     t.boolean "key_confirmation_required", default: false, null: false
+    t.integer "source_question_number"
     t.index ["category_id"], name: "index_questions_on_category_id"
+    t.index ["clinical_case_id", "source_question_number"], name: "index_questions_on_clinical_case_id_and_source_question_number", unique: true
     t.index ["clinical_case_id"], name: "index_questions_on_clinical_case_id"
   end
 
