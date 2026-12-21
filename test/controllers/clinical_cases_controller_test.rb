@@ -724,4 +724,84 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     response_json = JSON.parse(response.body)
     assert_equal "pending", response_json["status"], "Player contribution should be forced to pending"
   end
+
+  test "player cannot set status, moderation_notes, or rejection_reason on create" do
+    player_user = users(:user_one)
+
+    assert_difference("ClinicalCase.count", 1) do
+      assert_difference("Question.count", 1) do
+        assert_difference("Answer.count", 2) do
+          post clinical_cases_url,
+               params: {
+                 clinical_case: @valid_clinical_case_attrs.merge(
+                   status: "published",
+                   moderation_notes: "Aprobado por comite",
+                   rejection_reason: "Motivo inyectado"
+                 )
+               },
+               headers: player_auth_headers(player_user),
+               as: :json
+        end
+      end
+    end
+
+    assert_response :created
+    response_json = JSON.parse(response.body)
+    created_case = ClinicalCase.find(response_json["id"])
+
+    assert_equal "pending", created_case.status
+    assert_nil created_case.moderation_notes
+    assert_nil created_case.rejection_reason
+    assert_equal @valid_clinical_case_attrs[:name], created_case.name
+    assert_equal 1, created_case.questions.count
+    assert_equal 2, created_case.questions.first.answers.count
+    assert_not response_json.key?("moderation_notes")
+    assert_not response_json.key?("rejection_reason")
+  end
+
+  test "admin can set status, moderation_notes, and rejection_reason on create" do
+    assert_difference("ClinicalCase.count", 1) do
+      post clinical_cases_url,
+           params: {
+             clinical_case: @valid_clinical_case_attrs.merge(
+               status: "rejected",
+               moderation_notes: "Nota interna de alta",
+               rejection_reason: "Falta referencia bibliografica"
+             )
+           },
+           headers: @auth_headers,
+           as: :json
+    end
+
+    assert_response :created
+    response_json = JSON.parse(response.body)
+    created_case = ClinicalCase.find(response_json["id"])
+
+    assert_equal "rejected", created_case.status
+    assert_equal "Nota interna de alta", created_case.moderation_notes
+    assert_equal "Falta referencia bibliografica", created_case.rejection_reason
+    assert_equal "Nota interna de alta", response_json["moderation_notes"]
+  end
+
+  test "admin can set status, moderation_notes, and rejection_reason on update" do
+    cc = ClinicalCase.create!(name: "ModerationUpdate", category: @category, status: :pending)
+
+    put clinical_case_url(cc),
+        params: {
+          clinical_case: {
+            status: "rejected",
+            moderation_notes: "Revisado por admin",
+            rejection_reason: "Falta diagnostico diferencial"
+          }
+        },
+        headers: @auth_headers,
+        as: :json
+
+    assert_response :success
+    cc.reload
+
+    assert_equal "rejected", cc.status
+    assert_equal "Revisado por admin", cc.moderation_notes
+    assert_equal "Falta diagnostico diferencial", cc.rejection_reason
+  end
 end
