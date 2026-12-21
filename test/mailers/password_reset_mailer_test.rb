@@ -26,13 +26,21 @@ class PasswordResetMailerTest < ActionMailer::TestCase
     refute_includes mail.text_part.body.decoded, "?token="
   end
 
-  test "falls back to the default frontend origin when APP_URL is invalid" do
-    ENV["APP_URL"] = "javascript:alert(1)"
+  test "uses the canonical default frontend origin when APP_URL is blank" do
+    ENV["APP_URL"] = "   "
 
     mail = PasswordResetMailer.reset_password(@user, "safe-token")
     expected_url = "#{FrontendUrl::DEFAULT_ORIGIN}/reset-password#token=safe-token"
 
     assert_includes mail.html_part.body.decoded, expected_url
     assert_includes mail.text_part.body.decoded, expected_url
+  end
+
+  test "raises FrontendUrl::InvalidOrigin when APP_URL is invalid" do
+    ENV["APP_URL"] = "javascript:alert(1)"
+
+    assert_raises(FrontendUrl::InvalidOrigin) do
+      PasswordResetMailer.reset_password(@user, "safe-token").message
+    end
   end
 end

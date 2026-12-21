@@ -31,12 +31,12 @@ class StripeService
       ENV["STRIPE_WEBHOOK_SECRET"].presence
     end
 
-    # Origen base del frontend validado por FrontendUrl.origin! (http(s)://host[:puerto],
-    # sin ruta, query, fragmento ni credenciales). Si falta o está en blanco usa DEFAULT_APP_URL.
+    # Origen base del frontend validado por FrontendUrl.origin! (HTTPS en producción;
+    # HTTP solo hacia loopback en development/test; sin ruta, query, fragmento ni
+    # credenciales). Si falta o está en blanco usa DEFAULT_APP_URL; si es inválido
+    # lanza FrontendUrl::InvalidOrigin.
     def app_url
       FrontendUrl.origin!
-    rescue FrontendUrl::InvalidOrigin => e
-      raise InvalidRedirectUrl, e.message
     end
 
     def configured?

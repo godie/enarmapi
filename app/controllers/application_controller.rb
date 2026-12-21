@@ -9,7 +9,11 @@ class ApplicationController < ActionController::API
     render json: { error: exception.message }, status: :bad_request
   end
 
+  FRONTEND_ORIGIN_UNAVAILABLE_ERROR = "Servicio temporalmente no disponible".freeze
+
   rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
+
+  rescue_from FrontendUrl::InvalidOrigin, with: :render_frontend_origin_unavailable
 
   # Los 500 deben devolver JSON: el frontend distingue el error del servidor
   # de un fallo de red. El detalle se queda en el log, no en la respuesta.
@@ -21,6 +25,11 @@ class ApplicationController < ActionController::API
 
   def render_not_found(exception)
     render json: { error: exception.message }, status: :not_found
+  end
+
+  def render_frontend_origin_unavailable(_exception)
+    Rails.logger.error("#{self.class}##{action_name}: Invalid APP_URL configuration")
+    render json: { error: FRONTEND_ORIGIN_UNAVAILABLE_ERROR }, status: :service_unavailable
   end
 
   def authenticate_user!
