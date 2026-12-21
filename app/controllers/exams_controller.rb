@@ -2,7 +2,7 @@ class ExamsController < ApplicationController
   # El jugador necesita listar/ver examenes para el simulacro; el admin ve todo.
   before_action :authenticate_user!, only: [ :index, :show ]
   before_action :authenticate_admin!, except: [ :index, :show ]
-  before_action :set_exam, only: [ :show, :update, :destroy ]
+  before_action :set_exam, only: [ :show, :update, :destroy, :confirm_answer_keys ]
 
   # GET /exams
   def index
@@ -45,6 +45,34 @@ class ExamsController < ApplicationController
     else
       render json: @exam.errors, status: :unprocessable_entity
     end
+  end
+
+  # POST /exams/1/confirm_answer_keys
+  # Via admin explicita para resolver la bandera: el admin ya marco a mano la
+  # respuesta correcta (questions#update). Sin clave confirmada no se resuelve.
+  # La publicacion (active) sigue siendo un paso separado. Ver enarmapi#164.
+  def confirm_answer_keys
+    confirmed = nil
+    missing = []
+    # Un solo lock cubre re-validacion y escritura de flags: dos confirmaciones
+    # concurrentes no pueden pisarse ni confirmar un conjunto cambiado.
+    @exam.with_lock do
+      @exam.reload
+      pending = @exam.questions.where(needs_review: true).to_a
+      missing = pending.reject { |question| question.answers.where(is_correct: true).count == 1 }
+      if missing.empty?
+        pending.each { |question| question.update!(needs_review: false) }
+        confirmed = pending.size
+      end
+    end
+
+    if missing.any?
+      return render json: {
+        error: "Hay preguntas sin respuesta correcta confirmada",
+        question_ids: missing.map(&:id)
+      }, status: :unprocessable_entity
+    end
+    render json: { confirmed: confirmed, active: @exam.active }
   end
 
   # PATCH/PUT /exams/1
