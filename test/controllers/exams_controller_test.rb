@@ -654,6 +654,116 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  # ---- #232 ronda 2 (final): ciclo de vida y atomicidad ----
+  test "destroying the only confirmed answer requires re-confirmation and blocks publish/start/grading" do
+    exam, question, answer = published_exam_with_suggestion
+    player = users(:player_one)
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [ { id: answer.id, _destroy: "1" } ] } },
+          headers: @auth_headers, as: :json
+    assert_response :success
+    assert question.reload.needs_review, "sin clave debe volver a revisión"
+    assert_equal 0, question.answers.where(is_correct: true).count
+    assert_not exam.reload.active
+
+    patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not exam.reload.active
+
+    assert_no_difference "UserExam.count" do
+      post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+    patch "/user_exams/#{user_exam.id}", params: { answers: [] },
+          headers: player_auth_headers(player), as: :json
+    assert_response :unprocessable_entity
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "a manual nested edit that swaps the correct answer keeps the exam active" do
+    exam = Exam.create!(name: "Edicion manual", category: @category, active: true)
+    question = Question.create!(text: "Pregunta manual", category: @category)
+    a = question.answers.create!(text: "A", is_correct: true)
+    b = question.answers.create!(text: "B", is_correct: false)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    patch "/questions/#{question.id}",
+          params: { question: { answers_attributes: [
+            { id: a.id, is_correct: false }, { id: b.id, is_correct: true }
+          ] } }, headers: @auth_headers, as: :json
+    assert_response :success
+    assert exam.reload.active, "el estado final tiene una sola correcta"
+    assert_equal 1, question.answers.where(is_correct: true).count
+  end
+
+  test "legacy imported questions still block activation by needs_review" do
+    exam = Exam.create!(name: "Legado", category: @category, active: false)
+    question = Question.create!(text: "Importada antigua", category: @category, needs_review: true)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_not exam.reload.active
+  end
+
+  test "confirming several pending questions is all-or-nothing (both orders)" do
+    exam = Exam.create!(name: "Atomico", category: @category, active: false)
+    q1 = Question.create!(text: "P1", category: @category,
+                          needs_review: true, key_confirmation_required: true)
+    a1 = q1.answers.create!(text: "A1")
+    q2 = Question.create!(text: "P2", category: @category,
+                          needs_review: true, key_confirmation_required: true)
+    a2 = q2.answers.create!(text: "A2")
+    foreign = q1.answers.create!(text: "Ajena a P2")
+    exam.exam_questions.create!(question: q1, position: 1)
+    exam.exam_questions.create!(question: q2, position: 2)
+
+    valid = { question_id: q1.id, answer_id: a1.id }
+    invalid = { question_id: q2.id, answer_id: foreign.id }
+    [ [ valid, invalid ], [ invalid, valid ] ].each do |confirmations|
+      post "/exams/#{exam.id}/confirm_answer_keys",
+           params: { confirmations: confirmations }, headers: @auth_headers, as: :json
+      assert_response :unprocessable_entity
+      assert q1.reload.needs_review, "no debe confirmarse parcialmente"
+      assert q2.reload.needs_review
+      assert_equal 0, Answer.where(question_id: [ q1.id, q2.id ], is_correct: true).count
+    end
+
+    post "/exams/#{exam.id}/confirm_answer_keys",
+         params: { confirmations: [ valid, { question_id: q2.id, answer_id: a2.id } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert_not q1.reload.needs_review
+    assert_not q2.reload.needs_review
+    assert_equal 1, q1.answers.where(is_correct: true).count
+    assert_equal 1, q2.answers.where(is_correct: true).count
+  end
+
+  test "a question shared by two exams is confirmed once under stable locks" do
+    question = Question.create!(text: "Compartida", category: @category,
+                                needs_review: true, key_confirmation_required: true)
+    answer = question.answers.create!(text: "Opcion")
+    exam1 = Exam.create!(name: "Examen 1", category: @category, active: false)
+    exam2 = Exam.create!(name: "Examen 2", category: @category, active: false)
+    exam1.exam_questions.create!(question: question, position: 1)
+    exam2.exam_questions.create!(question: question, position: 1)
+
+    post "/exams/#{exam1.id}/confirm_answer_keys",
+         params: { confirmations: [ { question_id: question.id, answer_id: answer.id } ] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert_not question.reload.needs_review
+    assert answer.reload.is_correct
+
+    post "/exams/#{exam2.id}/confirm_answer_keys", params: { confirmations: [] },
+         headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 0, JSON.parse(response.body)["confirmed"]
+  end
+
   test "update rejects adding the same question twice" do
     exam = Exam.create!(name: "Dup", category: @category)
     exam.exam_questions.create!(question: @question1, position: 1)

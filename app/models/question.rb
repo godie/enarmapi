@@ -22,8 +22,8 @@ class Question < ApplicationRecord
   # Ver enarmapi#164 y #232.
   after_save :invalidate_published_exams_without_key
 
-  # Igual que en Answer: las sugerencias/justificacion nunca salen en el JSON
-  # automatico que consume el jugador (catalogo de examenes, casos, etc.).
+  # La justificacion nunca sale en el JSON automatico de jugadores/catalogos.
+  # (La lista blanca completa de atributos publicos va en issue aparte.)
   SUGGESTION_FIELDS = %w[key_suggestion_justification].freeze
 
   # Rails usa serializable_hash tambien para los includes anidados.
@@ -35,13 +35,28 @@ class Question < ApplicationRecord
     !!@confirming_key
   end
 
+  # Conteo del estado FINAL de las respuestas, incluidos cambios en memoria de
+  # un nested edit (evita desactivar el examen por un estado intermedio).
+  def correct_answer_count
+    # El target tiene los cambios en memoria del nested edit aunque la
+    # asociacion no este marcada como loaded?; las filas fuera del target se
+    # cuentan desde la base de datos.
+    target = answers.target.reject(&:marked_for_destruction?)
+    ids = target.map(&:id).compact
+    outside = answers.where(is_correct: true)
+    outside = outside.where.not(id: ids) if ids.any?
+    outside.count + target.count(&:is_correct?)
+  end
+
   def invalidate_exams_if_key_invalid
     return if key_confirmation_required? && needs_review? # sin confirmar: examen ya inactivo
-    # 0 o >1 correctas invalida la publicacion, tambien en preguntas manuales
-    # (comportamiento de #164 conservado y extendido).
-    return if answers.where(is_correct: true).count == 1
+    return if correct_answer_count == 1
 
     exams.where(active: true).update_all(active: false)
+    # Si se elimino/rompio la clave ya confirmada, exigir nueva confirmacion.
+    if key_confirmation_required? && !needs_review?
+      update_column(:needs_review, true)
+    end
   end
 
   scope :with_clinical_case, -> { where.not(clinical_case_id: nil) }

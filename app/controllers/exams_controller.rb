@@ -76,32 +76,39 @@ class ExamsController < ApplicationController
     confirmed = 0
     mismatch = false
 
-    @exam.with_lock do
-      @exam.reload
-      pending = @exam.questions.where(needs_review: true).to_a
-      # El conjunto confirmado debe ser EXACTAMENTE el de las pendientes.
+    # Una sola transaccion para TODO el conjunto: locks en orden estable por id
+    # y revalidacion completa ANTES de escribir. Cualquier invalida revierte.
+    ActiveRecord::Base.transaction do
+      @exam.lock!
+      pending = @exam.questions.where(needs_review: true).order(:id).to_a
       if choices.keys.sort != pending.map(&:id).sort
         mismatch = true
-        next
+        raise ActiveRecord::Rollback
       end
 
-      pending.each do |question|
-        # Lock por fila de pregunta: puede estar compartida con otro examen.
-        question.with_lock do
-          question.reload
-          answer = question.answers.find_by(id: choices[question.id])
-          if answer.nil? || !question.needs_review?
-            invalid << question.id
-            next
-          end
+      # Orden estable: evita deadlocks entre examenes que comparten preguntas.
+      pending.each(&:lock!)
 
-          question.confirming_key = true
-          question.answers.where.not(id: answer.id).update_all(is_correct: false)
-          answer.update!(is_correct: true)
-          question.update!(needs_review: false)
+      applied = pending.map do |question|
+        answer = question.answers.find_by(id: choices[question.id])
+        if answer.nil? || !question.needs_review?
+          invalid << question.id
+          nil
+        else
+          [ question, answer ]
         end
       end
-      confirmed = pending.size if invalid.empty?
+      if invalid.any?
+        raise ActiveRecord::Rollback
+      end
+
+      applied.each do |question, answer|
+        question.confirming_key = true
+        question.answers.where.not(id: answer.id).update_all(is_correct: false)
+        answer.update!(is_correct: true)
+        question.update!(needs_review: false)
+      end
+      confirmed = applied.size
     end
 
     if mismatch || invalid.any?

@@ -2,9 +2,8 @@ class Answer < ApplicationRecord
   belongs_to :question
   has_many :user_answers, dependent: :destroy
 
-  # Sugerencias y justificacion: solo la ruta admin de revision las expone.
-  # Se excluyen por defecto de TODA representacion JSON automatica (jugadores
-  # y catálogos). Ver enarmapi#232.
+  # Las sugerencias solo se exponen en la ruta admin de revision.
+  # (La lista blanca completa de atributos publicos va en issue aparte.)
   SUGGESTION_FIELDS = %w[suggested_correct].freeze
 
   # Writer unico de la clave: solo confirm_answer_keys puede fijar is_correct
