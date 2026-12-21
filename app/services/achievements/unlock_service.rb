@@ -57,19 +57,17 @@ module Achievements
 
       return false if distinct_exams_taken_count < min_exams_in_category
 
-      correct_answers_in_category = @user.user_answers
-                                           .joins(question: { clinical_case: :category })
-                                           .where(categories: { id: category_id }, is_correct: true)
-                                           .count
+      category_question_ids = Question.by_category(category_id).select(:id)
+      latest_attempts = @user.user_answers
+                             .where(question_id: category_question_ids)
+                             .order(:created_at, :id)
+                             .each_with_object({}) { |ua, acc| acc[ua.question_id] = ua }
 
-      total_answers_in_category = @user.user_answers
-                                         .joins(question: { clinical_case: :category })
-                                         .where(categories: { id: category_id })
-                                         .count
+      total_questions_in_category = latest_attempts.size
+      return false if total_questions_in_category.zero?
 
-      return false if total_answers_in_category.zero?
-
-      accuracy = (correct_answers_in_category.to_f / total_answers_in_category) * 100
+      correct_questions_in_category = latest_attempts.values.count(&:is_correct?)
+      accuracy = (correct_questions_in_category.to_f / total_questions_in_category) * 100
       accuracy >= accuracy_threshold
     end
   end

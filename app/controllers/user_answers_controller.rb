@@ -1,18 +1,39 @@
 class UserAnswersController < ApplicationController
+  MAX_BATCH_SIZE = 100
+
   before_action :authenticate_user!
 
   def create
+    submitted_answers = user_answers_params
+
+    if submitted_answers.size > MAX_BATCH_SIZE
+      return render json: {
+        errors: [ "No se pueden enviar más de #{MAX_BATCH_SIZE} respuestas por solicitud." ]
+      }, status: :unprocessable_entity
+    end
+
+    question_ids = submitted_answers.filter_map { |answer_data| answer_data[:question_id].presence&.to_s }
+    if question_ids.size != question_ids.uniq.size
+      return render json: {
+        errors: [ "No se permiten preguntas duplicadas en la misma solicitud." ]
+      }, status: :unprocessable_entity
+    end
+
     successful_saves = true
     @user_answers_records = []
+    @errors = nil
 
-    user_answers_params.each do |answer_data|
-      user_answer = @current_user.user_answers.build(answer_data)
-      if user_answer.save
-        @user_answers_records << user_answer
-      else
-        successful_saves = false
-        @errors = user_answer.errors.full_messages
-        break
+    ActiveRecord::Base.transaction do
+      submitted_answers.each do |answer_data|
+        user_answer = @current_user.user_answers.build(answer_data)
+        if user_answer.save
+          @user_answers_records << user_answer
+        else
+          successful_saves = false
+          @errors = user_answer.errors.full_messages
+          @user_answers_records.clear
+          raise ActiveRecord::Rollback
+        end
       end
     end
 
@@ -60,8 +81,13 @@ class UserAnswersController < ApplicationController
   private
 
   def user_answers_params
-     params.require(:user_answers).map do |answer_param|
-        answer_param.permit(:question_id, :answer_id)
-      end
+    raw_answers = params.require(:user_answers)
+    raise ActionController::ParameterMissing, :user_answers unless raw_answers.is_a?(Array)
+
+    raw_answers.map do |answer_param|
+      raise ActionController::ParameterMissing, :user_answers unless answer_param.respond_to?(:permit)
+
+      answer_param.permit(:question_id, :answer_id)
+    end
   end
 end

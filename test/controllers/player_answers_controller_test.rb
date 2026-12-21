@@ -110,4 +110,75 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
     json_response = JSON.parse(response.body)
     assert_equal "param is missing or the value is empty or invalid: user_answers", json_response["error"] # Changed from player_answers
   end
+
+  test "should reject answer that does not belong to the specified question" do
+    mismatched_payload = {
+      user_answers: [
+        { question_id: @question_one.id, answer_id: @answer_three.id }
+      ]
+    }.to_json
+
+    headers_with_auth = @auth_headers.merge(@json_headers)
+
+    assert_no_changes "UserAnswer.count" do
+      post player_answers_url, params: mismatched_payload, headers: headers_with_auth
+    end
+
+    assert_response :unprocessable_entity
+    json_response = JSON.parse(response.body)
+    assert_includes json_response["errors"].join(" "), "does not belong to the specified question"
+  end
+
+  test "should reject batches exceeding MAX_BATCH_SIZE" do
+    oversized_answers = (UserAnswersController::MAX_BATCH_SIZE + 1).times.map do |i|
+      { question_id: i + 1, answer_id: @answer_one.id }
+    end
+    oversized_payload = { user_answers: oversized_answers }.to_json
+
+    headers_with_auth = @auth_headers.merge(@json_headers)
+
+    assert_no_changes "UserAnswer.count" do
+      post player_answers_url, params: oversized_payload, headers: headers_with_auth
+    end
+
+    assert_response :unprocessable_entity
+    json_response = JSON.parse(response.body)
+    assert_includes json_response["errors"].join(" "), UserAnswersController::MAX_BATCH_SIZE.to_s
+  end
+
+  test "should reject duplicate question_id entries in the same batch" do
+    duplicate_payload = {
+      user_answers: [
+        { question_id: @question_one.id, answer_id: @answer_one.id },
+        { question_id: @question_one.id, answer_id: @answer_one.id }
+      ]
+    }.to_json
+
+    headers_with_auth = @auth_headers.merge(@json_headers)
+
+    assert_no_changes "UserAnswer.count" do
+      post player_answers_url, params: duplicate_payload, headers: headers_with_auth
+    end
+
+    assert_response :unprocessable_entity
+    json_response = JSON.parse(response.body)
+    assert_not_empty json_response["errors"]
+  end
+
+  test "should roll back entire batch when a subsequent answer fails validation" do
+    partial_invalid_payload = {
+      user_answers: [
+        { question_id: @question_one.id, answer_id: @answer_one.id },
+        { question_id: @question_two.id, answer_id: @answer_one.id }
+      ]
+    }.to_json
+
+    headers_with_auth = @auth_headers.merge(@json_headers)
+
+    assert_no_changes "UserAnswer.count" do
+      post player_answers_url, params: partial_invalid_payload, headers: headers_with_auth
+    end
+
+    assert_response :unprocessable_entity
+  end
 end

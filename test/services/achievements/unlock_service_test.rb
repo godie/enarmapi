@@ -202,5 +202,61 @@ module Achievements
         pass "Skipping test: min_exams_in_category for 'Maestro de Urgencias' is not greater than 1."
       end
     end
+
+    test "does not inflate category accuracy by repeating correct answers on the same question" do
+      min_exams_needed = @ach_urgencias_expert.criteria["min_exams_in_category"].to_i
+
+      min_exams_needed.times do |i|
+        exam = Exam.create!(name: "Repeat Accuracy Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, score: 80, completed_at: Time.current)
+      end
+
+      q_correct = Question.create!(
+        clinical_case: ClinicalCase.create!(name: "Case U-Repeat-1", category: @urgencias_category, description: "Desc 1"),
+        text: "Repeat Q1?"
+      )
+      a_correct = Answer.create!(question: q_correct, text: "Correct", is_correct: true)
+
+      q_wrong = Question.create!(
+        clinical_case: ClinicalCase.create!(name: "Case U-Repeat-2", category: @urgencias_category, description: "Desc 2"),
+        text: "Repeat Q2?"
+      )
+      a_wrong = Answer.create!(question: q_wrong, text: "Wrong", is_correct: false)
+
+      # Submit 10 correct answers for q_correct and 1 wrong answer for q_wrong.
+      # Distinct accuracy is 1/2 = 50% (< 80% threshold), whereas raw rows would be 10/11 = 90.9%.
+      10.times do
+        UserAnswer.create!(user: @player, question: q_correct, answer: a_correct)
+      end
+      UserAnswer.create!(user: @player, question: q_wrong, answer: a_wrong)
+
+      unlocked = Achievements::UnlockService.new(@player).call
+      assert_not_includes unlocked, @ach_urgencias_expert, "Repeated correct answers on one question should not unlock category accuracy achievement"
+      assert_not @player.achievements.exists?(@ach_urgencias_expert.id)
+    end
+
+    test "computes category accuracy from the latest attempt per distinct question" do
+      min_exams_needed = @ach_urgencias_expert.criteria["min_exams_in_category"].to_i
+
+      min_exams_needed.times do |i|
+        exam = Exam.create!(name: "Latest Attempt Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, score: 90, completed_at: Time.current)
+      end
+
+      q1 = Question.create!(
+        clinical_case: ClinicalCase.create!(name: "Case U-Latest-1", category: @urgencias_category, description: "Desc L1"),
+        text: "Latest Q1?"
+      )
+      a1_wrong = Answer.create!(question: q1, text: "Wrong", is_correct: false)
+      a1_correct = Answer.create!(question: q1, text: "Correct", is_correct: true)
+
+      # First attempt wrong, latest attempt correct -> 100% accuracy on distinct questions
+      UserAnswer.create!(user: @player, question: q1, answer: a1_wrong, created_at: 10.minutes.ago)
+      UserAnswer.create!(user: @player, question: q1, answer: a1_correct, created_at: 1.minute.ago)
+
+      unlocked = Achievements::UnlockService.new(@player).call
+      assert_includes unlocked, @ach_urgencias_expert, "Latest correct attempt should count toward category accuracy"
+      assert @player.achievements.exists?(@ach_urgencias_expert.id)
+    end
   end
 end

@@ -66,6 +66,18 @@ class PlayerAnswerTest < ActiveSupport::TestCase
     assert_includes ua.errors[:answer], "must exist"
   end
 
+  test "should be invalid when answer does not belong to the question" do
+    ua = UserAnswer.new(
+      user: @player_one,
+      question: @question_one,
+      answer: @answer_three_for_q_two
+    )
+    assert_not ua.valid?, "UserAnswer should be invalid when answer belongs to another question"
+    assert_includes ua.errors[:answer_id], "does not belong to the specified question"
+    assert_not ua.save
+    assert_nil ua.is_correct
+  end
+
   test "user_id can have multiple answers for the same question (no uniqueness validation)" do
     # Note: UserAnswer model does not have a uniqueness validation for (user_id, question_id)
     # This allows users to answer the same question multiple times
