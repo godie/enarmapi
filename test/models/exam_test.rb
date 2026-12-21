@@ -175,6 +175,20 @@ class ExamTest < ActiveSupport::TestCase
     assert_equal 0, exam.total_points
   end
 
+  test "an exam cannot be activated without questions" do
+    exam = Exam.create!(name: "Examen vacio", category: categories(:one), active: false)
+    assert_not exam.active
+
+    assert_not exam.update(active: true), "no debe activarse sin preguntas"
+    assert_includes exam.errors[:active].join, "sin preguntas"
+    assert_not exam.reload.active
+
+    # Con una pregunta ya puede activarse.
+    exam.exam_questions.create!(question: questions(:one), position: 1)
+    assert exam.update(active: true)
+    assert exam.reload.active
+  end
+
   test "total_points should correctly sum points when some are nil and others are not" do
     exam = Exam.create!(name: "Mixed Nil/Value Points Exam", category: categories(:one))
     ExamQuestion.create!(exam: exam, question: @question1_fixture, position: 1, points: 10)

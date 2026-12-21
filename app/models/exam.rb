@@ -14,6 +14,7 @@ class Exam < ApplicationRecord
   # Aplica en create/update y con exam_questions anidadas (incluso si no se
   # envia `active`). Ver enarmapi#164.
   validate :active_requires_confirmed_keys
+  validate :active_exam_requires_questions
 
   def total_points
     exam_questions.sum(:points)
@@ -35,12 +36,10 @@ class Exam < ApplicationRecord
 
   private
 
-  def active_requires_confirmed_keys
-    return unless ActiveModel::Type::Boolean.new.cast(active)
-
-    # No CARGAR la asociacion (invalidaria los nested attributes): se juntan
-    # los ids en memoria (cambios pendientes) y los ya persistidos, excluyendo
-    # los marcados para destruir.
+  # No CARGAR la asociacion (invalidaria los nested attributes): se juntan
+  # los ids en memoria (cambios pendientes) y los ya persistidos, excluyendo
+  # los marcados para destruir. Estado FINAL de la asociacion.
+  def final_question_ids
     target = exam_questions.target
     ids = target.reject(&:marked_for_destruction?).map(&:question_id).compact
     if persisted?
@@ -49,11 +48,29 @@ class Exam < ApplicationRecord
       relation = relation.where.not(id: destroyed) if destroyed.any?
       ids += relation.pluck(:question_id)
     end
-    ids = ids.uniq
+    ids.uniq
+  end
+
+  def active_requires_confirmed_keys
+    return unless ActiveModel::Type::Boolean.new.cast(active)
+
+    ids = final_question_ids
     return if ids.empty?
 
     if Question.where(id: ids, needs_review: true).exists? || !key_confirmation_ok?(ids)
       errors.add(:active, "no se puede activar con preguntas sin clave confirmada")
+    end
+  end
+
+  # Un examen no puede ACTIVARSE sin preguntas. Se limita al cambio de active
+  # (no a la creacion con valores por defecto) para no romper flujos que crean
+  # el examen primero y le agregan preguntas despues. Ver enarmapi#236.
+  def active_exam_requires_questions
+    return unless persisted? && will_save_change_to_active?
+    return unless ActiveModel::Type::Boolean.new.cast(active)
+
+    if final_question_ids.empty?
+      errors.add(:active, "no se puede activar un examen sin preguntas")
     end
   end
 end

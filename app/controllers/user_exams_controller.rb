@@ -41,7 +41,8 @@ class UserExamsController < ApplicationController
     @exam = Exam.find(params[:exam_id])
     # Nunca se califica un examen con preguntas sin clave confirmada, tampoco
     # para el admin. Ver enarmapi#164.
-    if @exam.questions.where(needs_review: true).exists? || !@exam.key_confirmation_ok?
+    if @exam.exam_questions.count.zero? ||
+       @exam.questions.where(needs_review: true).exists? || !@exam.key_confirmation_ok?
       return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
     end
     # Un jugador no puede arrancar un examen desactivado; el admin si (pruebas).
@@ -68,7 +69,9 @@ class UserExamsController < ApplicationController
     ActiveRecord::Base.transaction do
       # Revisar DENTRO de la transaccion: el examen pudo cambiar despues de
       # iniciarse. Nunca se califican preguntas sin clave confirmada.
-      if @user_exam.exam.questions.where(needs_review: true).exists? || !@user_exam.exam.key_confirmation_ok?
+      if @user_exam.exam.exam_questions.count.zero? ||
+         @user_exam.exam.questions.where(needs_review: true).exists? ||
+         !@user_exam.exam.key_confirmation_ok?
         blocked = true
         raise ActiveRecord::Rollback
       end

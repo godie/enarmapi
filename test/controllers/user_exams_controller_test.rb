@@ -1,7 +1,7 @@
 require "test_helper"
 
 class UserExamsControllerTest < ActionDispatch::IntegrationTest
-  fixtures :users, :exams, :categories, :questions, :answers
+  fixtures :users, :exams, :categories, :questions, :answers, :exam_questions
 
   setup do
     @user = users(:admin)
@@ -52,6 +52,23 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_not_includes response.body, "is_correct", "player must not see which answer is correct"
+  end
+
+  test "an empty exam cannot be started or graded" do
+    exam = Exam.create!(name: "Vacio", category: categories(:one), active: true)
+    player = users(:player_one)
+
+    assert_no_difference "UserExam.count" do
+      post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+
+    # Una sesion iniciada antes de quedar sin preguntas tampoco califica.
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+    patch "/user_exams/#{user_exam.id}", params: { answers: [] },
+          headers: player_auth_headers(player), as: :json
+    assert_response :unprocessable_entity
+    assert_equal "in_progress", user_exam.reload.status
   end
 
   test "admin can see is_correct when showing a user_exam" do
