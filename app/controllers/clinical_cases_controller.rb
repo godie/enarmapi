@@ -189,14 +189,16 @@ class ClinicalCasesController < ApplicationController
   end
 
   def clinical_case_params
-    params.require(:clinical_case).permit(
+    permitted = [
       :name, # Changed from title to name
       :description,
       :category_id,
-      :status,
-      :image,
-      :moderation_notes,
-      :rejection_reason,
+      :image
+    ]
+    permitted.push(:status, *MODERATION_FIELDS) if @current_user&.admin?
+
+    params.require(:clinical_case).permit(
+      *permitted,
       questions_attributes: [
         :id,
         :_destroy,
