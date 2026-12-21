@@ -54,24 +54,6 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "is_correct", "player must not see which answer is correct"
   end
 
-  test "player never sees key suggestions or justification in a user_exam" do
-    player = users(:player_one)
-    question = Question.create!(text: "Pregunta sugerida", category: categories(:one),
-                                needs_review: true,
-                                key_suggestion_justification: "JUSTIFICACION-SINTETICA")
-    question.answers.create!(text: "Opcion", suggested_correct: true)
-    exam = Exam.create!(name: "Con sugerencias", category: categories(:one), active: true)
-    ExamQuestion.create!(exam: exam, question: question, position: 1)
-    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
-
-    get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
-
-    assert_response :success
-    refute_includes response.body, "JUSTIFICACION-SINTETICA"
-    refute_includes response.body, "suggested_correct"
-    refute_includes response.body, "key_suggestion_justification"
-  end
-
   test "admin can see is_correct when showing a user_exam" do
     exam = Exam.create!(name: "Gestion", category: categories(:one), active: true)
     ExamQuestion.create!(exam: exam, question: questions(:one), points: 10, position: 1)

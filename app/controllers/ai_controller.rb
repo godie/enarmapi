@@ -95,6 +95,7 @@ class AiController < ApplicationController
             text: q_data["text"],
             category_id: clinical_case ? nil : category_id,
             needs_review: true,
+            key_confirmation_required: true,
             key_suggestion_justification: suggestion_text(q_data["suggestion_justification"])
         )
         suggested = suggested_indices(q_data)

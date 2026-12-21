@@ -29,11 +29,7 @@ class UserExamsController < ApplicationController
     # correcta; el admin si lo ve (gestion).
     unless @current_user.admin?
       json["exam"]["exam_questions"].each do |eq|
-        eq["question"].delete("key_suggestion_justification")
-        (eq["question"]["answers"] || []).each do |answer|
-          answer.delete("is_correct")
-          answer.delete("suggested_correct") # sugerencias solo para el admin (#232)
-        end
+        (eq["question"]["answers"] || []).each { |answer| answer.delete("is_correct") }
       end
     end
 

@@ -69,36 +69,42 @@ class ExamsController < ApplicationController
   # corrige la sugerencia con exactamente una opcion por pregunta pendiente.
   # La publicacion (active) sigue siendo un paso separado. Ver #164 y #232.
   def confirm_answer_keys
-    pending_map = {}
+    choices = confirmations_by_question
+    return render json: { error: "Confirmaciones inválidas" }, status: :unprocessable_entity if choices.nil?
+
     invalid = []
     confirmed = 0
+    mismatch = false
 
     @exam.with_lock do
       @exam.reload
       pending = @exam.questions.where(needs_review: true).to_a
-      choices = confirmations_by_question
-
-      pending.each do |question|
-        chosen = choices[question.id]
-        answer = question.answers.find_by(id: chosen) if chosen
-        if answer.nil?
-          invalid << question.id
-          next
-        end
-        pending_map[question] = answer
+      # El conjunto confirmado debe ser EXACTAMENTE el de las pendientes.
+      if choices.keys.sort != pending.map(&:id).sort
+        mismatch = true
+        next
       end
 
-      if invalid.empty?
-        pending_map.each do |question, answer|
+      pending.each do |question|
+        # Lock por fila de pregunta: puede estar compartida con otro examen.
+        question.with_lock do
+          question.reload
+          answer = question.answers.find_by(id: choices[question.id])
+          if answer.nil? || !question.needs_review?
+            invalid << question.id
+            next
+          end
+
+          question.confirming_key = true
           question.answers.where.not(id: answer.id).update_all(is_correct: false)
           answer.update!(is_correct: true)
           question.update!(needs_review: false)
         end
-        confirmed = pending_map.size
       end
+      confirmed = pending.size if invalid.empty?
     end
 
-    if invalid.any?
+    if mismatch || invalid.any?
       return render json: {
         error: "Cada pregunta pendiente requiere exactamente una opción válida",
         question_ids: invalid
@@ -124,19 +130,31 @@ class ExamsController < ApplicationController
 
   private
 
-  # Exactamente una confirmacion por pregunta; duplicados o tipos raros se
-  # descartan (quedan como pregunta sin opcion valida -> 422).
+  # Estructura estricta: objetos con ids enteros positivos (o strings
+  # decimales canonicos), un unico answer_id escalar por pregunta, sin
+  # duplicados ni tipos anomalos. nil => entrada malformada (422).
   def confirmations_by_question
     list = params[:confirmations]
-    return {} unless list.is_a?(Array)
+    return nil unless list.is_a?(Array)
 
-    pairs = list.filter_map do |entry|
-      next unless entry.respond_to?(:[])
+    choices = {}
+    list.each do |entry|
+      return nil unless entry.is_a?(Hash) || entry.is_a?(ActionController::Parameters)
 
-      [ entry[:question_id].to_i, entry[:answer_id] ]
+      question_id = canonical_id(entry[:question_id])
+      answer_id = canonical_id(entry[:answer_id])
+      return nil if question_id.nil? || answer_id.nil?
+      return nil if choices.key?(question_id) # duplicado: una sola por pregunta
+
+      choices[question_id] = answer_id
     end
-    pairs.group_by(&:first).each_with_object({}) do |(question_id, values), acc|
-      acc[question_id] = values.first.last if values.size == 1
+    choices
+  end
+
+  def canonical_id(value)
+    case value
+    when Integer then value.positive? ? value : nil
+    when String then value.match?(/\A[1-9]\d*\z/) ? value.to_i : nil
     end
   end
 

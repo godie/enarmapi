@@ -1,4 +1,45 @@
 class Answer < ApplicationRecord
   belongs_to :question
   has_many :user_answers, dependent: :destroy
+
+  # Sugerencias y justificacion: solo la ruta admin de revision las expone.
+  # Se excluyen por defecto de TODA representacion JSON automatica (jugadores
+  # y catálogos). Ver enarmapi#232.
+  SUGGESTION_FIELDS = %w[suggested_correct].freeze
+
+  # Writer unico de la clave: solo confirm_answer_keys puede fijar is_correct
+  # en una pregunta importada pendiente (lo senala con confirming_key?).
+  validate :confirmed_key_invariant
+  after_save :invalidate_exams_if_key_invalid
+  after_destroy :invalidate_exams_if_key_invalid
+
+  # Rails usa serializable_hash tambien para los includes anidados.
+  def serializable_hash(options = nil)
+    super(options).except(*SUGGESTION_FIELDS)
+  end
+
+  private
+
+  def confirmed_key_invariant
+    q = question
+    return unless q&.key_confirmation_required? # CRUD manual de preguntas intacto
+    return if q.confirming_key?
+
+    if is_correct? && q.needs_review?
+      errors.add(:is_correct, "no se puede fijar en una pregunta pendiente de revisión")
+      return
+    end
+    return if q.needs_review? # sin clave confirmada: solo el confirm puede escribir
+
+    others = q.answers.where(is_correct: true)
+    others = others.where.not(id: id) if persisted?
+    errors.add(:is_correct, "solo una respuesta puede ser la correcta") if is_correct? && others.exists?
+    if is_correct_was && !is_correct? && others.where.not(id: id).count.zero?
+      errors.add(:is_correct, "la clave confirmada debe tener una respuesta correcta")
+    end
+  end
+
+  def invalidate_exams_if_key_invalid
+    question&.invalidate_exams_if_key_invalid
+  end
 end

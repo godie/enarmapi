@@ -128,14 +128,6 @@ class ClinicalCasesController < ApplicationController
 
   def clinical_case_json(clinical_case)
     json = clinical_case.as_json(include: { questions: { include: :answers } }, except: MODERATION_FIELDS)
-    # Las sugerencias de clave y su justificacion son solo para el admin: nunca
-    # llegan al jugador por este serializer. Ver enarmapi#232.
-    unless @current_user&.admin?
-      Array(json["questions"]).each do |question|
-        question.delete("key_suggestion_justification")
-        Array(question["answers"]).each { |answer| answer.delete("suggested_correct") }
-      end
-    end
     json.merge("image_url" => image_url(clinical_case)).merge(admin_only_fields(clinical_case))
   end
 

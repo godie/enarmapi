@@ -13,10 +13,36 @@ class Question < ApplicationRecord
   validates :text, presence: true
   validate :clinical_case_or_category_present
 
-  # Si una edicion posterior quita toda respuesta correcta, la publicacion
+  # Solo confirm_answer_keys activa este flag en memoria para poder escribir
+  # is_correct durante la confirmacion. Ver enarmapi#232.
+  attr_accessor :confirming_key
+
+  # Si una edicion posterior deja 0 o >1 respuestas correctas, la publicacion
   # queda invalidada: los examenes activos que la contienen se desactivan.
-  # Ver enarmapi#164.
+  # Ver enarmapi#164 y #232.
   after_save :invalidate_published_exams_without_key
+
+  # Igual que en Answer: las sugerencias/justificacion nunca salen en el JSON
+  # automatico que consume el jugador (catalogo de examenes, casos, etc.).
+  SUGGESTION_FIELDS = %w[key_suggestion_justification].freeze
+
+  # Rails usa serializable_hash tambien para los includes anidados.
+  def serializable_hash(options = nil)
+    super(options).except(*SUGGESTION_FIELDS)
+  end
+
+  def confirming_key?
+    !!@confirming_key
+  end
+
+  def invalidate_exams_if_key_invalid
+    return if key_confirmation_required? && needs_review? # sin confirmar: examen ya inactivo
+    # 0 o >1 correctas invalida la publicacion, tambien en preguntas manuales
+    # (comportamiento de #164 conservado y extendido).
+    return if answers.where(is_correct: true).count == 1
+
+    exams.where(active: true).update_all(active: false)
+  end
 
   scope :with_clinical_case, -> { where.not(clinical_case_id: nil) }
   scope :standalone, -> { where(clinical_case_id: nil) }
@@ -44,9 +70,7 @@ class Question < ApplicationRecord
   private
 
   def invalidate_published_exams_without_key
-    return if answers.exists?(is_correct: true)
-
-    exams.where(active: true).update_all(active: false)
+    invalidate_exams_if_key_invalid
   end
 
   def clinical_case_or_category_present
