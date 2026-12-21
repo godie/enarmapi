@@ -107,12 +107,24 @@ class UserTest < ActiveSupport::TestCase
     assert_not user.authenticate(""), "Authentication should fail with an empty password string."
   end
 
-  test "password is optional on new record creation (has_secure_password validations: false)" do
-    # Since has_secure_password has validations: false, password is optional
+  test "password is required on new record creation for non-social users" do
     user_no_pass = User.new(username: "user_no_pass_#{SecureRandom.hex(3)}", email: "nopass_#{SecureRandom.hex(3)}@example.com")
-    assert user_no_pass.valid?, "User creation should succeed without a password. Errors: #{user_no_pass.errors.full_messages.join(", ")}"
+    assert_not user_no_pass.valid?, "User creation should fail without a password."
+    assert_includes user_no_pass.errors[:password], "can't be blank"
 
-    # But if password is provided, confirmation should match
+    user_empty_pass = User.new(username: "user_empty_#{SecureRandom.hex(3)}", email: "empty_#{SecureRandom.hex(3)}@example.com", password: "")
+    assert_not user_empty_pass.valid?, "User creation should fail with an empty password."
+    assert_includes user_empty_pass.errors[:password], "can't be blank"
+
+    user_whitespace_pass = User.new(username: "user_ws_#{SecureRandom.hex(3)}", email: "ws_#{SecureRandom.hex(3)}@example.com", password: "      ")
+    assert_not user_whitespace_pass.valid?, "User creation should fail with a whitespace-only password."
+    assert_includes user_whitespace_pass.errors[:password], "can't be blank"
+
+    user_nul_pass = User.new(username: "user_nul_#{SecureRandom.hex(3)}", email: "nul_#{SecureRandom.hex(3)}@example.com", password: "abc\0def")
+    assert_not user_nul_pass.valid?, "User creation should fail with a NUL-byte password."
+    assert_includes user_nul_pass.errors[:password], "contiene caracteres inválidos"
+
+    # If password is provided, confirmation should match
     user_mismatch_confirm = User.new(
       username: "user_confirm_#{SecureRandom.hex(3)}",
       email: "confirm_#{SecureRandom.hex(3)}@example.com",
@@ -121,6 +133,15 @@ class UserTest < ActiveSupport::TestCase
     )
     assert_not user_mismatch_confirm.valid?, "User creation should fail if password_confirmation does not match."
     assert_includes user_mismatch_confirm.errors[:password_confirmation], "doesn't match Password"
+  end
+
+  test "existing legacy social user without password_digest can update non-password fields" do
+    legacy_social = users(:player_one)
+    assert_nil legacy_social.password_digest
+
+    legacy_social.name = "Updated Legacy Social Name"
+    assert legacy_social.valid?, "Legacy social user should remain valid on non-password update. Errors: #{legacy_social.errors.full_messages.join(", ")}"
+    assert legacy_social.save
   end
 
   test "password is not required on update if password field is not being changed" do
