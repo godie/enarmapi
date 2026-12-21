@@ -2,9 +2,11 @@ class Answer < ApplicationRecord
   belongs_to :question
   has_many :user_answers, dependent: :destroy
 
-  # Las sugerencias solo se exponen en la ruta admin de revision.
-  # (La lista blanca completa de atributos publicos va en issue aparte.)
-  SUGGESTION_FIELDS = %w[suggested_correct].freeze
+  # Lista blanca de atributos publicos: ninguna columna nueva se expone por
+  # defecto en el JSON de jugadores/catalogos (ver enarmapi#234).
+  PUBLIC_ATTRIBUTES = %w[
+    id question_id text description is_correct created_at updated_at
+  ].freeze
 
   # Writer unico de la clave: solo confirm_answer_keys puede fijar is_correct
   # en una pregunta importada pendiente (lo senala con confirming_key?).
@@ -12,9 +14,11 @@ class Answer < ApplicationRecord
   after_save :invalidate_exams_if_key_invalid
   after_destroy :invalidate_exams_if_key_invalid
 
-  # Rails usa serializable_hash tambien para los includes anidados.
+  # Mismo patron que Question: :only intersecado y :include/:methods nativos.
   def serializable_hash(options = nil)
-    super(options).except(*SUGGESTION_FIELDS)
+    options = (options || {}).symbolize_keys
+    requested = options[:only] ? Array(options[:only]).map(&:to_s) : PUBLIC_ATTRIBUTES
+    super(options.merge(only: requested & PUBLIC_ATTRIBUTES))
   end
 
   private
