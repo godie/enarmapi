@@ -52,27 +52,31 @@ class ExamsController < ApplicationController
   # respuesta correcta (questions#update). Sin clave confirmada no se resuelve.
   # La publicacion (active) sigue siendo un paso separado. Ver enarmapi#164.
   def confirm_answer_keys
-    pending = @exam.questions.where(needs_review: true).to_a
-    missing = pending.reject { |question| question.answers.exists?(is_correct: true) }
+    confirmed = nil
+    missing = []
+    # Un solo lock cubre re-validacion y escritura de flags: dos confirmaciones
+    # concurrentes no pueden pisarse ni confirmar un conjunto cambiado.
+    @exam.with_lock do
+      @exam.reload
+      pending = @exam.questions.where(needs_review: true).to_a
+      missing = pending.reject { |question| question.answers.where(is_correct: true).count == 1 }
+      if missing.empty?
+        pending.each { |question| question.update!(needs_review: false) }
+        confirmed = pending.size
+      end
+    end
+
     if missing.any?
       return render json: {
         error: "Hay preguntas sin respuesta correcta confirmada",
         question_ids: missing.map(&:id)
       }, status: :unprocessable_entity
     end
-
-    ActiveRecord::Base.transaction do
-      pending.each { |question| question.update!(needs_review: false) }
-    end
-    render json: { confirmed: pending.size, active: @exam.active }
+    render json: { confirmed: confirmed, active: @exam.active }
   end
 
   # PATCH/PUT /exams/1
   def update
-    if exam_params[:active].to_s == "true" && @exam.questions.where(needs_review: true).exists?
-      return render json: { error: "Hay preguntas pendientes de revisión de clave" }, status: :unprocessable_entity
-    end
-
     if @exam.update(exam_params)
       render json: @exam, include: { exam_questions: { include: :question } }
     else

@@ -63,11 +63,10 @@ class GenerativeAiService
           El examen puede contener casos clínicos (que tienen un nombre, una descripción y una o más preguntas) y preguntas sueltas (que no pertenecen a ningún caso clínico).
           Para cada pregunta, extrae las opciones de respuesta.
           IMPORTANTE:
-          1. Transcribe LITERALMENTE la sección de clave de respuestas del documento en 'answer_key_text' (una entrada por línea, con el número de pregunta y la letra o letras, p. ej. '1. B'). Si no existe tal sección, devuelve una cadena vacía. No la interpretes ni la reescribas.
-          2. Lee esa clave y marca 'is_correct' en true solo en las opciones que la clave confirma; las demás en false. Puede haber más de una opción correcta si la clave lo indica. Incluye en cada pregunta 'key_ref': el número con el que la pregunta aparece en el documento, para cotejarlo con la clave.
-          3. Incluye en cada pregunta el campo 'key_status': 'found' si localizaste su clave y los campos is_correct la reflejan, 'missing' si el documento no trae clave para esa pregunta, o 'ambiguous' si la clave es poco clara o contradictoria. No infieras la respuesta del enunciado ni inventes claves: ante la duda usa 'missing' o 'ambiguous'.
-          4. Si encuentras una imagen o figura en el documento, descríbela dentro del texto del caso clínico o de la pregunta usando el formato [IMAGEN: descripción detallada de la imagen].
-          5. Devuelve la información en formato JSON con la siguiente estructura:
+          1. Extrae SOLO la estructura: nombre del examen, casos clínicos, preguntas, sus opciones y 'key_ref' (el número con el que cada pregunta aparece en el documento). La clave de respuestas la confirma después una persona: NO marques ninguna opción como correcta, todas deben llevar 'is_correct' en false.
+          2. Si el documento trae una sección de clave de respuestas, transcríbela LITERALMENTE en 'answer_key_text' (una entrada por línea, p. ej. '1. B') para facilitar la revisión humana; si no existe, devuelve una cadena vacía. No la interpretes ni la inventes.
+          3. Si encuentras una imagen o figura en el documento, descríbela dentro del texto del caso clínico o de la pregunta usando el formato [IMAGEN: descripción detallada de la imagen].
+          4. Devuelve la información en formato JSON con la siguiente estructura:
           {
             "exam_name": "Nombre del examen",
             "answer_key_text": "1. B\\n2. A",
@@ -79,10 +78,9 @@ class GenerativeAiService
                   {
                     "text": "Texto de la pregunta...",
                     "key_ref": "1",
-                    "key_status": "found",
                     "answers": [
                       { "text": "Opción A", "is_correct": false },
-                      { "text": "Opción B", "is_correct": true }
+                      { "text": "Opción B", "is_correct": false }
                     ]
                   }
                 ]
@@ -92,9 +90,9 @@ class GenerativeAiService
               {
                 "text": "Texto de la pregunta...",
                 "key_ref": "2",
-                "key_status": "missing",
                 "answers": [
-                  { "text": "Opción A", "is_correct": false }
+                  { "text": "Opción A", "is_correct": false },
+                  { "text": "Opción B", "is_correct": false }
                 ]
               }
             ]
@@ -121,6 +119,8 @@ class GenerativeAiService
         # Remove markdown code blocks if present
         json_content = response.content.gsub(/```json\n?/, "").gsub(/```\n?/, "").strip
         JSON.parse(json_content)
+    rescue NotConfigured
+        raise # 503 generico, no un error de parseo
     rescue StandardError => e
         Rails.logger.error "PDF parse failed (#{e.class})"
         raise ParseFailed, PARSE_ERROR_MESSAGE

@@ -64,7 +64,15 @@ class UserExamsController < ApplicationController
       return render json: { error: "Este examen ya ha sido completado" }, status: :unprocessable_entity
     end
 
+    blocked = false
     ActiveRecord::Base.transaction do
+      # Revisar DENTRO de la transaccion: el examen pudo cambiar despues de
+      # iniciarse. Nunca se califican preguntas sin clave confirmada.
+      if @user_exam.exam.questions.where(needs_review: true).exists?
+        blocked = true
+        raise ActiveRecord::Rollback
+      end
+
       answers_params.each do |answer_param|
         exam_question = @user_exam.exam_questions.find(answer_param[:exam_question_id])
         answer = exam_question.question.answers.find(answer_param[:answer_id])
@@ -84,6 +92,10 @@ class UserExamsController < ApplicationController
         completed_at: Time.current,
         score: @user_exam.calculate_score
       )
+    end
+
+    if blocked
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
     end
 
     # Unlock achievements

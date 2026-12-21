@@ -381,6 +381,70 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "publishing an exam uses a real boolean cast" do
+    [ "1", 1, "true", true ].each do |cast|
+      exam = Exam.create!(name: "Cast #{cast}", category: @category, active: false)
+      question = Question.create!(text: "Pendiente #{cast}", category: @category, needs_review: true)
+      exam.exam_questions.create!(question: question, position: 1)
+
+      patch exam_url(exam), params: { exam: { active: cast } }, headers: @auth_headers, as: :json
+      assert_response :unprocessable_entity, "active=#{cast.inspect} no debe publicar"
+      assert_not exam.reload.active
+    end
+  end
+
+  test "create with active true and nested pending questions is rejected" do
+    question = Question.create!(text: "Pendiente anidada", category: @category, needs_review: true)
+
+    assert_no_difference("Exam.count") do
+      post exams_url, params: { exam: { name: "Anidado", category_id: @category.id, active: true,
+                                        exam_questions_attributes: [ { question_id: question.id, position: 1 } ] } },
+           headers: @auth_headers, as: :json
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "attaching a pending question to an already active exam without sending active is rejected" do
+    exam = Exam.create!(name: "Ya activo", category: @category, active: true)
+    question = Question.create!(text: "Pendiente agregada", category: @category, needs_review: true)
+
+    assert_no_difference("ExamQuestion.count") do
+      patch exam_url(exam), params: { exam: { exam_questions_attributes: [
+        { question_id: question.id, position: 1 }
+      ] } }, headers: @auth_headers, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert exam.reload.active
+  end
+
+  test "removing every correct answer invalidates the publication" do
+    question = Question.create!(text: "Con clave", category: @category)
+    answer = question.answers.create!(text: "Correcta", is_correct: true)
+    exam = Exam.create!(name: "Publicado", category: @category, active: true)
+    exam.exam_questions.create!(question: question, position: 1)
+
+    answer.update!(is_correct: false)
+    question.save!
+
+    assert_not exam.reload.active
+  end
+
+  test "a started session cannot grade a question added later as pending" do
+    player = users(:player_one)
+    exam = Exam.create!(name: "En curso", category: @category, active: true)
+    question = Question.create!(text: "Agregada despues", category: @category, needs_review: true)
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+    exam_question = exam.exam_questions.create!(question: question, position: 1)
+    question.answers.create!(text: "Opcion", is_correct: false)
+
+    patch "/user_exams/#{user_exam.id}",
+          params: { answers: [ { exam_question_id: exam_question.id, answer_id: question.answers.first.id } ] },
+          headers: player_auth_headers(player), as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
   test "update rejects adding the same question twice" do
     exam = Exam.create!(name: "Dup", category: @category)
     exam.exam_questions.create!(question: @question1, position: 1)

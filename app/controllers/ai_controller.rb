@@ -26,53 +26,23 @@ class AiController < ApplicationController
         end
 
         parsed_data = GenerativeAiService.parse_pdf_to_exam(file)
-        @needs_review_count = 0
-        @answer_key_text = parsed_data["answer_key_text"]
+        questions_data = import_questions(parsed_data)
+        # La salida del modelo NUNCA fija is_correct: sin evidencia verificable
+        # del documento, toda pregunta queda pendiente de revision humana.
+        return render json: { error: "No se pudo importar el examen" }, status: :unprocessable_entity unless questions_data
 
         ActiveRecord::Base.transaction do
-            # Se crea inactivo: solo se activa si ninguna pregunta requiere
-            # revision de clave. Ver enarmapi#164.
-            @exam = Exam.create!(
-                name: parsed_data["exam_name"],
-                category_id: category_id,
-                active: false
-            )
-
-            if parsed_data["clinical_cases"]
-                parsed_data["clinical_cases"].each do |cc_data|
-                    clinical_case = ClinicalCase.create!(
-                        name: cc_data["name"],
-                        description: cc_data["description"],
-                        category_id: category_id
-                    )
-
-                    cc_data["questions"].each do |q_data|
-                        question = create_question_with_answers(
-                            clinical_case.questions, { text: q_data["text"] }, q_data
-                        )
-
-                        @exam.exam_questions.create!(
-                            question: question,
-                            position: @exam.exam_questions.count + 1
-                        )
-                    end
-                end
-            end
-
-            if parsed_data["standalone_questions"]
-                parsed_data["standalone_questions"].each do |q_data|
-                    question = create_question_with_answers(
-                        Question, { text: q_data["text"], category_id: category_id }, q_data
-                    )
-
-                    @exam.exam_questions.create!(
-                        question: question,
-                        position: @exam.exam_questions.count + 1
+            @exam = Exam.create!(name: parsed_data["exam_name"], category_id: category_id, active: false)
+            cases = {}
+            questions_data.each do |q_data|
+                parent = q_data[1]
+                if parent
+                    cases[parent.object_id] ||= ClinicalCase.create!(
+                        name: parent["name"], description: parent["description"], category_id: category_id
                     )
                 end
+                create_question_with_answers(q_data[0], cases[parent&.object_id], category_id)
             end
-
-            @exam.update!(active: true) if @needs_review_count.zero?
         end
 
         render json: @exam.as_json(include: {
@@ -83,7 +53,7 @@ class AiController < ApplicationController
                     }
                 }
             }
-        }).merge("warnings" => { "needs_review_questions" => @needs_review_count }), status: :created
+        }).merge("warnings" => { "needs_review_questions" => questions_data.size }), status: :created
     rescue GenerativeAiService::NotConfigured => e
         render json: { error: e.message, available: false }, status: :service_unavailable
     rescue GenerativeAiService::ParseFailed
@@ -96,20 +66,40 @@ class AiController < ApplicationController
 
     private
 
-    # Un solo punto de persistencia para los dos tipos de pregunta: el resolver
-    # decide la clave y nunca se adivina. Ver enarmapi#164.
-    def create_question_with_answers(scope, attributes, q_data)
-        result = AnswerKeyResolver.resolve(q_data, @answer_key_text)
-        question = scope.create!(**attributes, needs_review: result[:status] == :needs_review)
+    # Aplana casos clinicos y preguntas sueltas, y valida el conjunto completo
+    # antes de escribir nada: nada vacio, referencias unicas, >=2 opciones.
+    def import_questions(parsed_data)
+        return nil unless parsed_data.is_a?(Hash)
 
-        Array(q_data["answers"]).each_with_index do |a_data, index|
-            question.answers.create!(
-                text: a_data["text"],
-                is_correct: result[:correct_indices].include?(index)
-            )
+        entries = []
+        Array(parsed_data["clinical_cases"]).each do |cc|
+            Array(cc["questions"]).each { |q| entries << [ q, cc ] }
+        end
+        Array(parsed_data["standalone_questions"]).each { |q| entries << [ q, nil ] }
+        return nil if entries.empty?
+
+        refs = entries.map { |q, _cc| q.is_a?(Hash) ? q["key_ref"].to_s.strip : "" }
+        return nil unless refs.all?(&:present?) && refs.uniq.size == refs.size
+
+        entries.each do |q, _cc|
+            return nil unless q.is_a?(Hash) && q["text"].is_a?(String) && q["text"].strip.present?
+            answers = q["answers"]
+            return nil unless answers.is_a?(Array) && answers.size >= 2 && answers.size <= 4
+            return nil unless answers.all? { |a| a.is_a?(Hash) && a["text"].is_a?(String) && a["text"].strip.present? }
         end
 
-        @needs_review_count += 1 if result[:status] == :needs_review
+        entries
+    end
+    def create_question_with_answers(q_data, clinical_case, category_id)
+        question = (clinical_case&.questions || Question).create!(
+            text: q_data["text"],
+            category_id: clinical_case ? nil : category_id,
+            needs_review: true
+        )
+        q_data["answers"].each do |a_data|
+            question.answers.create!(text: a_data["text"], is_correct: false)
+        end
+        @exam.exam_questions.create!(question: question, position: @exam.exam_questions.count + 1)
         question
     end
 
