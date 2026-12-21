@@ -91,16 +91,51 @@ class V2AdminController < ApplicationController
   end
 
   def moderate_contribution(status)
-    clinical_case = ClinicalCase.find_by(id: params[:id], status: :pending)
-    return render(json: { error: "Contribución no encontrada" }, status: :not_found) unless clinical_case
+    result = nil
+    ClinicalCase.transaction do
+      # Bloqueo de fila: una segunda moderacion concurrente ya no ve pending.
+      clinical_case = ClinicalCase.lock.find_by(id: params[:id], status: :pending)
+      if clinical_case.nil?
+        result = :not_found
+        next
+      end
 
-    attrs = { status: status }
-    attrs[:rejection_reason] = params[:rejection_reason].to_s.strip if status == "rejected"
-    if clinical_case.update(attrs)
-      render json: { id: clinical_case.id, status: clinical_case.status }
-    else
-      render json: { errors: clinical_case.errors.full_messages }, status: :unprocessable_entity
+      if status == "published" && !publishable_contribution?(clinical_case)
+        result = :invalid_key
+        raise ActiveRecord::Rollback
+      end
+
+      attrs = { status: status }
+      attrs[:rejection_reason] = params[:rejection_reason].to_s.strip if status == "rejected"
+      if clinical_case.update(attrs)
+        result = { id: clinical_case.id, status: clinical_case.status }
+      else
+        result = :invalid
+      end
     end
+
+    case result
+    when :not_found
+      render json: { error: "Contribución no encontrada" }, status: :not_found
+    when :invalid_key
+      render json: { error: "La contribución no tiene una clave de respuesta válida" },
+             status: :unprocessable_entity
+    when :invalid
+      render json: { errors: [] }, status: :unprocessable_entity
+    else
+      render json: result
+    end
+  end
+
+  # No se publica nada sin claves confirmadas. Una sola query agrupada.
+  # Nunca fija is_correct: solo valida. Ver enarmapi#145.
+  def publishable_contribution?(clinical_case)
+    question_ids = clinical_case.questions.pluck(:id)
+    return false if question_ids.empty?
+    return false if Question.where(id: question_ids, needs_review: true).exists?
+
+    counts = Answer.where(question_id: question_ids, is_correct: true).group(:question_id).count
+    question_ids.all? { |id| counts[id] == 1 }
   end
 
   # La tabla subscriptions no guarda importe; se toma del plan en StripeService.
