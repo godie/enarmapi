@@ -149,4 +149,18 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "not_approved", other.reload.status
   end
+
+  test "pending flashcards returns all waiting_approval cards for queues larger than one page" do
+    55.times do |i|
+      Flashcard.create!(front: "Pending #{i + 1}", back: "A", status: "waiting_approval", user: @player)
+    end
+
+    get "/v2/admin/flashcards/pending", headers: @admin_headers
+    assert_response :success
+
+    fronts = JSON.parse(response.body).map { |c| c["front"] }
+    assert_equal 55, fronts.size
+    assert_equal "Pending 1", fronts.first
+    assert_equal "Pending 55", fronts.last
+  end
 end

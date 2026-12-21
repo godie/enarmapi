@@ -32,8 +32,16 @@ class StripeService
       ENV["STRIPE_WEBHOOK_SECRET"].presence
     end
 
+    # Origen base del frontend (http(s)://host[:puerto], sin ruta, query,
+    # fragmento ni credenciales). Se eliminan barras finales; si falta o esta
+    # en blanco se usa DEFAULT_APP_URL.
     def app_url
-      (ENV["APP_URL"].presence || DEFAULT_APP_URL).strip.sub(%r{/+\z}, "")
+      candidate = (ENV["APP_URL"].presence || DEFAULT_APP_URL).strip.sub(%r{/+\z}, "")
+      unless parse_origin_uri(candidate)
+        raise InvalidRedirectUrl, "APP_URL inválida: debe ser un origen http(s) sin ruta, query, fragmento ni credenciales"
+      end
+
+      candidate
     end
 
     def configured?
@@ -98,7 +106,7 @@ class StripeService
     def validate_redirect_url!(url)
       raise InvalidRedirectUrl, "URL de redirección inválida" unless url.is_a?(String) && url.present? && url == url.strip
 
-      allowed_origin = parse_http_uri(app_url)
+      allowed_origin = parse_origin_uri(app_url)
       parsed = parse_http_uri(url)
 
       unless allowed_origin && parsed && same_origin?(parsed, allowed_origin) && parsed.userinfo.blank?
@@ -106,6 +114,15 @@ class StripeService
       end
 
       url
+    end
+
+    def parse_origin_uri(value)
+      return nil unless value.is_a?(String) && value.present? && !value.include?("@")
+
+      uri = parse_http_uri(value)
+      return nil unless uri && uri.userinfo.nil? && uri.path.empty? && uri.query.nil? && uri.fragment.nil?
+
+      uri
     end
 
     def parse_http_uri(value)

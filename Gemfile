@@ -37,7 +37,7 @@ gem "gemini-ai"
 gem "google-id-token"
 
 # Pagos (Stripe MX: tarjetas mexicanas en MXN)
-gem "stripe", "~> 21.1"
+gem "stripe", "~> 22.0"
 
 # Facebook API Client
 gem "koala"
