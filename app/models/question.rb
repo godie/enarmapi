@@ -13,6 +13,11 @@ class Question < ApplicationRecord
   validates :text, presence: true
   validate :clinical_case_or_category_present
 
+  # Si una edicion posterior quita toda respuesta correcta, la publicacion
+  # queda invalidada: los examenes activos que la contienen se desactivan.
+  # Ver enarmapi#164.
+  after_save :invalidate_published_exams_without_key
+
   scope :with_clinical_case, -> { where.not(clinical_case_id: nil) }
   scope :standalone, -> { where(clinical_case_id: nil) }
 
@@ -37,6 +42,12 @@ class Question < ApplicationRecord
   end
 
   private
+
+  def invalidate_published_exams_without_key
+    return if answers.exists?(is_correct: true)
+
+    exams.where(active: true).update_all(active: false)
+  end
 
   def clinical_case_or_category_present
     is_associated_with_clinical_case = clinical_case.present? || clinical_case_id.present?

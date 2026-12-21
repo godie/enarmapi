@@ -47,7 +47,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
           "description" => "Description 1",
           "questions" => [
             {
-              "text" => "Q1",
+              "text" => "Q1", "key_ref" => "1",
               "answers" => [
                 { "text" => "A1", "is_correct" => false },
                 { "text" => "A2", "is_correct" => false }
@@ -58,9 +58,10 @@ class AiControllerTest < ActionDispatch::IntegrationTest
       ],
       "standalone_questions" => [
         {
-          "text" => "Q2",
+          "text" => "Q2", "key_ref" => "2",
           "answers" => [
-            { "text" => "A3", "is_correct" => false }
+            { "text" => "A3", "is_correct" => false },
+            { "text" => "A4", "is_correct" => false }
           ]
         }
       ]
@@ -73,7 +74,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_difference "Exam.count", 1 do
       assert_difference "ClinicalCase.count", 1 do
         assert_difference "Question.count", 2 do
-          assert_difference "Answer.count", 3 do
+          assert_difference "Answer.count", 4 do
             assert_difference "ExamQuestion.count", 2 do
               post "/ai/bulk_create_exam",
                 params: { file: file, category_id: category.id },
@@ -88,6 +89,176 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     json_response = JSON.parse(@response.body)
     assert_equal "Mocked Exam", json_response["name"]
     assert_equal 2, json_response["exam_questions"].length
+    assert_equal 2, json_response.dig("warnings", "needs_review_questions")
+    assert_not Exam.find_by!(name: "Mocked Exam").active
+  end
+
+  # Un PDF sin clave + respuesta del modelo que inventa tabla Y marcas:
+  # la salida de la IA nunca puede fijar is_correct.
+  test "an invented key and marks are never trusted" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Fabricated Synthetic Exam",
+      "answer_key_text" => "1. B",
+      "standalone_questions" => [
+        {
+          "text" => "Q-fabricated", "key_ref" => "1", "key_status" => "found",
+          "answers" => [ { "text" => "A", "is_correct" => false },
+                         { "text" => "B", "is_correct" => true } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    question = Question.find_by!(text: "Q-fabricated")
+    assert question.needs_review
+    assert_empty question.answers.where(is_correct: true)
+    assert_not Exam.find_by!(name: "Fabricated Synthetic Exam").active
+  end
+
+  test "an exam with questions needing key review cannot be started or answered" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Pending Synthetic Exam",
+      "answer_key_text" => "",
+      "standalone_questions" => [
+        {
+          "text" => "Q-no-key", "key_ref" => "1", "key_status" => "found",
+          "answers" => [ { "text" => "A", "is_correct" => true },
+                         { "text" => "B", "is_correct" => false } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    exam = Exam.find_by!(name: "Pending Synthetic Exam")
+    assert_not exam.active
+    question = exam.questions.first
+    assert question.needs_review
+
+    player = users(:player_one)
+    assert_no_difference "UserExam.count" do
+      post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+
+    # La practica tampoco califica preguntas sin clave confirmada.
+    assert_no_difference "UserAnswer.count" do
+      post "/user_answers", params: { user_answers: [ { question_id: question.id,
+                                                        answer_id: question.answers.first.id } ] },
+           headers: player_auth_headers(player), as: :json
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "an empty exam is rejected" do
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(
+      { "exam_name" => "Empty", "answer_key_text" => "", "standalone_questions" => [] }
+    )
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    assert_no_difference "Exam.count" do
+      post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "a single-option question is rejected" do
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(
+      { "exam_name" => "Bad", "standalone_questions" => [
+        { "text" => "Q", "key_ref" => "1", "answers" => [ { "text" => "A", "is_correct" => false } ] }
+      ] }
+    )
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    assert_no_difference "Exam.count" do
+      post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "a question without key_ref is rejected" do
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(
+      { "exam_name" => "Bad", "standalone_questions" => [
+        { "text" => "Q", "answers" => [ { "text" => "A", "is_correct" => false },
+                                        { "text" => "B", "is_correct" => false } ] }
+      ] }
+    )
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    assert_no_difference "Exam.count" do
+      post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "duplicate key_ref is rejected" do
+    q = ->(ref) { { "text" => "Q#{ref}", "key_ref" => ref,
+                    "answers" => [ { "text" => "A", "is_correct" => false },
+                                   { "text" => "B", "is_correct" => false } ] } }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(
+      { "exam_name" => "Dup", "standalone_questions" => [ q.call("1"), q.call("1") ] }
+    )
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    assert_no_difference "Exam.count" do
+      post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "provider failure text never reaches logs or the response" do
+    marker = "SENSITIVE-SYNTHETIC-MARKER-7B2"
+    category = categories(:one)
+    GenerativeAiService.stubs(:parse_pdf_to_exam).raises(StandardError, "provider said: #{marker}")
+    logged = []
+    Rails.logger.stubs(:error).with { |message| logged << message.to_s; true }
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+
+    assert_response :unprocessable_entity
+    refute_includes @response.body, marker
+    refute_includes logged.join, marker
+  end
+
+  test "provider exception inside the service logs only a fixed label" do
+    marker = "SENSITIVE-SYNTHETIC-MARKER-4C9"
+    fake_client = Object.new
+    fake_client.define_singleton_method(:generate_content) do |_args|
+      raise StandardError, "provider said: #{marker}"
+    end
+    GenerativeAiService.stubs(:client).returns(fake_client)
+    logged = []
+    Rails.logger.stubs(:error).with { |message| logged << message.to_s; true }
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+
+    assert_response :unprocessable_entity
+    refute_includes @response.body, marker
+    assert_includes logged.join, "PDF parse failed"
+    refute_includes logged.join, marker
+  end
+
+  test "returns 503 if the service loses configuration during parsing" do
+    GenerativeAiService.stubs(:configured?).returns(true)
+    GenerativeAiService.stubs(:parse_pdf_to_exam).raises(GenerativeAiService::NotConfigured,
+                                                         GenerativeAiService::MESSAGE)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+
+    assert_response :service_unavailable
+    assert_equal false, JSON.parse(@response.body)["available"]
   end
 
   test "returns 503 when the AI service is not configured" do
