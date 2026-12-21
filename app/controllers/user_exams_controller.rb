@@ -39,6 +39,11 @@ class UserExamsController < ApplicationController
   # POST /user_exams
   def create
     @exam = Exam.find(params[:exam_id])
+    # Nunca se califica un examen con preguntas sin clave confirmada, tampoco
+    # para el admin. Ver enarmapi#164.
+    if @exam.questions.where(needs_review: true).exists?
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
+    end
     # Un jugador no puede arrancar un examen desactivado; el admin si (pruebas).
     if !@exam.active && !@current_user.admin?
       return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
@@ -59,7 +64,15 @@ class UserExamsController < ApplicationController
       return render json: { error: "Este examen ya ha sido completado" }, status: :unprocessable_entity
     end
 
+    blocked = false
     ActiveRecord::Base.transaction do
+      # Revisar DENTRO de la transaccion: el examen pudo cambiar despues de
+      # iniciarse. Nunca se califican preguntas sin clave confirmada.
+      if @user_exam.exam.questions.where(needs_review: true).exists?
+        blocked = true
+        raise ActiveRecord::Rollback
+      end
+
       answers_params.each do |answer_param|
         exam_question = @user_exam.exam_questions.find(answer_param[:exam_question_id])
         answer = exam_question.question.answers.find(answer_param[:answer_id])
@@ -79,6 +92,10 @@ class UserExamsController < ApplicationController
         completed_at: Time.current,
         score: @user_exam.calculate_score
       )
+    end
+
+    if blocked
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
     end
 
     # Unlock achievements
