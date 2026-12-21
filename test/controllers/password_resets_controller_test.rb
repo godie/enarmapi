@@ -23,6 +23,71 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, json_response["message"].scan(/Si el correo/).size
   end
 
+  test "uses canonical default origin when APP_URL is blank on forgot password" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "   "
+
+    assert_difference("PasswordResetToken.count", 1) do
+      post "/users/password/forgot", params: { email: @user.email }
+    end
+    assert_response :success
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "returns identical 503 for registered and unregistered emails when APP_URL is invalid without issuing token or calling mailer" do
+    original_app_url = ENV["APP_URL"]
+    PasswordResetMailer.expects(:reset_password).never
+
+    [ "https://@evil.example.com", "http://enarm.test", "https://enarm.test:65536" ].each do |bad_app_url|
+      ENV["APP_URL"] = bad_app_url
+
+      assert_no_difference("PasswordResetToken.count") do
+        post "/users/password/forgot", params: { email: @user.email }
+      end
+      assert_response :service_unavailable
+      registered_body = json_response
+
+      assert_no_difference("PasswordResetToken.count") do
+        post "/users/password/forgot", params: { email: "nadie@example.com" }
+      end
+      assert_response :service_unavailable
+      unregistered_body = json_response
+
+      assert_equal({ "error" => ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR }, registered_body)
+      assert_equal registered_body, unregistered_body
+    end
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "returns 503 in production when APP_URL uses loopback HTTP on forgot password" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "http://localhost:5173"
+    Rails.stubs(:env).returns(ActiveSupport::StringInquirer.new("production"))
+    PasswordResetMailer.expects(:reset_password).never
+
+    assert_no_difference("PasswordResetToken.count") do
+      post "/users/password/forgot", params: { email: @user.email }
+    end
+    assert_response :service_unavailable
+    assert_equal ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR, json_response["error"]
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
   test "stores a digest, never the token in clear" do
     post "/users/password/forgot", params: { email: @user.email }
 

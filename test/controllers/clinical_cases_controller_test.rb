@@ -804,4 +804,92 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Revisado por admin", cc.moderation_notes
     assert_equal "Falta diagnostico diferencial", cc.rejection_reason
   end
+
+  test "player cannot set nested question needs_review flag on create" do
+    player_user = users(:user_one)
+    attrs = @valid_clinical_case_attrs.merge(
+      questions_attributes: [
+        @valid_clinical_case_attrs[:questions_attributes].first.merge(needs_review: true)
+      ]
+    )
+
+    assert_difference("ClinicalCase.count", 1) do
+      assert_difference("Question.count", 1) do
+        assert_difference("Answer.count", 2) do
+          post clinical_cases_url,
+               params: { clinical_case: attrs },
+               headers: player_auth_headers(player_user),
+               as: :json
+        end
+      end
+    end
+
+    assert_response :created
+    created_case = ClinicalCase.find(JSON.parse(response.body)["id"])
+
+    assert_equal "pending", created_case.status
+    assert_equal 1, created_case.questions.count
+    assert_not created_case.questions.first.needs_review
+  end
+
+  test "admin cannot clear nested question needs_review flag on update" do
+    cc = ClinicalCase.create!(name: "ReviewFlagUpdate", category: @category, status: :pending)
+    question = cc.questions.create!(text: "Pregunta pendiente de revision", needs_review: true)
+
+    put clinical_case_url(cc),
+        params: {
+          clinical_case: {
+            questions_attributes: [
+              { id: question.id, text: "Pregunta editada por admin", needs_review: false }
+            ]
+          }
+        },
+        headers: @auth_headers,
+        as: :json
+
+    assert_response :success
+    question.reload
+
+    assert_equal "Pregunta editada por admin", question.text
+    assert question.needs_review, "needs_review must not be cleared via clinical_cases#update"
+  end
+
+  test "player update returns forbidden with no persisted changes" do
+    player_user = users(:user_one)
+    cc = ClinicalCase.create!(
+      name: "CasoOriginalJugador",
+      category: @category,
+      status: :pending,
+      user_id: player_user.id
+    )
+    question = cc.questions.create!(text: "Pregunta original", needs_review: true)
+
+    put clinical_case_url(cc),
+        params: {
+          clinical_case: {
+            name: "CasoEditadoPorJugador",
+            status: "published",
+            moderation_notes: "Aprobado sin permiso",
+            rejection_reason: "Motivo no autorizado",
+            questions_attributes: [
+              { id: question.id, text: "Pregunta alterada", needs_review: false }
+            ]
+          }
+        },
+        headers: player_auth_headers(player_user),
+        as: :json
+
+    assert_response :forbidden
+    assert_equal "Acceso restringido a administradores", JSON.parse(response.body)["error"]
+
+    cc.reload
+    question.reload
+
+    assert_equal "CasoOriginalJugador", cc.name
+    assert_equal "pending", cc.status
+    assert_nil cc.moderation_notes
+    assert_nil cc.rejection_reason
+    assert_equal "Pregunta original", question.text
+    assert question.needs_review
+  end
 end

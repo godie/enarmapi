@@ -82,6 +82,10 @@ class Question < ApplicationRecord
     category || clinical_case&.category
   end
 
+  def published_for_practice?
+    clinical_case.nil? || clinical_case.published?
+  end
+
   private
 
   def invalidate_published_exams_without_key

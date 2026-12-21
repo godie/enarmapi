@@ -57,19 +57,25 @@ module Achievements
 
       return false if distinct_exams_taken_count < min_exams_in_category
 
-      correct_answers_in_category = @user.user_answers
-                                           .joins(question: { clinical_case: :category })
-                                           .where(categories: { id: category_id }, is_correct: true)
-                                           .count
+      category_question_ids = Question.by_category(category_id).select(:id)
+      ranked_attempts = @user.user_answers
+                             .where(question_id: category_question_ids)
+                             .select(
+                               :is_correct,
+                               "ROW_NUMBER() OVER (PARTITION BY user_answers.question_id ORDER BY user_answers.created_at DESC, user_answers.id DESC) AS attempt_rank"
+                             )
 
-      total_answers_in_category = @user.user_answers
-                                         .joins(question: { clinical_case: :category })
-                                         .where(categories: { id: category_id })
-                                         .count
+      total_questions_in_category, correct_questions_in_category =
+        UserAnswer.from(ranked_attempts, :ranked_user_answers)
+                  .where(ranked_user_answers: { attempt_rank: 1 })
+                  .pick(
+                    Arel.sql("COUNT(*)"),
+                    Arel.sql("COALESCE(SUM(CASE WHEN ranked_user_answers.is_correct = TRUE THEN 1 ELSE 0 END), 0)")
+                  )
 
-      return false if total_answers_in_category.zero?
+      return false if total_questions_in_category.to_i.zero?
 
-      accuracy = (correct_answers_in_category.to_f / total_answers_in_category) * 100
+      accuracy = (correct_questions_in_category.to_f / total_questions_in_category) * 100
       accuracy >= accuracy_threshold
     end
   end

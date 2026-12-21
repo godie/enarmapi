@@ -138,7 +138,7 @@ class User < ApplicationRecord
 
   def total_points
     achievement_points = achievements.sum(:points) || 0
-    correct_answer_points = user_answers.correct.count
+    correct_answer_points = user_answers.correct.distinct.count(:question_id)
     achievement_points + correct_answer_points
   end
 

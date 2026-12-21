@@ -93,7 +93,7 @@ class StripeServiceTest < ActiveSupport::TestCase
     end
   end
 
-  test "rejects malformed APP_URL values with query, fragment, credentials, path, or invalid scheme" do
+  test "rejects malformed APP_URL values with FrontendUrl::InvalidOrigin without calling Stripe" do
     original_app_url = ENV["APP_URL"]
     StripeService.stubs(:secret_key).returns("sk_test_123")
     Stripe::Checkout::Session.expects(:create).never
@@ -107,6 +107,10 @@ class StripeServiceTest < ActiveSupport::TestCase
       "https://user@enarm.test",
       "https://@enarm.test",
       "https://enarm.test/subpath",
+      "http://enarm.test",
+      "https://enarm.test:",
+      "https://enarm.test:65536",
+      "https://enarm..test",
       "ftp://enarm.test",
       "javascript:alert(1)",
       "not a url"
@@ -115,11 +119,11 @@ class StripeServiceTest < ActiveSupport::TestCase
     malformed_app_urls.each do |bad_app_url|
       ENV["APP_URL"] = bad_app_url
 
-      assert_raises(StripeService::InvalidRedirectUrl, "Expected APP_URL #{bad_app_url.inspect} to be rejected") do
+      assert_raises(FrontendUrl::InvalidOrigin, "Expected APP_URL #{bad_app_url.inspect} to be rejected") do
         StripeService.app_url
       end
 
-      assert_raises(StripeService::InvalidRedirectUrl, "Expected checkout with APP_URL #{bad_app_url.inspect} to fail") do
+      assert_raises(FrontendUrl::InvalidOrigin, "Expected checkout with APP_URL #{bad_app_url.inspect} to fail") do
         StripeService.create_checkout_session(
           user: @user,
           plan_id: "premium_monthly",
