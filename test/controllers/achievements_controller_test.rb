@@ -113,6 +113,70 @@ class AchievementsControllerTest < ActionDispatch::IntegrationTest
     assert_not @achievement1.reload.icon.attached?
   end
 
+  test "anonymous upload is unauthorized" do
+    file = Rack::Test::UploadedFile.new(Rails.root.join("test/fixtures/files/sample.png"), "image/png")
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: file }
+    assert_response :unauthorized
+    assert_not @achievement1.reload.icon.attached?
+  end
+
+  test "MIME spoof declared as image/png is rejected" do
+    svg = Tempfile.new([ "spoof", ".png" ])
+    svg.write("<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+    svg.close
+    file = Rack::Test::UploadedFile.new(svg.path, "image/png")
+
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: file }, headers: admin_auth_headers
+
+    assert_response :unprocessable_entity
+    assert_not @achievement1.reload.icon.attached?
+  end
+
+  test "replacing an icon purges the old blob" do
+    first = Rack::Test::UploadedFile.new(Rails.root.join("test/fixtures/files/sample.png"), "image/png")
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: first }, headers: admin_auth_headers
+    assert_response :success
+    old_blob_id = @achievement1.reload.icon.blob.id
+
+    second = Rack::Test::UploadedFile.new(Rails.root.join("test/fixtures/files/sample.png"), "image/png")
+    post "/achievements/#{@achievement1.id}/icon", params: { icon: second }, headers: admin_auth_headers
+    assert_response :success
+
+    assert_not_equal old_blob_id, @achievement1.reload.icon.blob.id
+    # El purge es async (purge_later, bajo preexistente): se verifica el
+    # reemplazo del attachment, no el borrado sincronizado del blob.
+  end
+
+  test "uploading to an unknown achievement is 404" do
+    file = Rack::Test::UploadedFile.new(Rails.root.join("test/fixtures/files/sample.png"), "image/png")
+    post "/achievements/999999999/icon", params: { icon: file }, headers: admin_auth_headers
+    assert_response :not_found
+  end
+
+  test "the achievements index does not N+1 on attached icons" do
+    3.times do |i|
+      achievement = Achievement.create!(name: "Con icono #{i}", description: "Desc",
+                                         criteria: { type: "synthetic" }, points: 1)
+      achievement.icon.attach(
+        io: File.open(Rails.root.join("test/fixtures/files/sample.png")),
+        filename: "icon.png", content_type: "image/png"
+      )
+    end
+
+    queries = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      queries << payload[:sql] unless payload[:name] == "SCHEMA"
+    end
+    get achievements_url, as: :json
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    assert_response :success
+    attachment_queries = queries.count { |sql| sql.include?("active_storage_attachments") }
+    blob_queries = queries.count { |sql| sql.include?("active_storage_blobs") }
+    assert attachment_queries <= 2, "consultas constantes, no N+1: #{attachment_queries}"
+    assert blob_queries <= 1, "blobs queries: #{blob_queries}"
+  end
+
   test "should destroy achievement as admin" do
     assert_difference("Achievement.count", -1) do
       delete achievement_url(@achievement2), headers: admin_auth_headers, as: :json

@@ -6,7 +6,7 @@ class AchievementsController < ApplicationController
 
   # GET /achievements
   def index
-    @achievements = Achievement.all
+    @achievements = Achievement.with_attached_icon.all
     render json: @achievements.map { |a| achievement_json(a) }
   end
 
@@ -39,7 +39,13 @@ class AchievementsController < ApplicationController
       return render json: { errors: errors }, status: :unprocessable_entity
     end
 
-    @achievement.icon.attach(file)
+    # No se persiste el Content-Type declarado por el cliente: se adjunta el
+    # tipo detectado por Marcel sobre los bytes reales. Ver enarmapi#193.
+    @achievement.icon.attach(
+      io: icon_io(file),
+      filename: File.basename(file.original_filename.to_s).gsub(/[^A-Za-z0-9._-]/, "_"),
+      content_type: detected_icon_type(file)
+    )
     if @achievement.save
       render json: achievement_json(@achievement)
     else
@@ -83,15 +89,24 @@ class AchievementsController < ApplicationController
       return [ "Icon debe ser PNG o JPG" ]
     end
 
+    errors = []
+    unless Achievement::ALLOWED_ICON_TYPES.include?(detected_icon_type(file))
+      errors << "Icon debe ser PNG o JPG"
+    end
+    errors << "Icon no debe superar 1 MB" if icon_io(file).size > Achievement::MAX_ICON_SIZE
+    errors
+  end
+
+  def icon_io(file)
     io = file.respond_to?(:tempfile) ? file.tempfile : file.to_io
     io.rewind if io.respond_to?(:rewind)
-    detected = Marcel::MimeType.for(io)
-    io.rewind if io.respond_to?(:rewind)
+    io
+  end
 
-    errors = []
-    errors << "Icon debe ser PNG o JPG" unless Achievement::ALLOWED_ICON_TYPES.include?(detected)
-    size = file.respond_to?(:size) ? file.size : io.size
-    errors << "Icon no debe superar 1 MB" if size > Achievement::MAX_ICON_SIZE
-    errors
+  def detected_icon_type(file)
+    io = icon_io(file)
+    type = Marcel::MimeType.for(io)
+    io.rewind if io.respond_to?(:rewind)
+    type
   end
 end
