@@ -175,6 +175,18 @@ class ExamTest < ActiveSupport::TestCase
     assert_equal 0, exam.total_points
   end
 
+  test "removing the last question from an active exam is blocked" do
+    exam = Exam.create!(name: "Activo con pregunta", category: categories(:one), active: false)
+    exam_question = exam.exam_questions.create!(question: questions(:one), position: 1)
+    assert exam.update(active: true)
+
+    assert_not exam.update(exam_questions_attributes: [
+      { id: exam_question.id, _destroy: "1" }
+    ]), "no debe quedar activo y sin preguntas"
+    assert exam.reload.active
+    assert_equal 1, exam.exam_questions.count
+  end
+
   test "an exam cannot be activated without questions" do
     exam = Exam.create!(name: "Examen vacio", category: categories(:one), active: false)
     assert_not exam.active
