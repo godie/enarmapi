@@ -35,6 +35,9 @@ class RedirectsControllerTest < ActionDispatch::IntegrationTest
       "ftp://evil.example.com",
       "//evil.example.com",
       "https://user:pass@evil.example.com",
+      "https://@evil.example.com",
+      "https://evil.example.com?",
+      "https://evil.example.com#frag",
       "https://evil.example.com/extra?foo=bar"
     ]
 

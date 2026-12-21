@@ -1,5 +1,4 @@
 require "stripe"
-require "uri"
 
 # Integracion con Stripe. La cuenta es de Mexico: las tarjetas mexicanas
 # (Visa/Mastercard/Amex) se cobran en MXN, ver https://stripe.com/mx/pricing
@@ -8,7 +7,7 @@ class StripeService
   class UnknownPlan < StandardError; end
   class InvalidRedirectUrl < StandardError; end
 
-  DEFAULT_APP_URL = "https://enarm.godieboy.com".freeze
+  DEFAULT_APP_URL = FrontendUrl::DEFAULT_ORIGIN
 
   # Precios del servidor: el cliente nunca manda el monto.
   PLANS = {
@@ -32,16 +31,12 @@ class StripeService
       ENV["STRIPE_WEBHOOK_SECRET"].presence
     end
 
-    # Origen base del frontend (http(s)://host[:puerto], sin ruta, query,
-    # fragmento ni credenciales). Se eliminan barras finales; si falta o esta
-    # en blanco se usa DEFAULT_APP_URL.
+    # Origen base del frontend validado por FrontendUrl.origin! (http(s)://host[:puerto],
+    # sin ruta, query, fragmento ni credenciales). Si falta o está en blanco usa DEFAULT_APP_URL.
     def app_url
-      candidate = (ENV["APP_URL"].presence || DEFAULT_APP_URL).strip.sub(%r{/+\z}, "")
-      unless parse_origin_uri(candidate)
-        raise InvalidRedirectUrl, "APP_URL inválida: debe ser un origen http(s) sin ruta, query, fragmento ni credenciales"
-      end
-
-      candidate
+      FrontendUrl.origin!
+    rescue FrontendUrl::InvalidOrigin => e
+      raise InvalidRedirectUrl, e.message
     end
 
     def configured?
@@ -104,40 +99,11 @@ class StripeService
     end
 
     def validate_redirect_url!(url)
-      raise InvalidRedirectUrl, "URL de redirección inválida" unless url.is_a?(String) && url.present? && url == url.strip
-
-      allowed_origin = parse_origin_uri(app_url)
-      parsed = parse_http_uri(url)
-
-      unless allowed_origin && parsed && same_origin?(parsed, allowed_origin) && parsed.userinfo.blank?
+      unless FrontendUrl.same_origin_url?(url, app_url)
         raise InvalidRedirectUrl, "URL de redirección inválida"
       end
 
       url
-    end
-
-    def parse_origin_uri(value)
-      return nil unless value.is_a?(String) && value.present? && !value.include?("@")
-
-      uri = parse_http_uri(value)
-      return nil unless uri && uri.userinfo.nil? && uri.path.empty? && uri.query.nil? && uri.fragment.nil?
-
-      uri
-    end
-
-    def parse_http_uri(value)
-      uri = URI.parse(value.to_s)
-      return nil unless uri.is_a?(URI::HTTP) && uri.host.present?
-
-      uri
-    rescue URI::InvalidURIError
-      nil
-    end
-
-    def same_origin?(uri, allowed)
-      uri.scheme == allowed.scheme &&
-        uri.host.casecmp?(allowed.host) &&
-        uri.port == allowed.port
     end
   end
 end
