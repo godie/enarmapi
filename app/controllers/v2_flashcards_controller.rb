@@ -4,7 +4,7 @@ class V2FlashcardsController < ApplicationController
   def create
     flashcard = Flashcard.new(flashcard_params)
     flashcard.user = Current.user
-    flashcard.status = "published" # Assuming user created ones are published immediately
+    flashcard.status = Current.user.admin? ? "published" : "waiting_approval"
 
     if flashcard.save
       # Automatically add to user's cards
