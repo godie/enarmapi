@@ -90,6 +90,61 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, json_response["exam_questions"].length
   end
 
+  test "bulk create exam marks key answers correct and flags questions without a key" do
+    category = categories(:one)
+    fake_parsed_data = {
+      "exam_name" => "Synthetic Exam",
+      "clinical_cases" => [
+        {
+          "name" => "Synthetic Case", "description" => "Synthetic description",
+          "questions" => [
+            {
+              "text" => "Q-found", "key_status" => "found",
+              "answers" => [
+                { "text" => "A", "is_correct" => false },
+                { "text" => "B", "is_correct" => true },
+                { "text" => "C", "is_correct" => false }
+              ]
+            },
+            {
+              "text" => "Q-ambiguous", "key_status" => "ambiguous",
+              "answers" => [ { "text" => "A", "is_correct" => true } ]
+            }
+          ]
+        }
+      ],
+      "standalone_questions" => [
+        {
+          "text" => "Q-missing", "key_status" => "missing",
+          "answers" => [ { "text" => "A", "is_correct" => true } ]
+        },
+        {
+          "text" => "Q-inconsistent", "key_status" => "found",
+          "answers" => [ { "text" => "A", "is_correct" => false } ]
+        }
+      ]
+    }
+    GenerativeAiService.stubs(:parse_pdf_to_exam).returns(fake_parsed_data)
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+
+    post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
+    assert_response :created
+
+    questions = Question.where(text: [ "Q-found", "Q-ambiguous", "Q-missing", "Q-inconsistent" ])
+    assert_equal 4, questions.count
+
+    found = questions.find_by!(text: "Q-found")
+    assert_not found.needs_review
+    assert_equal [ "B" ], found.answers.where(is_correct: true).pluck(:text)
+
+    questions.where.not(id: found.id).each do |q|
+      assert q.needs_review, "#{q.text} debe quedar pendiente de revision"
+      assert_empty q.answers.where(is_correct: true), "#{q.text} no debe adivinar respuesta"
+    end
+
+    assert_equal 3, JSON.parse(@response.body).dig("warnings", "needs_review_questions")
+  end
+
   test "returns 503 when the AI service is not configured" do
     GenerativeAiService.stubs(:configured?).returns(false)
 

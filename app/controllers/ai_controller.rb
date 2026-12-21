@@ -26,6 +26,7 @@ class AiController < ApplicationController
         end
 
         parsed_data = GenerativeAiService.parse_pdf_to_exam(file)
+        @needs_review_count = 0
 
         ActiveRecord::Base.transaction do
             @exam = Exam.create!(
@@ -42,16 +43,9 @@ class AiController < ApplicationController
                     )
 
                     cc_data["questions"].each do |q_data|
-                        question = clinical_case.questions.create!(
-                            text: q_data["text"]
+                        question = create_question_with_answers(
+                            clinical_case.questions, { text: q_data["text"] }, q_data
                         )
-
-                        q_data["answers"].each do |a_data|
-                            question.answers.create!(
-                                text: a_data["text"],
-                                is_correct: false
-                            )
-                        end
 
                         @exam.exam_questions.create!(
                             question: question,
@@ -63,17 +57,9 @@ class AiController < ApplicationController
 
             if parsed_data["standalone_questions"]
                 parsed_data["standalone_questions"].each do |q_data|
-                    question = Question.create!(
-                        text: q_data["text"],
-                        category_id: category_id
+                    question = create_question_with_answers(
+                        Question, { text: q_data["text"], category_id: category_id }, q_data
                     )
-
-                    q_data["answers"].each do |a_data|
-                        question.answers.create!(
-                            text: a_data["text"],
-                            is_correct: false
-                        )
-                    end
 
                     @exam.exam_questions.create!(
                         question: question,
@@ -91,7 +77,7 @@ class AiController < ApplicationController
                     }
                 }
             }
-        }), status: :created
+        }).merge("warnings" => { "needs_review_questions" => @needs_review_count }), status: :created
     rescue GenerativeAiService::NotConfigured => e
         render json: { error: e.message, available: false }, status: :service_unavailable
     rescue => e
@@ -100,12 +86,28 @@ class AiController < ApplicationController
 
     private
 
+    # Un solo punto de persistencia para los dos tipos de pregunta: el resolver
+    # decide la clave y nunca se adivina. Ver enarmapi#164.
+    def create_question_with_answers(scope, attributes, q_data)
+        result = AnswerKeyResolver.resolve(q_data)
+        question = scope.create!(**attributes, needs_review: result[:status] == :needs_review)
+
+        Array(q_data["answers"]).each_with_index do |a_data, index|
+            question.answers.create!(
+                text: a_data["text"],
+                is_correct: result[:correct_indices].include?(index)
+            )
+        end
+
+        @needs_review_count += 1 if result[:status] == :needs_review
+        question
+    end
+
     # Sin GOOGLE_API_KEY la IA no esta disponible. Se responde 503 con un
     # mensaje generico en vez de un error interno.
     def ensure_ai_available
-        return if GenerativeAiService.configured?
-
-        Rails.logger.info("AI endpoint #{action_name}: servicio no configurado")
-        render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
+        unless GenerativeAiService.configured?
+            render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
+        end
     end
 end
