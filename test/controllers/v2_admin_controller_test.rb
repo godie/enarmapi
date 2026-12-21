@@ -1,6 +1,8 @@
 require "test_helper"
 
 class V2AdminControllerTest < ActionDispatch::IntegrationTest
+  fixtures :categories
+
   setup do
     @admin = User.create!(email: "admin-v2@example.com", password: "password123", username: "adminv2", role: :admin)
     @player = User.create!(email: "player-v2@example.com", password: "password123", username: "playerv2")
@@ -162,5 +164,121 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal 55, fronts.size
     assert_equal "Pending 1", fronts.first
     assert_equal "Pending 55", fronts.last
+  end
+
+  def publishable_contribution(name: "Contribucion")
+    record = ClinicalCase.create!(name: name, description: "Descripcion",
+                                  category: categories(:one), status: :pending)
+    question = Question.create!(text: "Pregunta", clinical_case: record, needs_review: false)
+    question.answers.create!(text: "Opcion correcta", is_correct: true)
+    3.times { |i| question.answers.create!(text: "Opcion #{i}", is_correct: false) }
+    record
+  end
+
+  test "admin approves a pending contribution" do
+    contribution = publishable_contribution
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
+
+    assert_response :success
+    assert_equal "published", contribution.reload.status
+  end
+
+  test "admin rejects a pending contribution with a reason" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/reject",
+         params: { rejection_reason: "Contenido duplicado" }, headers: @admin_headers, as: :json
+
+    assert_response :success
+    assert_equal "rejected", contribution.reload.status
+    assert_equal "Contenido duplicado", contribution.rejection_reason
+  end
+
+  test "rejecting without a reason is rejected" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "pending", contribution.reload.status
+  end
+
+  test "an already moderated contribution cannot be moderated again" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :published)
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
+    assert_response :not_found
+    assert_not_includes response.body, "Contribucion"
+
+    post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
+    assert_response :not_found
+  end
+
+  test "players and anonymous users cannot moderate contributions" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    [ "approve", "reject" ].each do |action|
+      post "/v2/admin/contributions/#{contribution.id}/#{action}", headers: @player_headers, as: :json
+      assert_response :forbidden, "#{action} con jugador"
+
+      post "/v2/admin/contributions/#{contribution.id}/#{action}", as: :json
+      assert_response :unauthorized, "#{action} anonimo"
+    end
+
+    assert_equal "pending", contribution.reload.status
+  end
+
+  test "a contribution without a confirmed key cannot be published" do
+    no_questions = ClinicalCase.create!(name: "Sin preguntas", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+    post "/v2/admin/contributions/#{no_questions.id}/approve", headers: @admin_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_equal "pending", no_questions.reload.status
+
+    pending = ClinicalCase.create!(name: "Pendiente", description: "Descripcion",
+                                   category: categories(:one), status: :pending)
+    question = Question.create!(text: "Pregunta", clinical_case: pending, needs_review: true)
+    question.answers.create!(text: "Opcion", is_correct: true)
+    post "/v2/admin/contributions/#{pending.id}/approve", headers: @admin_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_equal "pending", pending.reload.status
+
+    [ 0, 2 ].each do |correct_count|
+      record = ClinicalCase.create!(name: "Claves #{correct_count}", description: "Descripcion",
+                                    category: categories(:one), status: :pending)
+      q = Question.create!(text: "Pregunta", clinical_case: record, needs_review: false)
+      4.times { |i| q.answers.create!(text: "Opcion #{i}", is_correct: i < correct_count) }
+      post "/v2/admin/contributions/#{record.id}/approve", headers: @admin_headers, as: :json
+      assert_response :unprocessable_entity, "con #{correct_count} correctas"
+      assert_equal "pending", record.reload.status
+    end
+  end
+
+  test "a blank rejection reason is rejected" do
+    contribution = ClinicalCase.create!(name: "Contribucion", description: "Descripcion",
+                                        category: categories(:one), status: :pending)
+
+    post "/v2/admin/contributions/#{contribution.id}/reject",
+         params: { rejection_reason: "   " }, headers: @admin_headers, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "pending", contribution.reload.status
+  end
+
+  test "double moderation returns 404 on the second request" do
+    contribution = publishable_contribution
+
+    post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
+    assert_response :success
+
+    post "/v2/admin/contributions/#{contribution.id}/reject",
+         params: { rejection_reason: "Duplicada" }, headers: @admin_headers, as: :json
+    assert_response :not_found
+    assert_equal "published", contribution.reload.status
   end
 end
