@@ -88,6 +88,38 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_not response_json.key?("token"), "Response must not leak a token for an existing email"
   end
 
+  test "should return conflict for case-insensitive duplicate email when password is valid" do
+    assert_no_difference("User.count") do
+      post users_url,
+           params: { user: @valid_user_attrs.merge(email: "  #{users(:user_one).email.upcase}  ") },
+           as: :json
+    end
+
+    assert_response :conflict
+    response_json = JSON.parse(response.body)
+    assert_not response_json.key?("token"), "Response must not leak a token for an existing email"
+  end
+
+  test "POST /users and POST /players return 422 for invalid passwords even when email is already registered" do
+    existing_email = users(:user_one).email
+    invalid_payloads = [
+      { email: existing_email, name: "Probe" },
+      { email: existing_email.upcase, name: "Probe", password: "", password_confirmation: "" },
+      { email: existing_email, name: "Probe", password: "   ", password_confirmation: "   " },
+      { email: existing_email, name: "Probe", password: 123456, password_confirmation: 123456 },
+      { email: existing_email, name: "Probe", password: "abc\0def", password_confirmation: "abc\0def" }
+    ]
+
+    [ users_url, players_url ].each do |endpoint|
+      invalid_payloads.each do |payload|
+        assert_no_difference("User.count") do
+          post endpoint, params: { user: payload }, as: :json
+        end
+        assert_response :unprocessable_entity
+      end
+    end
+  end
+
   test "should not create user with social provider ids" do
     attrs = @valid_user_attrs.merge(
       facebook_id: "fb_should_be_ignored",
