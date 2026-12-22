@@ -57,7 +57,8 @@ class SpecialistsControllerTest < ActionDispatch::IntegrationTest
     get specialist_url(999999), headers: @player_headers, as: :json
     assert_response :not_found
     json = JSON.parse(response.body)
-    assert_equal "Specialist not found", json["error"]
+    assert_equal "record_not_found", json["error_code"]
+    assert_equal "No se encontró el especialista solicitado.", json["error"]
   end
 
   # --- Lista blanca: la respuesta se limita a los campos publicos ---

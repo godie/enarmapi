@@ -41,6 +41,6 @@ class FlashcardsController < ApplicationController
   def set_flashcard
     @flashcard = Flashcard.visible_to(@current_user).find(params[:id])
   rescue ActiveRecord::RecordNotFound
-    render json: { error: "Flashcard not found" }, status: :not_found
+    render json: { error: "No se encontró la flashcard solicitada.", error_code: "record_not_found" }, status: :not_found
   end
 end

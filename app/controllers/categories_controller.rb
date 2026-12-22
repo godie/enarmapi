@@ -44,7 +44,7 @@ class CategoriesController < ApplicationController
   # cascada arrastraria casos clinicos, preguntas, examenes y flashcards.
   def destroy
     if category_in_use?
-      return render json: { error: "La especialidad tiene contenido asociado; no se puede eliminar" }, status: :conflict
+      return render json: { error: "La especialidad tiene contenido asociado; no se puede eliminar", error_code: "category_in_use" }, status: :conflict
     end
 
     @category.destroy
@@ -59,17 +59,19 @@ class CategoriesController < ApplicationController
   # seria un 500 al llegar a authenticate.
   def verify_current_password!
     password = current_password_param
-    return render json: { error: "Se requiere current_password" }, status: :unauthorized if password.blank?
+    if password.blank?
+      return render json: { error: "Debes confirmar tu contraseña actual.", error_code: "current_password_required" }, status: :unauthorized
+    end
 
     # Solo se acepta una cadena: un hash/array (p.ej. current_password[x]=y)
     # seria un 500 al llegar a authenticate.
     unless password.is_a?(String)
-      return render json: { error: "current_password invalida" }, status: :bad_request
+      return render json: { error: "La contraseña actual no tiene un formato válido.", error_code: "current_password_invalid" }, status: :bad_request
     end
 
     return if @current_user&.authenticate(password)
 
-    render json: { error: "current_password incorrecta" }, status: :forbidden
+    render json: { error: "La contraseña actual es incorrecta.", error_code: "current_password_incorrect" }, status: :forbidden
   end
 
   # Acepta la contrasena en el body top-level o dentro de `category`. Se lee

@@ -28,7 +28,7 @@ class ExamsController < ApplicationController
 
   # GET /exams/1
   def show
-    return render json: { error: "Exam not found" }, status: :not_found if !@current_user.admin? && !@exam.active
+    return render json: { error: "No se encontró el examen solicitado.", error_code: "record_not_found" }, status: :not_found if !@current_user.admin? && !@exam.active
 
     render json: @exam, include: { exam_questions: { include: :question } }
   end
@@ -168,7 +168,7 @@ class ExamsController < ApplicationController
   def set_exam
     @exam = Exam.find(params[:id])
   rescue ActiveRecord::RecordNotFound
-    render json: { error: "Exam not found" }, status: :not_found
+    render json: { error: "No se encontró el examen solicitado.", error_code: "record_not_found" }, status: :not_found
   end
 
   def exam_params
