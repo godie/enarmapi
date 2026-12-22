@@ -830,8 +830,6 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Falta caso clinico", row["rejection_reason"]
   end
 
-  private
-
   test "a password user with unverified email recovers via password reset and then links OAuth" do
     user = User.create!(username: "recover217", email: "recover217@example.com",
                         password: "password123", password_confirmation: "password123")
@@ -859,8 +857,61 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     body = JSON.parse(response.body)
     assert body["token"].present?
     assert_equal "google-recover-217", user.reload.google_id
-    assert user.authenticate("nuevaclave123"), "la contrasena original conserva su validez"
+    assert user.authenticate("nuevaclave123"), "la contrasena restablecida sigue vigente tras la vinculacion"
   end
+
+  test "registration checks the 72-byte bcrypt limit before hashing (UTF-8 boundary)" do
+    exact = "あ" * 24
+    assert_equal 72, exact.bytesize
+    assert_difference("User.count", 1) do
+      post users_url,
+           params: { user: { email: "bytes72@example.com", name: "Test",
+                             password: exact, password_confirmation: exact } },
+           as: :json
+    end
+    assert_response :created
+    assert User.find_by!(email: "bytes72@example.com").authenticate(exact)
+
+    too_long = "あ" * 25
+    assert_operator too_long.bytesize, :>, 72
+    assert_no_difference("User.count") do
+      post users_url,
+           params: { user: { email: "bytes75@example.com", name: "Test",
+                             password: too_long, password_confirmation: too_long } },
+           as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_nil User.find_by(email: "bytes75@example.com")
+  end
+
+  test "OAuth signup without a password still works and legacy linked users are unaffected" do
+    stub_google_verification("google-new-226", email: "oauth-new-226@example.com", email_verified: true)
+    assert_difference("User.count", 1) do
+      post google_login_users_url, params: { google_id_token: "synthetic" }, as: :json
+    end
+    assert_response :created
+    created = User.find_by!(email: "oauth-new-226@example.com")
+    assert_equal "google-new-226", created.google_id
+    assert created.password_digest.present?
+  end
+
+  test "a legacy user linked to a provider can sign in and update non-password fields" do
+    legacy = users(:player_one)
+    legacy.update!(google_id: "google-legacy-226", email_verified_at: Time.current)
+    assert_nil legacy.password_digest
+
+    stub_google_verification("google-legacy-226", email: legacy.email, email_verified: true)
+    post google_login_users_url, params: { google_id_token: "synthetic" }, as: :json
+    assert_response :success
+
+    patch user_url(legacy), params: { user: { name: "Nombre actualizado" } },
+          headers: player_auth_headers(legacy), as: :json
+    assert_response :success
+    assert_equal "Nombre actualizado", legacy.reload.name
+    assert_nil legacy.password_digest
+  end
+
+  private
 
   def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook", email_verified: true)
     service = mock("facebook_service")
