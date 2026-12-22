@@ -77,9 +77,16 @@ class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
       { current_password: "password123", password: "clave_dos_#{@suffix}", password_confirmation: "clave_dos_#{@suffix}" }
     ], method: :post)
 
-    assert_equal [ 200, 403 ].sort, results.map(&:first).sort,
+    statuses = results.map(&:first)
+    assert_equal 1, statuses.count(200),
                  "solo un cambio debe ganar: #{results.inspect}"
+    # El perdedor falla con 403 (contrasena actual ya cambio dentro de with_lock)
+    # o con 401 (JWT revocado por incremento de token_version si autentico despues del commit).
+    loser_status = (statuses - [ 200 ]).first
+    assert_includes [ 401, 403 ], loser_status,
+                    "el segundo cambio debe ser rechazado con 401 o 403: #{results.inspect}"
     @user.reload
+    assert_equal 1, @user.token_version, "token_version debe incrementarse exactamente una vez"
     assert_not @user.authenticate("password123"), "la contrasena vieja debe dejar de servir"
     assert !!@user.authenticate("clave_uno_#{@suffix}") ^ !!@user.authenticate("clave_dos_#{@suffix}"),
            "solo una clave debe estar activa"
