@@ -13,13 +13,19 @@ class PasswordResetsController < ApplicationController
   # reutiliza PasswordResetToken.digest (SHA256), nunca texto plano.
   rate_limit to: 10, within: 15.minutes, only: :update, name: "reset_token",
     store: RATE_LIMIT_STORE_PROXY,
-    by: -> { PasswordResetToken.digest(request.request_parameters["token"].to_s) },
+    by: -> {
+      raw = request.request_parameters["token"]
+      raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
+    },
     with: RATE_LIMIT_RESPONSE
   rate_limit to: 60, within: 15.minutes, only: :update, name: "reset_ip",
     store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
   rate_limit to: 20, within: 15.minutes, only: :validate, name: "validate_token",
     store: RATE_LIMIT_STORE_PROXY,
-    by: -> { PasswordResetToken.digest(request.request_parameters["token"].to_s) },
+    by: -> {
+      raw = request.request_parameters["token"]
+      raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
+    },
     with: RATE_LIMIT_RESPONSE
 
   # El flujo de reset es el unico endpoint sin auth: el usuario todavia no

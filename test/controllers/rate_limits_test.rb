@@ -108,6 +108,41 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
     assert cache_keys.none? { |k| k.include?("junk-") }, "query junk no debe rotar buckets"
   end
 
+  test "social limiter handles nested user params and falls back to per-IP when no token" do
+    5.times do |i|
+      post "/players/google_login", params: { user: { google_id_token: "nested-google-#{i}" } },
+           headers: { "REMOTE_ADDR" => "203.0.113.70" }, as: :json
+      assert_response :unauthorized
+    end
+    # Top-level tokens deben usar su propio bucket, no el de ''.
+    post "/players/google_login", params: { google_id_token: "top-level-google" },
+         headers: { "REMOTE_ADDR" => "203.0.113.70" }, as: :json
+    assert_response :unauthorized
+
+    # Sin token, cada IP tiene su propia clave.
+    post "/players/google_login", params: {}, headers: { "REMOTE_ADDR" => "203.0.113.71" }, as: :json
+    assert_response :bad_request
+    post "/players/google_login", params: {}, headers: { "REMOTE_ADDR" => "203.0.113.72" }, as: :json
+    assert_response :bad_request
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.71") }
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.72") }
+  end
+
+  test "reset and validate treat non-string body tokens as blank (per-IP fallback)" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    post "/users/password/reset/validate", params: { token: raw_token },
+         headers: { "REMOTE_ADDR" => "203.0.113.80" }, as: :json
+    assert_response :success
+
+    3.times do
+      post "/users/password/reset/validate", params: { token: [ raw_token ] },
+           headers: { "REMOTE_ADDR" => "203.0.113.81" }, as: :json
+      assert_response :success
+      assert_equal false, JSON.parse(response.body)["valid"]
+    end
+    assert cache_keys.none? { |k| k.include?("tok:") && k.include?("81") }
+  end
+
   test "the change password limiter is keyed by authenticated user, not IP" do
     5.times do
       post "/users/me/password",

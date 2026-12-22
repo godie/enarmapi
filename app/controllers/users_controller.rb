@@ -17,7 +17,13 @@ class UsersController < ApplicationController
   # para no bloquear a usuarios distintos detras de un NAT compartido.
   rate_limit to: 10, within: 1.minute, only: %i[google_login facebook_login],
     name: "social_login_token", store: RATE_LIMIT_STORE_PROXY,
-    by: -> { ApplicationController.digest_identifier(params[:google_id_token] || params[:id_token] || params[:facebook_access_token] || params[:access_token]) },
+    by: -> {
+      raw = params[:google_id_token] || params[:id_token] ||
+            params[:facebook_access_token] || params[:access_token] ||
+            params.dig(:user, :google_id_token) || params.dig(:user, :id_token) ||
+            params.dig(:user, :facebook_access_token) || params.dig(:user, :access_token)
+      raw.present? ? "tok:#{ApplicationController.digest_identifier(raw)}" : "ip:#{request.remote_ip}"
+    },
     with: RATE_LIMIT_RESPONSE
   rate_limit to: 60, within: 1.minute, only: %i[google_login facebook_login],
     name: "social_login_ip", store: RATE_LIMIT_STORE_PROXY,
