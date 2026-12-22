@@ -1110,20 +1110,26 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   test "concurrent password writes advance token_version monotonically over independent connections" do
     user = User.create!(username: "concurrentver", email: "concurrentver@example.com", password: "password123")
     results = Queue.new
+    ready = Queue.new
+    go = Queue.new
     threads = [ "clave_uno_123", "clave_dos_123" ].map do |new_password|
       Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
           # Ruta sin lock previo (como admin PATCH /users/:id) con instancia
-          # independiente: el incremento es atomico en la base igualmente.
+          # independiente: ambas leen la misma version antes de escribir.
           view = User.find(user.id)
           view.password = new_password
+          ready << true
+          go.pop
           view.save!
         end
       rescue StandardError => e
         results << "#{e.class}: #{e.message}"
       end
     end
-    threads.each(&:join)
+    2.times { Timeout.timeout(10) { ready.pop } }
+    2.times { go << true }
+    threads.each { |t| Timeout.timeout(20) { t.join } }
 
     assert_equal [], Array.new(results.size) { results.pop }
     assert_equal 2, user.reload.token_version, "ambos writes deben incrementar la version"
