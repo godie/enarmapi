@@ -2,7 +2,9 @@ class Message < ApplicationRecord
   belongs_to :sender, class_name: "User"
   belongs_to :receiver, class_name: "User"
 
-  validates :content, presence: true
+  MAX_CONTENT_LENGTH = 2000
+
+  validates :content, presence: true, length: { maximum: MAX_CONTENT_LENGTH }
 
   scope :unread, -> { where(read_at: nil) }
   scope :between, ->(user1_id, user2_id) {

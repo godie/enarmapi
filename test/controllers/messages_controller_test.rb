@@ -59,4 +59,159 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     end
     assert_response :unprocessable_entity
   end
+
+  test "should allow message at maximum content length" do
+    content = "a" * Message::MAX_CONTENT_LENGTH
+    assert_difference("Message.count", 1) do
+      post messages_url,
+        params: { message: { receiver_id: @other_user.id, content: content } },
+        headers: @auth_headers,
+        as: :json
+    end
+    assert_response :created
+    json = JSON.parse(response.body)
+    assert_equal Message::MAX_CONTENT_LENGTH, json["content"].length
+  end
+
+  test "should reject oversized message content with 422" do
+    oversized_content = "a" * (Message::MAX_CONTENT_LENGTH + 1)
+    assert_no_difference("Message.count") do
+      post messages_url,
+        params: { message: { receiver_id: @other_user.id, content: oversized_content } },
+        headers: @auth_headers,
+        as: :json
+    end
+    assert_response :unprocessable_entity
+    json = JSON.parse(response.body)
+    assert json.key?("content"), "Expected validation error on content"
+  end
+
+  test "create enforces per-user rate limit and returns 429 with Retry-After" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+    other_headers = admin_auth_headers(@other_user)
+    shared_ip = { "REMOTE_ADDR" => "203.0.113.77" }
+
+    begin
+      30.times do |i|
+        post messages_url,
+          params: { message: { receiver_id: @other_user.id, content: "Message #{i}" } },
+          headers: @auth_headers.merge(shared_ip),
+          as: :json
+        assert_response :created
+      end
+
+      assert_no_difference("Message.count") do
+        post messages_url,
+          params: { message: { receiver_id: @other_user.id, content: "Rate limited" } },
+          headers: @auth_headers.merge(shared_ip),
+          as: :json
+      end
+      assert_response :too_many_requests
+      assert_equal "60", response.headers["Retry-After"]
+
+      # Another authenticated user behind the same IP is not throttled
+      assert_difference("Message.count", 1) do
+        post messages_url,
+          params: { message: { receiver_id: @user.id, content: "Other user message" } },
+          headers: other_headers.merge(shared_ip),
+          as: :json
+      end
+      assert_response :created
+
+      # Limit resets after the 1-minute window expires
+      travel 61.seconds do
+        assert_difference("Message.count", 1) do
+          post messages_url,
+            params: { message: { receiver_id: @other_user.id, content: "After window" } },
+            headers: @auth_headers.merge(shared_ip),
+            as: :json
+        end
+        assert_response :created
+      end
+    ensure
+      store.clear
+      ApplicationController.rate_limit_store = nil
+    end
+  end
+
+  test "show returns latest page by default in ascending order and paginates older messages" do
+    base_time = 2.hours.ago
+    created = 55.times.map do |i|
+      Message.create!(
+        sender: @other_user,
+        receiver: @user,
+        content: "msg-#{i + 1}",
+        created_at: base_time + i.seconds
+      )
+    end
+
+    # Default page returns the 50 most recent messages (msg-6..msg-55) in ascending order
+    get message_url(@other_user), headers: @auth_headers
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 50, json.length
+    assert_equal "msg-6", json.first["content"]
+    assert_equal "msg-55", json.last["content"]
+    assert json.all? { |m| m["read_at"].present? }, "Expected returned unread messages to be marked read"
+
+    # Older unreturned messages (msg-1..msg-5) remain unread until requested
+    older_ids = created.first(5).map(&:id)
+    assert_equal 5, Message.where(id: older_ids, read_at: nil).count
+
+    # Page 2 returns the remaining 5 older messages in ascending order and marks them read
+    get message_url(@other_user), params: { page: 2, per_page: 50 }, headers: @auth_headers
+    assert_response :success
+    page2 = JSON.parse(response.body)
+    assert_equal 5, page2.length
+    assert_equal %w[msg-1 msg-2 msg-3 msg-4 msg-5], page2.map { |m| m["content"] }
+    assert_equal 0, Message.where(id: older_ids, read_at: nil).count
+  end
+
+  test "show caps per_page at MAX_PER_PAGE and handles malformed pagination params" do
+    base_time = 3.hours.ago
+    105.times do |i|
+      Message.create!(
+        sender: @user,
+        receiver: @other_user,
+        content: "bulk-#{i + 1}",
+        created_at: base_time + i.seconds
+      )
+    end
+
+    get message_url(@other_user), params: { per_page: 500 }, headers: @auth_headers
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal ApplicationController::MAX_PER_PAGE, json.length
+    assert_equal "bulk-6", json.first["content"]
+    assert_equal "bulk-105", json.last["content"]
+
+    get message_url(@other_user), params: { page: "-3", per_page: "invalid" }, headers: @auth_headers
+    assert_response :success
+    fallback_json = JSON.parse(response.body)
+    assert_equal MessagesController::DEFAULT_PER_PAGE, fallback_json.length
+    assert_equal "bulk-56", fallback_json.first["content"]
+    assert_equal "bulk-105", fallback_json.last["content"]
+  end
+
+  test "index paginates conversation contacts and preserves contact fields" do
+    contacts = [ @other_user, users(:player_one), users(:player_two) ]
+    contacts.each do |contact|
+      Message.create!(sender: @user, receiver: contact, content: "Hi #{contact.name}")
+    end
+
+    get messages_url, params: { page: 1, per_page: 2 }, headers: @auth_headers
+    assert_response :success
+    page1 = JSON.parse(response.body)
+    assert_equal 2, page1.length
+    page1.each do |entry|
+      assert_equal %w[id name username], entry.keys.sort
+    end
+
+    get messages_url, params: { page: 2, per_page: 2 }, headers: @auth_headers
+    assert_response :success
+    page2 = JSON.parse(response.body)
+    assert_equal 1, page2.length
+    assert_empty(page1.map { |u| u["id"] } & page2.map { |u| u["id"] })
+  end
 end
