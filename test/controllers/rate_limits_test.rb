@@ -1,13 +1,14 @@
 require "test_helper"
 
-# Limites por identificador/usuario (no por IP compartida). Sin claves reales.
-# Ver enarmapi#258.
+# Limites por identificador/usuario (nunca emails ni tokens en claro en claves).
+# Sin claves reales ni llamadas de red. Ver enarmapi#258.
 class RateLimitsTest < ActionDispatch::IntegrationTest
   fixtures :users
 
   setup do
     @previous_store = ApplicationController.rate_limit_store
-    ApplicationController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+    @store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = @store
     @u1 = users(:player_one)
     @u2 = users(:user_one)
     @h1 = player_auth_headers(@u1)
@@ -16,6 +17,10 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
 
   teardown do
     ApplicationController.rate_limit_store = @previous_store
+  end
+
+  def cache_keys
+    @store.instance_variable_get(:@data).keys.map(&:to_s)
   end
 
   test "two users behind one IP are not throttled by each other on login" do
@@ -30,6 +35,18 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "login returns 429 with Retry-After after the composite limit" do
+    10.times do
+      post "/players/login", params: { email: @u1.email, password: "nope" },
+           headers: { "REMOTE_ADDR" => "203.0.113.11" }, as: :json
+      assert_response :unauthorized
+    end
+    post "/players/login", params: { email: @u1.email, password: "nope" },
+         headers: { "REMOTE_ADDR" => "203.0.113.11" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+  end
+
   test "two users behind one IP are not throttled by each other on forgot password" do
     3.times do
       post "/users/password/forgot", params: { email: @u1.email },
@@ -40,6 +57,55 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
            headers: { "REMOTE_ADDR" => "203.0.113.20" }, as: :json
       assert_response :success
     end
+  end
+
+  test "forgot password returns 429 after the per-email limit" do
+    5.times do
+      post "/users/password/forgot", params: { email: @u1.email },
+           headers: { "REMOTE_ADDR" => "203.0.113.21" }, as: :json
+      assert_response :success
+    end
+    post "/users/password/forgot", params: { email: @u1.email },
+         headers: { "REMOTE_ADDR" => "203.0.113.21" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+  end
+
+  test "social logins behind one IP do not block each other" do
+    5.times do |i|
+      post "/players/google_login", params: { google_id_token: "synthetic-google-#{i}" },
+           headers: { "REMOTE_ADDR" => "203.0.113.40" }, as: :json
+      assert_response :unauthorized
+
+      post "/players/facebook_login", params: { facebook_access_token: "synthetic-fb-#{i}" },
+           headers: { "REMOTE_ADDR" => "203.0.113.40" }, as: :json
+      assert_response :unauthorized
+    end
+  end
+
+  test "cache keys never contain plaintext emails or reset tokens" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    post "/users/password/forgot", params: { email: @u1.email },
+         headers: { "REMOTE_ADDR" => "203.0.113.50" }, as: :json
+    post "/users/password/reset/validate", params: { token: raw_token },
+         headers: { "REMOTE_ADDR" => "203.0.113.50" }, as: :json
+    post "/players/login", params: { email: @u1.email, password: "nope" },
+         headers: { "REMOTE_ADDR" => "203.0.113.50" }, as: :json
+
+    keys = cache_keys.join("\n")
+    refute_includes keys, @u1.email
+    refute_includes keys, raw_token
+  end
+
+  test "validate limiter reads the body token and ignores query variations" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    3.times do |i|
+      post "/users/password/reset/validate?token=junk-#{i}",
+           params: { token: raw_token }, headers: { "REMOTE_ADDR" => "203.0.113.60" }, as: :json
+      assert_response :success
+      assert_equal true, JSON.parse(response.body)["valid"]
+    end
+    assert cache_keys.none? { |k| k.include?("junk-") }, "query junk no debe rotar buckets"
   end
 
   test "the change password limiter is keyed by authenticated user, not IP" do
@@ -55,7 +121,6 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
          headers: @h1.merge("REMOTE_ADDR" => "203.0.113.30"), as: :json
     assert_response :too_many_requests
 
-    # Otro usuario detras de la misma IP no queda bloqueado.
     post "/users/me/password",
          params: { current_password: "wrong", password: "nuevaclave123", password_confirmation: "nuevaclave123" },
          headers: @h2.merge("REMOTE_ADDR" => "203.0.113.30"), as: :json

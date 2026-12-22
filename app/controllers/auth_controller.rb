@@ -1,9 +1,10 @@
 class AuthController < ApplicationController
-  # Identificador primero + tope por IP: evita que un NAT compartido bloquee a
-  # usuarios distintos y a la vez limita el abuso por IP.
-  rate_limit to: 10, within: 1.minute, only: :auth_user, name: "login_identifier",
+  # Clave compuesta (IP + SHA256(email)): un atacante no puede bloquear a una
+  # victima desde otra IP, y un campus/NAT no bloquea a usuarios distintos.
+  # Tope generoso por IP para contener abuso masivo.
+  rate_limit to: 10, within: 1.minute, only: :auth_user, name: "login_composite",
     store: RATE_LIMIT_STORE_PROXY,
-    by: -> { params[:email].to_s.strip.downcase.presence || request.remote_ip },
+    by: -> { "#{request.remote_ip}:#{ApplicationController.digest_identifier(params[:email].to_s.strip.downcase)}" },
     with: RATE_LIMIT_RESPONSE
   rate_limit to: 60, within: 1.minute, only: :auth_user, name: "login_ip",
     store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE

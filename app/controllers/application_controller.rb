@@ -27,12 +27,19 @@ class ApplicationController < ActionController::API
 
   # En produccion WEB_CONCURRENCY=2: Rails.cache usa memory_store por proceso,
   # por lo que los contadores de rate_limit son aproximados (no globales entre
-  # workers). Para limites exactos hay que configurar un store compartido.
+  # workers). El rate_limit de #192 (contribucion de preguntas) sobre Rails.cache
+  # comparte esta misma limitacion. Para limites exactos, store compartido.
   class_attribute :rate_limit_store, default: nil
   RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new(self)
   RATE_LIMIT_RESPONSE = -> {
+    response.set_header("Retry-After", "60")
     render json: { error: "Demasiados intentos. Intenta de nuevo más tarde." }, status: :too_many_requests
   }
+
+  # Nunca poner emails ni tokens en claro en las claves del store de cache.
+  def self.digest_identifier(value)
+    Digest::SHA256.hexdigest(value.to_s)
+  end
 
   # Orden importante: Rails busca el handler MAS RECIENTE declarado primero.
   # StandardError va primero para que los handlers especificos de abajo ganen.

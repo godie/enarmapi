@@ -6,10 +6,22 @@ class UsersController < ApplicationController
   # el limite de cambio de clave se aplica por usuario autenticado.
   rate_limit to: 5, within: 1.minute, only: :change_password, name: "change_password",
     store: RATE_LIMIT_STORE_PROXY, by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
-  rate_limit to: 10, within: 1.minute, only: %i[login google_login facebook_login],
-    name: "social_login_identifier", store: RATE_LIMIT_STORE_PROXY,
-    by: -> { params[:email].to_s.strip.downcase.presence || request.remote_ip },
+  # login: compuesto IP + SHA256(email) + tope por IP (evita DoS de cuenta y NAT).
+  rate_limit to: 10, within: 1.minute, only: :login, name: "users_login_composite",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { "#{request.remote_ip}:#{ApplicationController.digest_identifier(params[:email].to_s.strip.downcase)}" },
     with: RATE_LIMIT_RESPONSE
+  rate_limit to: 60, within: 1.minute, only: :login, name: "users_login_ip",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
+  # OAuth no recibe email: se limita por SHA256(token) y con tope generoso por IP
+  # para no bloquear a usuarios distintos detras de un NAT compartido.
+  rate_limit to: 10, within: 1.minute, only: %i[google_login facebook_login],
+    name: "social_login_token", store: RATE_LIMIT_STORE_PROXY,
+    by: -> { ApplicationController.digest_identifier(params[:google_id_token] || params[:id_token] || params[:facebook_access_token] || params[:access_token]) },
+    with: RATE_LIMIT_RESPONSE
+  rate_limit to: 60, within: 1.minute, only: %i[google_login facebook_login],
+    name: "social_login_ip", store: RATE_LIMIT_STORE_PROXY,
+    by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
   # create es publico (registro), pero si viene token de admin lo cargamos para
   # permitir :role. Un jugador o anonimo no puede auto-asignarse rol.
   before_action :set_current_user_if_present, only: :create
