@@ -108,6 +108,53 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
     assert cache_keys.none? { |k| k.include?("junk-") }, "query junk no debe rotar buckets"
   end
 
+  test "validate returns 429 with Retry-After after the per-IP limit with rotating tokens without blocking other IPs" do
+    60.times do |i|
+      post "/users/password/reset/validate",
+           params: { token: "dummy-token-#{i}" },
+           headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+      assert_response :success
+      assert_equal false, JSON.parse(response.body)["valid"]
+    end
+
+    post "/users/password/reset/validate",
+         params: { token: "dummy-token-60" },
+         headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/users/password/reset/validate",
+         params: { token: "dummy-token-other-ip" },
+         headers: { "REMOTE_ADDR" => "203.0.113.101" }, as: :json
+    assert_response :success
+    assert_equal false, JSON.parse(response.body)["valid"]
+  end
+
+  test "validate still enforces the per-token limit without blocking other tokens from the same IP" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    other_token = PasswordResetToken.issue_for(@u2)
+
+    20.times do
+      post "/users/password/reset/validate",
+           params: { token: raw_token },
+           headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+      assert_response :success
+      assert_equal true, JSON.parse(response.body)["valid"]
+    end
+
+    post "/users/password/reset/validate",
+         params: { token: raw_token },
+         headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/users/password/reset/validate",
+         params: { token: other_token },
+         headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+    assert_response :success
+    assert_equal true, JSON.parse(response.body)["valid"]
+  end
+
   test "social limiter handles nested user params and falls back to per-IP when no token" do
     5.times do |i|
       post "/players/google_login", params: { user: { google_id_token: "nested-google-#{i}" } },

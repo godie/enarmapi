@@ -27,6 +27,8 @@ class PasswordResetsController < ApplicationController
       raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
     },
     with: RATE_LIMIT_RESPONSE
+  rate_limit to: 60, within: 15.minutes, only: :validate, name: "validate_ip",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
 
   # El flujo de reset es el unico endpoint sin auth: el usuario todavia no
   # puede iniciar sesion.
