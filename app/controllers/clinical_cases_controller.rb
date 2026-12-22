@@ -213,9 +213,7 @@ class ClinicalCasesController < ApplicationController
   def image_url(clinical_case)
     return nil unless clinical_case.image.attached?
 
-    rails_blob_url(clinical_case.image, host: request.base_url)
-  rescue StandardError
-    nil
+    api_blob_url(clinical_case.image)
   end
 
   # El admin ve cualquier caso; el jugador solo los publicados o los suyos.

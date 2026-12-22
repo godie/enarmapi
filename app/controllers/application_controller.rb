@@ -124,4 +124,13 @@ class ApplicationController < ActionController::API
   rescue
     {}
   end
+
+  def api_blob_url(attachment)
+    rails_blob_url(attachment, **ApiUrl.url_options)
+  rescue ApiUrl::InvalidOrigin
+    Rails.logger.error("#{self.class}##{action_name}: Invalid API_URL configuration")
+    nil
+  rescue StandardError
+    nil
+  end
 end

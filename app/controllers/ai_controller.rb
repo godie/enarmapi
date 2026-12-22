@@ -2,6 +2,9 @@ require "base64"
 require_relative "../services/generative_ai_service"
 
 class AiController < ApplicationController
+    MAX_PDF_SIZE = GenerativeAiService::MAX_PDF_SIZE
+    ALLOWED_PDF_TYPE = GenerativeAiService::ALLOWED_PDF_TYPE
+
     before_action :authenticate_admin!
     before_action :ensure_ai_available
 
@@ -23,6 +26,10 @@ class AiController < ApplicationController
 
         if file.nil? || category_id.nil?
             return render json: { error: "Archivo y categoría son requeridos" }, status: :bad_request
+        end
+
+        if (file_error = validate_uploaded_pdf(file))
+            return render json: { error: file_error }, status: :unprocessable_entity
         end
 
         parsed_data = GenerativeAiService.parse_pdf_to_exam(file)
@@ -54,6 +61,8 @@ class AiController < ApplicationController
                 }
             }
         }).merge("warnings" => { "needs_review_questions" => questions_data.size }), status: :created
+    rescue GenerativeAiService::InvalidFile => e
+        render json: { error: e.message }, status: :unprocessable_entity
     rescue GenerativeAiService::NotConfigured => e
         render json: { error: e.message, available: false }, status: :service_unavailable
     rescue GenerativeAiService::ParseFailed
@@ -65,6 +74,27 @@ class AiController < ApplicationController
     end
 
     private
+
+    def validate_uploaded_pdf(file)
+        unless file.respond_to?(:tempfile) || file.respond_to?(:to_io)
+            return "El archivo debe ser un PDF válido"
+        end
+
+        io = file.respond_to?(:tempfile) ? file.tempfile : file.to_io
+        return "El archivo debe ser un PDF válido" unless io.respond_to?(:read)
+
+        byte_size = file.respond_to?(:size) ? file.size : (io.respond_to?(:size) ? io.size : nil)
+        return "El archivo PDF está vacío" if byte_size.nil? || byte_size <= 0
+        return "El archivo PDF no debe superar 15 MB" if byte_size > MAX_PDF_SIZE
+
+        io.rewind if io.respond_to?(:rewind)
+        detected_type = Marcel::MimeType.for(io)
+        io.rewind if io.respond_to?(:rewind)
+
+        return "El archivo debe ser un PDF válido" unless detected_type == ALLOWED_PDF_TYPE
+
+        nil
+    end
 
     # Aplana casos clinicos y preguntas sueltas, y valida el conjunto completo
     # antes de escribir nada: nada vacio, referencias unicas, >=2 opciones.

@@ -69,7 +69,7 @@ class UsersController < ApplicationController
     @user = User.new(attrs)
 
     if @user.save
-      render json: user_json(@user), status: :created
+      render json: user_json(@user, include_token: @current_user.nil?), status: :created
     else
       render json: @user.errors, status: :unprocessable_entity
     end
@@ -111,7 +111,7 @@ class UsersController < ApplicationController
     user = User.find_by("lower(email) = ?", login_value) || User.find_by("lower(username) = ?", login_value)
 
     if user&.authenticate(params[:password])
-      render json: user_json(user), status: :ok
+      render json: user_json(user, include_token: true), status: :ok
     else
       render json: { error: "Credenciales inválidas" }, status: :unauthorized
     end
@@ -351,9 +351,8 @@ class UsersController < ApplicationController
     raw
   end
 
-  def user_json(user)
-    token = JsonWebToken.encode(user_id: user.id, player_id: user.id, ver: user.token_version)
-    {
+  def user_json(user, include_token: false)
+    payload = {
       id: user.id,
       name: user.name,
       email: user.email,
@@ -362,9 +361,10 @@ class UsersController < ApplicationController
       username_changed_at: user.username_changed_at&.iso8601,
       username_changeable_at: user.username_changeable_at&.iso8601,
       role: user.role,
-      preferences: user.preferences_hash,
-      token: token
+      preferences: user.preferences_hash
     }
+    payload[:token] = JsonWebToken.encode(user_id: user.id, player_id: user.id, ver: user.token_version) if include_token
+    payload
   end
 
   # Vista publica de un usuario: nunca incluye password_digest ni los ids de
@@ -415,7 +415,7 @@ class UsersController < ApplicationController
     user = User.find_by(provider_field => provider_id)
 
     if user
-      render json: user_json(user), status: :ok
+      render json: user_json(user, include_token: true), status: :ok
       return
     end
 
@@ -440,7 +440,7 @@ class UsersController < ApplicationController
     user.password = SecureRandom.hex(10)
 
     if user.save
-      render json: user_json(user), status: :created
+      render json: user_json(user, include_token: true), status: :created
     else
       render json: user.errors, status: :unprocessable_entity
     end
@@ -477,7 +477,7 @@ class UsersController < ApplicationController
 
     case status
     when :ok
-      render json: user_json(user), status: :ok
+      render json: user_json(user, include_token: true), status: :ok
     when :unverified
       render json: {
         error: "Ya existe una cuenta con este correo sin verificar. Inicia sesión con tu contraseña o restablece tu contraseña para verificar tu correo."

@@ -1099,7 +1099,138 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     UsersController.rate_limit_store = nil
   end
 
+  # --- JWT issuance restriction tests ---
+  test "GET /users/:id and GET /players/:id omit token for admin and self" do
+    target = User.create!(username: "jwtshow", email: "jwtshow@example.com", password: "password123")
+    player_headers = player_auth_headers(target)
+
+    JsonWebToken.expects(:encode).never
+
+    [ user_url(target), player_url(target) ].each do |url|
+      [ @auth_headers, player_headers ].each do |headers|
+        get url, headers: headers, as: :json
+        assert_response :success
+        body = JSON.parse(response.body)
+        assert_equal target.id, body["id"]
+        assert_equal target.email, body["email"]
+        assert_not body.key?("token"), "GET #{url} must not mint or return a JWT"
+      end
+    end
+  end
+
+  test "PATCH /users/:id and PATCH /players/:id omit token for admin and self" do
+    target = User.create!(username: "jwtpatch", email: "jwtpatch@example.com", password: "password123")
+    player_headers = player_auth_headers(target)
+
+    JsonWebToken.expects(:encode).never
+
+    [ user_url(target), player_url(target) ].each_with_index do |url, idx|
+      patch url, params: { user: { name: "Admin Edit #{idx}" } }, headers: @auth_headers, as: :json
+      assert_response :success
+      body = JSON.parse(response.body)
+      assert_equal target.id, body["id"]
+      assert_not body.key?("token"), "Admin PATCH #{url} must not mint or return a JWT"
+
+      patch url, params: { user: { name: "Self Edit #{idx}" } }, headers: player_headers, as: :json
+      assert_response :success
+      body = JSON.parse(response.body)
+      assert_equal target.id, body["id"]
+      assert_not body.key?("token"), "Self PATCH #{url} must not mint or return a JWT"
+    end
+  end
+
+  test "admin POST /users and POST /players omit token" do
+    JsonWebToken.expects(:encode).never
+
+    [ users_url, players_url ].each_with_index do |url, idx|
+      attrs = @valid_user_attrs.merge(
+        username: "admincreated#{idx}",
+        email: "admincreated#{idx}@example.com"
+      )
+      assert_difference("User.count", 1) do
+        post url, params: { user: attrs }, headers: @auth_headers, as: :json
+      end
+      assert_response :created
+      body = JSON.parse(response.body)
+      assert_equal attrs[:email], body["email"]
+      assert_not body.key?("token"), "Admin POST #{url} must not mint or return a JWT"
+    end
+  end
+
+  test "anonymous POST /users and POST /players return a valid token" do
+    [ users_url, players_url ].each_with_index do |url, idx|
+      attrs = @valid_user_attrs.merge(
+        username: "selfreg#{idx}",
+        email: "selfreg#{idx}@example.com"
+      )
+      assert_difference("User.count", 1) do
+        post url, params: { user: attrs }, as: :json
+      end
+      assert_response :created
+      body = JSON.parse(response.body)
+      created_user = User.find_by!(email: attrs[:email])
+      assert_valid_jwt_for(created_user, body["token"])
+    end
+  end
+
+  test "POST /users/login returns a valid token" do
+    user = User.create!(username: "jwtlogin", email: "jwtlogin@example.com", password: "password123")
+
+    post login_users_url, params: { email: user.email, password: "password123" }, as: :json
+    assert_response :ok
+    body = JSON.parse(response.body)
+    assert_equal user.id, body["id"]
+    assert_valid_jwt_for(user, body["token"])
+  end
+
+  test "social logins return a valid token for new, existing, and linked verified users" do
+    # 1) New Google user
+    stub_google_verification("google_jwt_new", email: "google-jwt-new@example.com", name: "Google New")
+    post google_login_users_url, params: { google_id_token: "token_new" }, as: :json
+    assert_response :created
+    new_google_user = User.find_by!(email: "google-jwt-new@example.com")
+    assert_valid_jwt_for(new_google_user, JSON.parse(response.body)["token"])
+
+    # 2) Existing Google user
+    post google_login_users_url, params: { google_id_token: "token_existing" }, as: :json
+    assert_response :ok
+    assert_valid_jwt_for(new_google_user, JSON.parse(response.body)["token"])
+
+    # 3) Linked existing verified user via Google
+    verified_user = User.create!(
+      username: "jwtlink",
+      email: "jwtlink@example.com",
+      password: "password123",
+      email_verified_at: Time.current
+    )
+    stub_google_verification("google_jwt_link", email: verified_user.email, name: "Google Link")
+    post google_login_users_url, params: { google_id_token: "token_link" }, as: :json
+    assert_response :ok
+    assert_valid_jwt_for(verified_user, JSON.parse(response.body)["token"])
+
+    # 4) Existing Facebook user
+    fb_user = User.create!(
+      username: "jwtfb",
+      email: "jwtfb@example.com",
+      password: "password123",
+      facebook_id: "fb_jwt_existing"
+    )
+    stub_facebook_verification("fb_jwt_existing", email: fb_user.email, name: "FB Existing")
+    post facebook_login_users_url, params: { facebook_access_token: "fb_token_existing" }, as: :json
+    assert_response :ok
+    assert_valid_jwt_for(fb_user, JSON.parse(response.body)["token"])
+  end
+
   private
+
+  def assert_valid_jwt_for(user, token)
+    assert token.present?, "Expected a non-blank JWT token"
+    decoded = JsonWebToken.decode(token)
+    assert_not_nil decoded, "Expected token to decode cleanly"
+    assert_equal user.id, decoded[:user_id]
+    assert_equal user.id, decoded[:player_id]
+    assert_equal user.token_version, decoded[:ver]
+  end
 
   def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook", email_verified: true)
     service = mock("facebook_service")

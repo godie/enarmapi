@@ -22,8 +22,8 @@ class V2ImagesController < ApplicationController
       images: cases.map { |c|
         {
           id: "img#{c.id}",
-          # El host de la API es el de la propia peticion (APP_URL es el frontend).
-          url: (rails_blob_url(c.image, host: request.base_url) rescue nil),
+          # El host de la API proviene de API_URL validada (APP_URL es el frontend).
+          url: api_blob_url(c.image),
           title: c.name,
           category: c.category.name,
           tags: c.tag_list
