@@ -44,8 +44,11 @@ class User < ApplicationRecord
   validate :password_without_nul_bytes
   validate :password_not_whitespace_only
 
+  # Se verifica ANTES de super (bcrypt) para no hashear entradas invalidas:
+  # NUL bytes o mas de 72 bytes en UTF-8. Ver #200 y #226.
   def password=(unencrypted_password)
-    if unencrypted_password.is_a?(String) && unencrypted_password.include?("\0")
+    if unencrypted_password.is_a?(String) &&
+       (unencrypted_password.include?("\0") || unencrypted_password.bytesize > 72)
       @password = unencrypted_password
       return
     end
