@@ -7,10 +7,13 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
     @user = users(:player_one)
     @other_user = users(:player_two)
     V2AiController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+    @prev_key = ENV["GOOGLE_API_KEY"]
+    ENV["GOOGLE_API_KEY"] = "synthetic-test-key"
   end
 
   teardown do
     V2AiController.rate_limit_store = nil
+    @prev_key.nil? ? ENV.delete("GOOGLE_API_KEY") : ENV["GOOGLE_API_KEY"] = @prev_key
   end
 
   test "saves generated flashcards as waiting_approval by default" do

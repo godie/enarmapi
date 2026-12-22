@@ -3,9 +3,15 @@ require "test_helper"
 require "json" # Needed for JSON.parse
 
 class GenerativeAiServiceTest < ActiveSupport::TestCase
+  teardown do
+    @prev_key.nil? ? ENV.delete("GOOGLE_API_KEY") : ENV["GOOGLE_API_KEY"] = @prev_key
+  end
+
   # This setup block runs before each test
   setup do
-    # El servicio exige GOOGLE_API_KEY configurada.
+    # Clave sintetica solo para stubear el cliente (sin llamadas de red).
+    @prev_key = ENV["GOOGLE_API_KEY"]
+    ENV["GOOGLE_API_KEY"] = "synthetic-test-key"
     GenerativeAiService.stubs(:configured?).returns(true)
 
     # Define a mock client object that responds to generate_content
@@ -37,7 +43,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
       "answers": [
         { "text": "Berlin", "is_correct": false },
         { "text": "Madrid", "is_correct": false },
-        { "text": "Paris", "is_correct": true },
+        { "text": "Paris", "is_correct": false },
         { "text": "Rome", "is_correct": false }
       ]
     }.to_json # Ensure it's a JSON string
@@ -47,7 +53,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
 
     # Set the expectation for @mock_gemini_client.generate_content
     # It should be called once with any arguments, and return our mock_response.
-    @mock_gemini_client.expect :generate_content, @mock_response, [ { contents: { role: "user", parts: { text: "Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": boolean}, ...]}" } } } ]
+    @mock_gemini_client.expect :generate_content, @mock_response, [ { contents: { role: "user", parts: { text: "Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}" } } } ]
 
     # Now, stub Gemini.new around the service call
     # This ensures that `Gemini.new` returns our `@mock_gemini_client`
@@ -78,7 +84,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
           "text": "¿Cuál es el diagnóstico más probable basado en la descripción?",
           "answers": [
             { "text": "Accidente Cerebrovascular", "is_correct": false },
-            { "text": "Migraña con aura", "is_correct": true },
+            { "text": "Migraña con aura", "is_correct": false },
             { "text": "Cefalea tensional", "is_correct": false },
             { "text": "Neuralgia del trigémino", "is_correct": false }
           ]
@@ -88,7 +94,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
           "answers": [
             { "text": "Antibióticos", "is_correct": false },
             { "text": "Paracetamol solo", "is_correct": false },
-            { "text": "Triptán oral y AINE", "is_correct": true },
+            { "text": "Triptán oral y AINE", "is_correct": false },
             { "text": "Anticoagulantes", "is_correct": false }
           ]
         },
@@ -96,7 +102,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
           "text": "¿Qué factor precipitante común debería investigarse en este paciente?",
           "answers": [
             { "text": "Consumo excesivo de alcohol", "is_correct": false },
-            { "text": "Estrés", "is_correct": true },
+            { "text": "Estrés", "is_correct": false },
             { "text": "Ejercicio vigoroso", "is_correct": false },
             { "text": "Exposición solar prolongada", "is_correct": false }
           ]
@@ -108,7 +114,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     @mock_response.expect :content, expected_api_response_content
 
     # Set the expectation for @mock_gemini_client.generate_content
-    @mock_gemini_client.expect :generate_content, @mock_response, [ { contents: { role: "user", parts: { text: "Generate a clinical case with a name, a description, and 3 multiple choice questions with 4 answers each based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"name\": \"...\", \"description\": \"...\", \"questions\": [{\"text\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": boolean}, ...]}, ...]}" } } } ]
+    @mock_gemini_client.expect :generate_content, @mock_response, [ { contents: { role: "user", parts: { text: "Generate a clinical case with a name, a description, and 3 multiple choice questions with 4 answers each based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"name\": \"...\", \"description\": \"...\", \"questions\": [{\"text\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}, ...]}" } } } ]
 
     Gemini.stub(:new, @mock_gemini_client) do
       actual_response = GenerativeAiService.generate_clinical_case(prompt)
@@ -189,5 +195,22 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     inline_data = captured_payload.dig(:contents, :parts, 1, :inline_data)
     assert_equal "application/pdf", inline_data[:mime_type]
     assert_equal Base64.strict_encode64(pdf_bytes), inline_data[:data]
+  end
+
+  test "generate_question and generate_clinical_case force is_correct false even if the model returns true" do
+    question_json = { "question" => "Q", "answers" => [
+      { "text" => "A", "is_correct" => true }, { "text" => "B", "is_correct" => true }
+    ] }
+    case_json = { "name" => "Caso", "questions" => [
+      { "text" => "Q1", "answers" => [ { "text" => "A", "is_correct" => true } ] }
+    ] }
+
+    GenerativeAiService.stubs(:generate_json).returns(question_json)
+    result = GenerativeAiService.generate_question("sintetico")
+    assert result["answers"].none? { |a| a["is_correct"] }
+
+    GenerativeAiService.stubs(:generate_json).returns(case_json)
+    result = GenerativeAiService.generate_clinical_case("sintetico")
+    assert result["questions"].first["answers"].none? { |a| a["is_correct"] }
   end
 end

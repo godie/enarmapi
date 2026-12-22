@@ -1,8 +1,12 @@
 require "gemini-ai"
 require "base64"
+require_relative "ai_provider"
 
+# Fachada unica de generacion con IA: el proveedor activo se resuelve por ENV
+# en AiProvider (google por defecto, openai_compatible, anthropic_compatible).
+# Nunca fija is_correct: las sugerencias van a los campos de revision (#232).
 class GenerativeAiService
-    # El servicio de IA no esta disponible hasta que se configure la API key.
+    # El servicio de IA no esta disponible hasta que se configure el proveedor.
     # Se usa un mensaje generico para no filtrar el error real al cliente.
     class NotConfigured < StandardError; end
     # El error del proveedor/parser puede contener fragmentos del documento:
@@ -13,15 +17,18 @@ class GenerativeAiService
 
     MAX_PDF_SIZE = 15.megabytes
     ALLOWED_PDF_TYPE = "application/pdf"
-    MESSAGE = "La generacion con IA todavia no esta disponible"
+    MESSAGE = AiProvider::NOT_CONFIGURED_MESSAGE
     PARSE_ERROR_MESSAGE = "No se pudo procesar el documento"
+    GENERATION_ERROR_MESSAGE = "No se pudo generar la respuesta con IA"
 
     def self.configured?
-        ENV["GOOGLE_API_KEY"].present?
+        AiProvider.configured?
     end
 
+    # Cliente Gemini legacy (se conserva por compatibilidad de tests y para el
+    # proveedor google; los demas proveedores usan AiProvider directamente).
     def self.client(model: "gemini-1.5-flash")
-        raise NotConfigured, MESSAGE unless configured?
+        raise NotConfigured, MESSAGE unless ENV["GOOGLE_API_KEY"].present?
 
         Gemini.new(
             credentials: {
@@ -33,17 +40,15 @@ class GenerativeAiService
     end
 
     def self.generate_question(prompt)
-        response = client.generate_content(
-            { contents: { role: "user", parts: { text: "Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": boolean}, ...]}" } } }
+        normalize_generated_answers(
+            generate_json("Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}")
         )
-        JSON.parse(response.content)
     end
 
     def self.generate_clinical_case(prompt)
-        response = client.generate_content(
-            { contents: { role: "user", parts: { text: "Generate a clinical case with a name, a description, and 3 multiple choice questions with 4 answers each based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"name\": \"...\", \"description\": \"...\", \"questions\": [{\"text\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": boolean}, ...]}, ...]}" } } }
+        normalize_generated_answers(
+            generate_json("Generate a clinical case with a name, a description, and 3 multiple choice questions with 4 answers each based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"name\": \"...\", \"description\": \"...\", \"questions\": [{\"text\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}, ...]}")
         )
-        JSON.parse(response.content)
     end
 
     def self.generate_flashcards(topic, count, difficulty)
@@ -51,18 +56,47 @@ class GenerativeAiService
                  "Cada flashcard debe tener un 'front' (pregunta o concepto) y un 'back' (respuesta corta o explicación). " \
                  "Devuelve un array JSON de objetos con las llaves 'front' y 'back'."
 
-        response = client.generate_content(
-            { contents: { role: "user", parts: { text: prompt } } }
-        )
-
-        json_content = response.content.gsub(/```json\n?/, "").gsub(/```\n?/, "").strip
-        JSON.parse(json_content)
+        generate_json(prompt)
     end
 
     def self.parse_pdf_to_exam(file)
-        file_content = Base64.strict_encode64(read_pdf_bytes(file))
+        raw_bytes = read_pdf_bytes(file)
+        prompt = pdf_prompt
+        generate_json(prompt, pdf_bytes: raw_bytes, failure_message: PARSE_ERROR_MESSAGE)
+    rescue NotConfigured, InvalidFile
+        raise # 503 generico o archivo invalido, no un error de parseo
+    end
 
-        prompt = <<~PROMPT
+    # Unico punto de llamada y parseo estricto de JSON para todos los proveedores.
+    def self.generate_json(prompt, pdf_bytes: nil, failure_message: GENERATION_ERROR_MESSAGE)
+        provider = AiProvider.from_env
+        text = provider.generate_text(prompt, pdf_bytes: pdf_bytes)
+        AiProvider.parse_json(text)
+    rescue AiProvider::NotConfigured
+        raise NotConfigured, MESSAGE
+    rescue StandardError => e
+        # Solo la clase del error: nunca e.message (puede traer prompt/PII).
+        label = failure_message == PARSE_ERROR_MESSAGE ? "PDF parse failed" : "AI generation failed"
+        Rails.logger.error "#{label} (#{e.class})"
+        raise ParseFailed, failure_message
+    end
+
+    # Invariante #232: ninguna generacion de IA puede marcar is_correct en true.
+    def self.normalize_generated_answers(parsed)
+        return parsed unless parsed.is_a?(Hash)
+
+        Array(parsed["answers"]).each { |a| a["is_correct"] = false if a.is_a?(Hash) }
+        Array(parsed["questions"]).each do |question|
+            next unless question.is_a?(Hash)
+
+            Array(question["answers"]).each { |a| a["is_correct"] = false if a.is_a?(Hash) }
+        end
+        parsed
+    end
+    private_class_method :normalize_generated_answers
+
+    def self.pdf_prompt
+        <<~PROMPT
           Analiza el documento PDF adjunto y extrae la información para crear un examen médico.
           El examen puede contener casos clínicos (que tienen un nombre, una descripción y una o más preguntas) y preguntas sueltas (que no pertenecen a ningún caso clínico).
           Para cada pregunta, extrae las opciones de respuesta.
@@ -107,33 +141,8 @@ class GenerativeAiService
             ]
           }
         PROMPT
-
-        response = client.generate_content(
-          {
-            contents: {
-              role: "user",
-              parts: [
-                { text: prompt },
-                {
-                  inline_data: {
-                    mime_type: "application/pdf",
-                    data: file_content
-                  }
-                }
-              ]
-            }
-          }
-        )
-
-        # Remove markdown code blocks if present
-        json_content = response.content.gsub(/```json\n?/, "").gsub(/```\n?/, "").strip
-        JSON.parse(json_content)
-    rescue NotConfigured, InvalidFile
-        raise # 503 generico o archivo invalido, no un error de parseo
-    rescue StandardError => e
-        Rails.logger.error "PDF parse failed (#{e.class})"
-        raise ParseFailed, PARSE_ERROR_MESSAGE
     end
+    private_class_method :pdf_prompt
 
     def self.read_pdf_bytes(file)
         raise InvalidFile, "El archivo debe ser un PDF válido" unless file.respond_to?(:read)

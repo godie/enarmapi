@@ -8,7 +8,13 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     @auth_headers = admin_auth_headers(users(:admin))
     # El servicio de IA requiere GOOGLE_API_KEY; sin ella los endpoints
     # responden 503 con un mensaje de "no disponible".
+    @prev_key = ENV["GOOGLE_API_KEY"]
+    ENV["GOOGLE_API_KEY"] = "synthetic-test-key"
     GenerativeAiService.stubs(:configured?).returns(true)
+  end
+
+  teardown do
+    @prev_key.nil? ? ENV.delete("GOOGLE_API_KEY") : ENV["GOOGLE_API_KEY"] = @prev_key
   end
 
   test "should get generate_question" do

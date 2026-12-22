@@ -8,6 +8,8 @@ class AiController < ApplicationController
     before_action :authenticate_admin!
     before_action :ensure_ai_available
 
+    rescue_from GenerativeAiService::NotConfigured, with: :render_not_configured
+
     def generate_question
         prompt = params[:prompt]
         response = GenerativeAiService.generate_question(prompt)
@@ -64,6 +66,7 @@ class AiController < ApplicationController
     rescue GenerativeAiService::InvalidFile => e
         render json: { error: e.message }, status: :unprocessable_entity
     rescue GenerativeAiService::NotConfigured => e
+        # Por si la configuracion desaparece durante la peticion (#137/#223).
         render json: { error: e.message, available: false }, status: :service_unavailable
     rescue GenerativeAiService::ParseFailed
         render json: { error: GenerativeAiService::PARSE_ERROR_MESSAGE }, status: :unprocessable_entity
@@ -155,8 +158,11 @@ class AiController < ApplicationController
         value.is_a?(String) ? value.strip.slice(0, 500) : nil
     end
 
-    # Sin GOOGLE_API_KEY la IA no esta disponible. Se responde 503 con un
-    # mensaje generico en vez de un error interno.
+    def render_not_configured
+        render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
+    end
+
+    # Sin proveedor configurado la IA no esta disponible: 503 generico (#137/#223).
     def ensure_ai_available
         unless GenerativeAiService.configured?
             render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
