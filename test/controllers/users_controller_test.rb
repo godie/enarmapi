@@ -832,6 +832,36 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
 
   private
 
+  test "a password user with unverified email recovers via password reset and then links OAuth" do
+    user = User.create!(username: "recover217", email: "recover217@example.com",
+                        password: "password123", password_confirmation: "password123")
+    assert_nil user.email_verified_at
+
+    # 1) El primer intento por Google no auto-vincula ni emite sesion.
+    stub_google_verification("google-recover-217", email: user.email, email_verified: true)
+    post google_login_users_url, params: { google_id_token: "synthetic" }, as: :json
+    assert_response :conflict
+    assert_not JSON.parse(response.body).key?("token")
+    assert_nil user.reload.google_id
+
+    # 2) La recuperacion de contrasena verifica el correo del usuario.
+    raw_token = PasswordResetToken.issue_for(user)
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nuevaclave123", password_confirmation: "nuevaclave123" },
+         as: :json
+    assert_response :success
+    assert user.reload.email_verified?
+
+    # 3) Con el correo verificado, Google vincula la cuenta y emite sesion.
+    stub_google_verification("google-recover-217", email: user.email, email_verified: true)
+    post google_login_users_url, params: { google_id_token: "synthetic" }, as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert body["token"].present?
+    assert_equal "google-recover-217", user.reload.google_id
+    assert user.authenticate("nuevaclave123"), "la contrasena original conserva su validez"
+  end
+
   def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook", email_verified: true)
     service = mock("facebook_service")
     service.stubs(:verify).returns(
