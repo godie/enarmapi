@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000005) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -47,6 +47,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000005) do
     t.bigint "blob_id", null: false
     t.string "variation_digest", null: false
     t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "ai_settings", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.integer "singleton", default: 1, null: false
+    t.string "provider"
+    t.string "base_url"
+    t.string "model"
+    t.text "api_key"
+    t.bigint "updated_by_id"
+    t.text "last_changed_fields"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["singleton"], name: "index_ai_settings_on_singleton", unique: true
   end
 
   create_table "answers", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|

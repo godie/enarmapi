@@ -12,10 +12,10 @@ require "uri"
 # - openai_compatible: API /chat/completions (OpenAI, OpenRouter, etc.).
 # - anthropic_compatible: API /v1/messages (Claude y compatibles).
 #
-# Configuracion solo por ENV; nunca se registran claves ni prompts con datos de
-# usuario. Los proveedores gratuitos son lentos o intermitentes: timeouts y
-# reintentos acotados. AI_BASE_URL se valida contra SSRF antes de conectar.
-# Ver enarmapi#223.
+# Configuracion activa desde AiSettings (BD) con fallback a ENV; nunca se
+# registran claves ni prompts con datos de usuario. Los proveedores gratuitos
+# son lentos o intermitentes: timeouts y reintentos acotados. AI_BASE_URL se
+# valida contra SSRF antes de conectar y al guardar en BD. Ver enarmapi#223.
 class AiProvider
   class NotConfigured < StandardError; end
   class ProviderError < StandardError; end
@@ -51,6 +51,8 @@ class AiProvider
   attr_reader :name, :api_key, :base_url, :model
 
   def self.configured?(env = ENV)
+    return AiSettings.effective_config.present? if env.equal?(ENV)
+
     new(env).configured?
   rescue NotConfigured
     false
@@ -58,6 +60,21 @@ class AiProvider
 
   def self.from_env(env = ENV, sleeper: DEFAULT_SLEEPER)
     new(env, sleeper: sleeper)
+  end
+
+  # Proveedor activo segun configuracion en BD (preferida) o ENV (fallback).
+  def self.from_active(sleeper: DEFAULT_SLEEPER)
+    config = AiSettings.effective_config
+    raise NotConfigured, NOT_CONFIGURED_MESSAGE unless config
+
+    new(AiSettings.provider_env(config), sleeper: sleeper)
+  end
+
+  def self.default_base_url_for(name)
+    return DEFAULT_OPENAI_BASE_URL if name == "openai_compatible"
+    return DEFAULT_ANTHROPIC_BASE_URL if name == "anthropic_compatible"
+
+    nil
   end
 
   def initialize(env = ENV, sleeper: DEFAULT_SLEEPER)
@@ -117,21 +134,18 @@ class AiProvider
 
     # Se resuelve y valida una sola vez (tambien para el default) y se guarda
     # para anclar la conexion: nunca se vuelve a consultar DNS antes de conectar.
-    @validated_addresses = validated_origin_addresses(candidate)
+    @validated_addresses = self.class.validated_origin_addresses(candidate)
     raise NotConfigured, NOT_CONFIGURED_MESSAGE if @validated_addresses.empty?
 
     candidate
   end
 
   def default_base_url
-    return DEFAULT_OPENAI_BASE_URL if name == "openai_compatible"
-    return DEFAULT_ANTHROPIC_BASE_URL if name == "anthropic_compatible"
-
-    nil
+    self.class.default_base_url_for(name)
   end
 
-  def validated_origin_addresses(value)
-    uri = URI.parse(value)
+  def self.validated_origin_addresses(value)
+    uri = URI.parse(value.to_s)
     return [] unless uri.is_a?(URI::HTTPS) || (uri.scheme == "http" && !production?)
     return [] unless uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
     return [] unless uri.port.between?(1, 65535)
@@ -142,14 +156,14 @@ class AiProvider
     []
   end
 
-  def production?
+  def self.production?
     defined?(Rails) && Rails.respond_to?(:env) && Rails.env.production?
   end
 
   # Bloquea literales privados/loopback/link-local/no especificados (IPv4 e
   # IPv6) y cualquier hostname que resuelva a direcciones no publicas.
   # Devuelve la lista de IPs publicas validadas para anclar la conexion.
-  def validated_addresses(host)
+  def self.validated_addresses(host)
     return [] if host.blank? || host.casecmp?("localhost") ||
                  host.downcase.end_with?(".localhost", ".local", ".internal")
 
@@ -168,14 +182,14 @@ class AiProvider
     []
   end
 
-  def ip_literal?(host)
+  def self.ip_literal?(host)
     IPAddr.new(host.delete_prefix("[").delete_suffix("]"))
     true
   rescue IPAddr::InvalidAddressError
     false
   end
 
-  def public_ip?(ip)
+  def self.public_ip?(ip)
     # IPv4-mapped IPv6 (::ffff:127.0.0.1, etc.) reporta ipv4?/loopback?/private?
     # false en Ruby IPAddr: se normaliza a IPv4 antes de evaluar.
     ip = ip.native
@@ -191,7 +205,7 @@ class AiProvider
                                            data: Base64.strict_encode64(pdf_bytes) } } ]
                       : { text: prompt }
     with_retries do
-      client = GenerativeAiService.client(model: model)
+      client = GenerativeAiService.client(model: model, api_key: api_key)
       response = client.generate_content({ contents: { role: "user", parts: parts } })
       text = response.content.to_s
       # El SDK de Gemini no expone streaming de respuesta: se acota antes de

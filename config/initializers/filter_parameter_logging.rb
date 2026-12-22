@@ -6,5 +6,7 @@
 Rails.application.config.filter_parameters += [
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc,
   # Texto libre enviado a los endpoints de IA: puede contener datos clinicos.
-  :prompt, :topic
+  :prompt, :topic,
+  # Credencial de proveedor de IA (configuracion en BD / test de conexion).
+  :api_key
 ]

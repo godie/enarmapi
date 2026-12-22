@@ -2,8 +2,8 @@ require "gemini-ai"
 require "base64"
 require_relative "ai_provider"
 
-# Fachada unica de generacion con IA: el proveedor activo se resuelve por ENV
-# en AiProvider (google por defecto, openai_compatible, anthropic_compatible).
+# Fachada unica de generacion con IA: el proveedor activo se resuelve desde
+# AiSettings (BD) o ENV en AiProvider (google, openai_compatible, anthropic_compatible).
 # Nunca fija is_correct: las sugerencias van a los campos de revision (#232).
 class GenerativeAiService
     # El servicio de IA no esta disponible hasta que se configure el proveedor.
@@ -27,13 +27,13 @@ class GenerativeAiService
 
     # Cliente Gemini legacy (se conserva por compatibilidad de tests y para el
     # proveedor google; los demas proveedores usan AiProvider directamente).
-    def self.client(model: "gemini-1.5-flash")
-        raise NotConfigured, MESSAGE unless ENV["GOOGLE_API_KEY"].present?
+    def self.client(model: "gemini-1.5-flash", api_key: ENV["GOOGLE_API_KEY"])
+        raise NotConfigured, MESSAGE unless api_key.present?
 
         Gemini.new(
             credentials: {
                 service: "generative-language-api",
-                api_key: ENV["GOOGLE_API_KEY"]
+                api_key: api_key
             },
             options: { model: model, server_sent_events: true }
         )
@@ -69,7 +69,7 @@ class GenerativeAiService
 
     # Unico punto de llamada y parseo estricto de JSON para todos los proveedores.
     def self.generate_json(prompt, pdf_bytes: nil, failure_message: GENERATION_ERROR_MESSAGE)
-        provider = AiProvider.from_env
+        provider = AiProvider.from_active
         text = provider.generate_text(prompt, pdf_bytes: pdf_bytes)
         AiProvider.parse_json(text)
     rescue AiProvider::NotConfigured
