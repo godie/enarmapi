@@ -1,4 +1,33 @@
 class PasswordResetsController < ApplicationController
+  # forgot: 5/15min por SHA256(email). Trade-off aceptado: un atacante que
+  # conozca el email puede demorar el reset de esa cuenta 15 min; se mitigaba
+  # antes con tokens de un solo uso y se prefiere no abrir flood de correos.
+  rate_limit to: 5, within: 15.minutes, only: :create, name: "forgot_identifier",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { ApplicationController.digest_identifier(params[:email].to_s.strip.downcase) },
+    with: RATE_LIMIT_RESPONSE
+  rate_limit to: 40, within: 15.minutes, only: :create, name: "forgot_ip",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
+  # reset/validate leen SOLO el cuerpo (request.request_parameters), igual que
+  # las acciones: ?token= basura no debe rotar el bucket. El digest del token
+  # reutiliza PasswordResetToken.digest (SHA256), nunca texto plano.
+  rate_limit to: 10, within: 15.minutes, only: :update, name: "reset_token",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> {
+      raw = request.request_parameters["token"]
+      raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
+    },
+    with: RATE_LIMIT_RESPONSE
+  rate_limit to: 60, within: 15.minutes, only: :update, name: "reset_ip",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 20, within: 15.minutes, only: :validate, name: "validate_token",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> {
+      raw = request.request_parameters["token"]
+      raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
+    },
+    with: RATE_LIMIT_RESPONSE
+
   # El flujo de reset es el unico endpoint sin auth: el usuario todavia no
   # puede iniciar sesion.
   # POST /users/password/forgot
