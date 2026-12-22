@@ -1,4 +1,9 @@
 class V2PaymentsController < ApplicationController
+  SETTLED_PAYMENT_STATUSES = %w[paid no_payment_required].freeze
+  # Un evento de pago fallido rezagado o repetido solo expira suscripciones
+  # que sigan pendientes; nunca degrada una activa/prueba/mora. Ver #256.
+  PENDING_SUBSCRIPTION_STATUSES = %w[pending incomplete].freeze
+
   before_action :authenticate_user!
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
   skip_before_action :authenticate_user!, only: [ :webhook ]
@@ -73,6 +78,10 @@ class V2PaymentsController < ApplicationController
     case event.type
     when "checkout.session.completed"
       handle_completed(event.data.object)
+    when "checkout.session.async_payment_succeeded"
+      handle_async_payment_succeeded(event.data.object)
+    when "checkout.session.async_payment_failed"
+      handle_async_payment_failed(event.data.object)
     when "customer.subscription.updated", "customer.subscription.deleted"
       handle_subscription_update(event.data.object)
     end
@@ -89,16 +98,61 @@ class V2PaymentsController < ApplicationController
   private
 
   def handle_completed(checkout_session)
-    user = User.find_by(id: checkout_session.metadata["user_id"])
+    stripe_subscription_id = field(checkout_session, :subscription)
+    return if stripe_subscription_id.blank?
+
+    metadata = field(checkout_session, :metadata)
+    user = User.find_by(id: metadata&.[]("user_id"))
     return unless user
 
-    Subscription.find_or_initialize_by(stripe_subscription_id: checkout_session.subscription).tap do |subscription|
+    Subscription.find_or_initialize_by(stripe_subscription_id: stripe_subscription_id).tap do |subscription|
       subscription.user = user
-      subscription.plan = checkout_session.metadata["plan"]
-      subscription.stripe_customer_id = checkout_session.customer
-      subscription.status = "active"
+      subscription.plan = metadata["plan"]
+      subscription.stripe_customer_id = field(checkout_session, :customer)
+      subscription.status = if settled_payment?(checkout_session)
+        "active"
+      elsif subscription.persisted? && subscription.status == "active"
+        subscription.status
+      else
+        "incomplete"
+      end
       subscription.save!
     end
+  end
+
+  def handle_async_payment_succeeded(checkout_session)
+    stripe_subscription_id = field(checkout_session, :subscription)
+    return if stripe_subscription_id.blank?
+
+    metadata = field(checkout_session, :metadata)
+    user = User.find_by(id: metadata&.[]("user_id"))
+    subscription = Subscription.find_or_initialize_by(stripe_subscription_id: stripe_subscription_id)
+    return if subscription.new_record? && user.nil?
+
+    subscription.user = user if user
+    plan = metadata&.[]("plan")
+    subscription.plan = plan if plan.present?
+    customer = field(checkout_session, :customer)
+    subscription.stripe_customer_id = customer if customer.present?
+    subscription.status = "active"
+    subscription.save!
+  end
+
+  def handle_async_payment_failed(checkout_session)
+    stripe_subscription_id = field(checkout_session, :subscription)
+    return if stripe_subscription_id.blank?
+
+    Subscription.transaction do
+      subscription = Subscription.lock.find_by(stripe_subscription_id: stripe_subscription_id)
+      return unless subscription && PENDING_SUBSCRIPTION_STATUSES.include?(subscription.status)
+
+      subscription.status = "incomplete_expired"
+      subscription.save!
+    end
+  end
+
+  def settled_payment?(checkout_session)
+    SETTLED_PAYMENT_STATUSES.include?(field(checkout_session, :payment_status))
   end
 
   def handle_subscription_update(stripe_subscription)
