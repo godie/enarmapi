@@ -8,7 +8,11 @@ class GenerativeAiService
     # El error del proveedor/parser puede contener fragmentos del documento:
     # solo se propaga una etiqueta fija, nunca e.message. Ver enarmapi#164.
     class ParseFailed < StandardError; end
+    # Archivo invalido, vacio o que excede el limite permitido antes de leerlo.
+    class InvalidFile < StandardError; end
 
+    MAX_PDF_SIZE = 15.megabytes
+    ALLOWED_PDF_TYPE = "application/pdf"
     MESSAGE = "La generacion con IA todavia no esta disponible"
     PARSE_ERROR_MESSAGE = "No se pudo procesar el documento"
 
@@ -56,7 +60,7 @@ class GenerativeAiService
     end
 
     def self.parse_pdf_to_exam(file)
-        file_content = Base64.strict_encode64(file.read)
+        file_content = Base64.strict_encode64(read_pdf_bytes(file))
 
         prompt = <<~PROMPT
           Analiza el documento PDF adjunto y extrae la información para crear un examen médico.
@@ -124,10 +128,28 @@ class GenerativeAiService
         # Remove markdown code blocks if present
         json_content = response.content.gsub(/```json\n?/, "").gsub(/```\n?/, "").strip
         JSON.parse(json_content)
-    rescue NotConfigured
-        raise # 503 generico, no un error de parseo
+    rescue NotConfigured, InvalidFile
+        raise # 503 generico o archivo invalido, no un error de parseo
     rescue StandardError => e
         Rails.logger.error "PDF parse failed (#{e.class})"
         raise ParseFailed, PARSE_ERROR_MESSAGE
     end
+
+    def self.read_pdf_bytes(file)
+        raise InvalidFile, "El archivo debe ser un PDF válido" unless file.respond_to?(:read)
+
+        if file.respond_to?(:size)
+            size = file.size
+            raise InvalidFile, "El archivo PDF está vacío" if size && size <= 0
+            raise InvalidFile, "El archivo PDF no debe superar 15 MB" if size && size > MAX_PDF_SIZE
+        end
+
+        file.rewind if file.respond_to?(:rewind)
+        raw_bytes = file.read(MAX_PDF_SIZE + 1)
+        raise InvalidFile, "El archivo PDF está vacío" if raw_bytes.nil? || raw_bytes.empty?
+        raise InvalidFile, "El archivo PDF no debe superar 15 MB" if raw_bytes.bytesize > MAX_PDF_SIZE
+
+        raw_bytes
+    end
+    private_class_method :read_pdf_bytes
 end

@@ -324,4 +324,102 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_response :service_unavailable
     assert_equal false, json_response["available"]
   end
+
+  test "bulk_create_exam rejects non-PDF file with .pdf extension without calling AI service" do
+    GenerativeAiService.expects(:parse_pdf_to_exam).never
+
+    Tempfile.create([ "spoof", ".pdf" ]) do |tmp|
+      tmp.write("plain text pretending to be a pdf")
+      tmp.flush
+      file = Rack::Test::UploadedFile.new(tmp.path, "application/pdf")
+
+      assert_no_difference "Exam.count" do
+        post "/ai/bulk_create_exam",
+          params: { file: file, category_id: categories(:one).id },
+          headers: @auth_headers
+      end
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes json_response["error"], "PDF"
+  end
+
+  test "bulk_create_exam rejects non-file string parameter without calling AI service" do
+    GenerativeAiService.expects(:parse_pdf_to_exam).never
+
+    assert_no_difference "Exam.count" do
+      post "/ai/bulk_create_exam",
+        params: { file: "not-an-uploaded-file", category_id: categories(:one).id },
+        headers: @auth_headers
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes json_response["error"], "PDF"
+  end
+
+  test "bulk_create_exam rejects empty PDF file without calling AI service" do
+    GenerativeAiService.expects(:parse_pdf_to_exam).never
+
+    Tempfile.create([ "empty", ".pdf" ]) do |tmp|
+      tmp.flush
+      file = Rack::Test::UploadedFile.new(tmp.path, "application/pdf")
+
+      assert_no_difference "Exam.count" do
+        post "/ai/bulk_create_exam",
+          params: { file: file, category_id: categories(:one).id },
+          headers: @auth_headers
+      end
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes json_response["error"], "vacío"
+  end
+
+  test "bulk_create_exam rejects oversized PDF file without calling AI service" do
+    GenerativeAiService.expects(:parse_pdf_to_exam).never
+
+    Tempfile.create([ "oversized", ".pdf" ]) do |tmp|
+      tmp.binmode
+      tmp.write("%PDF-1.4\n")
+      tmp.write("0" * AiController::MAX_PDF_SIZE)
+      tmp.flush
+      file = Rack::Test::UploadedFile.new(tmp.path, "application/pdf")
+
+      assert_no_difference "Exam.count" do
+        post "/ai/bulk_create_exam",
+          params: { file: file, category_id: categories(:one).id },
+          headers: @auth_headers
+      end
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes json_response["error"], "15 MB"
+  end
+
+  test "bulk_create_exam rewinds valid PDF before passing to AI service" do
+    observed_bytes = nil
+    fake_parsed_data = {
+      "exam_name" => "Rewound Exam",
+      "standalone_questions" => [
+        {
+          "text" => "Q1", "key_ref" => "1",
+          "answers" => [
+            { "text" => "A1", "is_correct" => false },
+            { "text" => "A2", "is_correct" => false }
+          ]
+        }
+      ]
+    }
+
+    GenerativeAiService.stubs(:parse_pdf_to_exam).with do |uploaded|
+      observed_bytes = uploaded.read
+      true
+    end.returns(fake_parsed_data)
+
+    file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")
+    post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
+
+    assert_response :created
+    assert_equal File.binread(Rails.root.join("test/fixtures/files/test.pdf")), observed_bytes
+  end
 end

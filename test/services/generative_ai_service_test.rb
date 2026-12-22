@@ -122,4 +122,72 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     @mock_gemini_client.verify
     @mock_response.verify
   end
+
+  test "parse_pdf_to_exam raises InvalidFile for non-IO input without calling Gemini" do
+    GenerativeAiService.expects(:client).never
+
+    assert_raises(GenerativeAiService::InvalidFile) do
+      GenerativeAiService.parse_pdf_to_exam("not-an-io")
+    end
+  end
+
+  test "parse_pdf_to_exam raises InvalidFile for empty IO without calling Gemini" do
+    GenerativeAiService.expects(:client).never
+
+    assert_raises(GenerativeAiService::InvalidFile) do
+      GenerativeAiService.parse_pdf_to_exam(StringIO.new(""))
+    end
+  end
+
+  test "parse_pdf_to_exam raises InvalidFile when file size exceeds MAX_PDF_SIZE without reading" do
+    GenerativeAiService.expects(:client).never
+
+    oversized_file = Object.new
+    oversized_file.define_singleton_method(:size) { GenerativeAiService::MAX_PDF_SIZE + 1 }
+    oversized_file.define_singleton_method(:read) { |*_args| raise "should not read oversized file" }
+
+    assert_raises(GenerativeAiService::InvalidFile) do
+      GenerativeAiService.parse_pdf_to_exam(oversized_file)
+    end
+  end
+
+  test "parse_pdf_to_exam enforces bounded read when size is unavailable" do
+    GenerativeAiService.expects(:client).never
+
+    requested_limit = nil
+    streaming_file = Object.new
+    streaming_file.define_singleton_method(:read) do |limit = nil|
+      requested_limit = limit
+      "a" * (GenerativeAiService::MAX_PDF_SIZE + 1)
+    end
+
+    assert_raises(GenerativeAiService::InvalidFile) do
+      GenerativeAiService.parse_pdf_to_exam(streaming_file)
+    end
+
+    assert_equal GenerativeAiService::MAX_PDF_SIZE + 1, requested_limit
+  end
+
+  test "parse_pdf_to_exam rewinds IO before encoding to Base64" do
+    pdf_bytes = "%PDF-1.4\nhello"
+    io = StringIO.new(pdf_bytes)
+    io.read(5) # simulate prior inspection leaving offset > 0
+
+    captured_payload = nil
+    fake_response = Struct.new(:content).new('{"exam_name":"Test","standalone_questions":[]}')
+    fake_client = Object.new
+    fake_client.define_singleton_method(:generate_content) do |payload|
+      captured_payload = payload
+      fake_response
+    end
+
+    GenerativeAiService.stubs(:client).returns(fake_client)
+
+    result = GenerativeAiService.parse_pdf_to_exam(io)
+
+    assert_equal "Test", result["exam_name"]
+    inline_data = captured_payload.dig(:contents, :parts, 1, :inline_data)
+    assert_equal "application/pdf", inline_data[:mime_type]
+    assert_equal Base64.strict_encode64(pdf_bytes), inline_data[:data]
+  end
 end
