@@ -28,7 +28,7 @@ class Exam < ApplicationRecord
     relation = relation.where(id: question_ids) if question_ids
     ids = relation.pluck(:id)
     return true if ids.empty?
-    return false if Question.where(id: ids, needs_review: true).exists?
+    return false if Question.where(id: ids).not_visible_to_players.exists?
 
     counts = Answer.where(question_id: ids, is_correct: true).group(:question_id).count
     ids.all? { |id| counts[id] == 1 }
@@ -57,7 +57,7 @@ class Exam < ApplicationRecord
     ids = final_question_ids
     return if ids.empty?
 
-    if Question.where(id: ids, needs_review: true).exists? || !key_confirmation_ok?(ids)
+    if Question.where(id: ids).not_visible_to_players.exists? || !key_confirmation_ok?(ids)
       errors.add(:active, "no se puede activar con preguntas sin clave confirmada")
     end
   end

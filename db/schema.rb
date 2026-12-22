@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000003) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -173,9 +173,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000002) do
     t.text "key_suggestion_justification"
     t.boolean "key_confirmation_required", default: false, null: false
     t.integer "source_question_number"
+    t.integer "status", default: 1, null: false
+    t.bigint "user_id"
+    t.text "rejection_reason"
     t.index ["category_id"], name: "index_questions_on_category_id"
     t.index ["clinical_case_id", "source_question_number"], name: "index_questions_on_clinical_case_id_and_source_question_number", unique: true
     t.index ["clinical_case_id"], name: "index_questions_on_clinical_case_id"
+    t.index ["user_id"], name: "index_questions_on_user_id"
   end
 
   create_table "specialist_profiles", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|

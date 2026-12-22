@@ -169,7 +169,7 @@ class User < ApplicationRecord
 
   # Para práctica - obtener preguntas no respondidas
   def unanswered_questions
-    Question.where.not(id: answered_questions.select(:id))
+    Question.visible_to_players.where.not(id: answered_questions.select(:id))
   end
 
   def questions_by_category

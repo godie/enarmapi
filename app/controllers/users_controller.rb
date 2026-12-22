@@ -105,6 +105,7 @@ class UsersController < ApplicationController
   # GET /users/me/contributions - clinical cases contributed by the current user
   def contributions
     cases = @current_user.clinical_cases.includes(:category).order(created_at: :desc)
+    questions = Question.where(user_id: @current_user.id).order(created_at: :desc)
     render json: {
       contributions: cases.map { |c|
         {
@@ -116,6 +117,16 @@ class UsersController < ApplicationController
           # El autor ve por que se rechazo su contribucion (ver enarmapi#190).
           rejection_reason: c.rejection_reason,
           created_at: c.created_at
+        }
+      },
+      question_contributions: questions.map { |q|
+        {
+          id: q.id,
+          question_text: q.text,
+          clinical_case_id: q.clinical_case_id,
+          status: q.status,
+          rejection_reason: q.rejection_reason,
+          created_at: q.created_at
         }
       }
     }
