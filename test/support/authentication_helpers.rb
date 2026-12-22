@@ -15,7 +15,7 @@ module AuthenticationHelpers
       )
     end
 
-    token = JsonWebToken.encode(user_id: admin.id)
+    token = JsonWebToken.encode(user_id: admin.id, ver: admin.token_version)
     { 'Authorization': "Bearer #{token}" }
   end
 
@@ -29,7 +29,7 @@ module AuthenticationHelpers
         role: :player
       )
     end
-    token = JsonWebToken.encode(user_id: player.id)
+    token = JsonWebToken.encode(user_id: player.id, ver: player.token_version)
     { 'Authorization': "Bearer #{token}" }
   end
 end

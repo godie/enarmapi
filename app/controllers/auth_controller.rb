@@ -15,7 +15,7 @@ class AuthController < ApplicationController
     user = User.where("lower(email) = :v OR lower(username) = :v", v: login_value).first
 
     if user&.authenticate(params[:password])
-      token = JsonWebToken.encode(user_id: user.id)
+      token = JsonWebToken.encode(user_id: user.id, ver: user.token_version)
       render json: { token: token }, status: :ok
     else
       render json: { error: "Credenciales inválidas" }, status: :unauthorized

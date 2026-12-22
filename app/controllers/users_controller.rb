@@ -204,7 +204,12 @@ class UsersController < ApplicationController
       @current_user.password = new_password
       @current_user.password_confirmation = confirmation
       if @current_user.save
-        result = { status: :ok, body: { message: "Contrasena actualizada" } }
+        # Se conservan las claves anteriores y solo se agrega un JWT nuevo con
+        # la version actualizada para que el cliente no quede desautenticado.
+        fresh_token = JsonWebToken.encode(
+          user_id: @current_user.id, player_id: @current_user.id, ver: @current_user.token_version
+        )
+        result = { status: :ok, body: { message: "Contrasena actualizada", token: fresh_token } }
       else
         result = { status: :unprocessable_entity, body: { errors: @current_user.errors.full_messages } }
       end
@@ -328,8 +333,8 @@ class UsersController < ApplicationController
   def set_current_user_if_present
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
-    @current_user = User.find_by(id: user_id) if user_id
-    @current_user = nil unless @current_user&.admin?
+    candidate = User.find_by(id: user_id) if user_id
+    @current_user = candidate if candidate&.admin? && valid_token_version?(token, candidate)
   end
 
   def set_user
@@ -379,7 +384,7 @@ class UsersController < ApplicationController
       role: user.role,
       preferences: user.preferences_hash
     }
-    payload[:token] = JsonWebToken.encode(user_id: user.id, player_id: user.id) if include_token
+    payload[:token] = JsonWebToken.encode(user_id: user.id, player_id: user.id, ver: user.token_version) if include_token
     payload
   end
 

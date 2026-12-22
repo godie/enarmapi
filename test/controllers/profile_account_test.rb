@@ -45,12 +45,12 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
-  test "change password succeeds and does not return the token" do
+  test "change password succeeds and returns a fresh token for the client" do
     post me_password_users_url, params: { current_password: "password123", password: "nuevaclave", password_confirmation: "nuevaclave" }, headers: @headers, as: :json
     assert_response :success
 
     body = JSON.parse(response.body)
-    assert_not body.key?("token")
+    assert body["token"].present?, "el cliente debe recibir un JWT vigente tras cambiar la clave"
     assert_not body.key?("email")
     assert_not body.key?("password_digest")
 

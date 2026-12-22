@@ -18,12 +18,15 @@ class PasswordResetToken < ApplicationRecord
   # email, nunca se persiste).
   def self.issue_for(user)
     token = SecureRandom.urlsafe_base64(32)
-    create!(
-      user: user,
-      email: user.email.to_s.strip.downcase.presence,
-      token_digest: digest(token),
-      expires_at: VALIDITY.from_now
-    )
+    transaction do
+      user.password_reset_tokens.usable.update_all(used_at: Time.current)
+      create!(
+        user: user,
+        email: user.email.to_s.strip.downcase.presence,
+        token_digest: digest(token),
+        expires_at: VALIDITY.from_now
+      )
+    end
     token
   end
 
