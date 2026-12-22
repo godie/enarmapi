@@ -6,7 +6,6 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
   fixtures :users
 
   setup do
-    @previous_store = ApplicationController.rate_limit_store
     @store = ActiveSupport::Cache::MemoryStore.new
     ApplicationController.rate_limit_store = @store
     @u1 = users(:player_one)
@@ -16,7 +15,8 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
-    ApplicationController.rate_limit_store = @previous_store
+    @store.clear
+    ApplicationController.rate_limit_store = nil
   end
 
   def cache_keys
@@ -151,7 +151,9 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
       assert_response :success
       assert_equal false, JSON.parse(response.body)["valid"]
     end
-    assert cache_keys.none? { |k| k.include?("tok:") && k.include?("81") }
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.81") }, "fallback debe ser por IP"
+    assert cache_keys.none? { |k| k == "tok:#{PasswordResetToken.digest('')}" },
+           "no debe compartir el bucket de digest vacío"
   end
 
   test "the change password limiter is keyed by authenticated user, not IP" do
