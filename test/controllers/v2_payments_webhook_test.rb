@@ -279,6 +279,59 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_equal "incomplete_expired", subscription.reload.status
   end
 
+  def async_failure_payload(sub_id)
+    {
+      id: "evt_async_fail_delayed_#{SecureRandom.hex(3)}",
+      type: "checkout.session.async_payment_failed",
+      data: {
+        object: {
+          subscription: sub_id,
+          customer: "cus_123",
+          payment_status: "unpaid",
+          metadata: { user_id: @user.id.to_s, plan: "premium_monthly" }
+        }
+      }
+    }.to_json
+  end
+
+  test "a delayed or repeated failure event never downgrades a settled subscription" do
+    StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
+
+    %w[active trialing past_due].each do |settled_status|
+      subscription = Subscription.create!(
+        user: @user, plan: "premium_monthly", status: settled_status,
+        stripe_subscription_id: "sub_settled_#{settled_status}",
+        stripe_customer_id: "cus_123"
+      )
+      payload = async_failure_payload(subscription.stripe_subscription_id)
+
+      2.times do
+        post "/v2/payments/webhook",
+             params: payload,
+             headers: { "Content-Type" => "application/json" }.merge(signed_header(payload))
+        assert_response :success
+        assert_equal settled_status, subscription.reload.status
+      end
+    end
+  end
+
+  test "duplicate failure events on an incomplete subscription are idempotent" do
+    StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
+    subscription = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "incomplete",
+      stripe_subscription_id: "sub_dup_fail", stripe_customer_id: "cus_123"
+    )
+    payload = async_failure_payload(subscription.stripe_subscription_id)
+
+    2.times do
+      post "/v2/payments/webhook",
+           params: payload,
+           headers: { "Content-Type" => "application/json" }.merge(signed_header(payload))
+      assert_response :success
+      assert_equal "incomplete_expired", subscription.reload.status
+    end
+  end
+
   test "webhook does not create a subscription on checkout.session.async_payment_failed when no match exists" do
     checkout_session = stub(
       subscription: "sub_nonexistent",

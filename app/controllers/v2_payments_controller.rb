@@ -1,5 +1,8 @@
 class V2PaymentsController < ApplicationController
   SETTLED_PAYMENT_STATUSES = %w[paid no_payment_required].freeze
+  # Un evento de pago fallido rezagado o repetido solo expira suscripciones
+  # que sigan pendientes; nunca degrada una activa/prueba/mora. Ver #256.
+  PENDING_SUBSCRIPTION_STATUSES = %w[pending incomplete].freeze
 
   before_action :authenticate_user!
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
@@ -139,11 +142,13 @@ class V2PaymentsController < ApplicationController
     stripe_subscription_id = field(checkout_session, :subscription)
     return if stripe_subscription_id.blank?
 
-    subscription = Subscription.find_by(stripe_subscription_id: stripe_subscription_id)
-    return unless subscription
+    Subscription.transaction do
+      subscription = Subscription.lock.find_by(stripe_subscription_id: stripe_subscription_id)
+      return unless subscription && PENDING_SUBSCRIPTION_STATUSES.include?(subscription.status)
 
-    subscription.status = "incomplete_expired"
-    subscription.save!
+      subscription.status = "incomplete_expired"
+      subscription.save!
+    end
   end
 
   def settled_payment?(checkout_session)
