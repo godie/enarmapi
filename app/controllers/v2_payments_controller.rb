@@ -102,12 +102,29 @@ class V2PaymentsController < ApplicationController
   end
 
   def handle_subscription_update(stripe_subscription)
-    subscription = Subscription.find_by(stripe_subscription_id: stripe_subscription.id)
+    subscription = Subscription.find_by(stripe_subscription_id: field(stripe_subscription, :id))
     return unless subscription
 
-    subscription.status = stripe_subscription.status
-    subscription.current_period_end = Time.at(stripe_subscription.current_period_end) if stripe_subscription.current_period_end
+    subscription.status = field(stripe_subscription, :status)
+    period_end = period_end_from(stripe_subscription)
+    subscription.current_period_end = Time.at(period_end) if period_end
     subscription.save!
+  end
+
+  # Desde la API Basil (2025-03-31) el periodo vive en items.data, no en la
+  # suscripcion. Se conserva el respaldo para eventos antiguos. Ver #227.
+  def period_end_from(stripe_subscription)
+    items = field(stripe_subscription, :items)
+    data = field(items, :data)
+    from_items = Array(data).filter_map { |item| field(item, :current_period_end) }.first
+    from_items || field(stripe_subscription, :current_period_end)
+  rescue NoMethodError, TypeError
+    nil
+  end
+
+  def field(object, key)
+    return nil unless object
+    object.respond_to?(key) ? object.public_send(key) : (object[key] if object.respond_to?(:[]))
   end
 
   # Las URLs de retorno se construyen siempre desde APP_URL para evitar open redirects.
