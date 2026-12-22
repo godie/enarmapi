@@ -43,7 +43,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
       "answers": [
         { "text": "Berlin", "is_correct": false },
         { "text": "Madrid", "is_correct": false },
-        { "text": "Paris", "is_correct": true },
+        { "text": "Paris", "is_correct": false },
         { "text": "Rome", "is_correct": false }
       ]
     }.to_json # Ensure it's a JSON string
@@ -84,7 +84,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
           "text": "¿Cuál es el diagnóstico más probable basado en la descripción?",
           "answers": [
             { "text": "Accidente Cerebrovascular", "is_correct": false },
-            { "text": "Migraña con aura", "is_correct": true },
+            { "text": "Migraña con aura", "is_correct": false },
             { "text": "Cefalea tensional", "is_correct": false },
             { "text": "Neuralgia del trigémino", "is_correct": false }
           ]
@@ -94,7 +94,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
           "answers": [
             { "text": "Antibióticos", "is_correct": false },
             { "text": "Paracetamol solo", "is_correct": false },
-            { "text": "Triptán oral y AINE", "is_correct": true },
+            { "text": "Triptán oral y AINE", "is_correct": false },
             { "text": "Anticoagulantes", "is_correct": false }
           ]
         },
@@ -102,7 +102,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
           "text": "¿Qué factor precipitante común debería investigarse en este paciente?",
           "answers": [
             { "text": "Consumo excesivo de alcohol", "is_correct": false },
-            { "text": "Estrés", "is_correct": true },
+            { "text": "Estrés", "is_correct": false },
             { "text": "Ejercicio vigoroso", "is_correct": false },
             { "text": "Exposición solar prolongada", "is_correct": false }
           ]
@@ -195,5 +195,22 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     inline_data = captured_payload.dig(:contents, :parts, 1, :inline_data)
     assert_equal "application/pdf", inline_data[:mime_type]
     assert_equal Base64.strict_encode64(pdf_bytes), inline_data[:data]
+  end
+
+  test "generate_question and generate_clinical_case force is_correct false even if the model returns true" do
+    question_json = { "question" => "Q", "answers" => [
+      { "text" => "A", "is_correct" => true }, { "text" => "B", "is_correct" => true }
+    ] }
+    case_json = { "name" => "Caso", "questions" => [
+      { "text" => "Q1", "answers" => [ { "text" => "A", "is_correct" => true } ] }
+    ] }
+
+    GenerativeAiService.stubs(:generate_json).returns(question_json)
+    result = GenerativeAiService.generate_question("sintetico")
+    assert result["answers"].none? { |a| a["is_correct"] }
+
+    GenerativeAiService.stubs(:generate_json).returns(case_json)
+    result = GenerativeAiService.generate_clinical_case("sintetico")
+    assert result["questions"].first["answers"].none? { |a| a["is_correct"] }
   end
 end

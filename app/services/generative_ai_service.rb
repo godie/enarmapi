@@ -40,11 +40,15 @@ class GenerativeAiService
     end
 
     def self.generate_question(prompt)
-        generate_json("Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}")
+        normalize_generated_answers(
+            generate_json("Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}")
+        )
     end
 
     def self.generate_clinical_case(prompt)
-        generate_json("Generate a clinical case with a name, a description, and 3 multiple choice questions with 4 answers each based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"name\": \"...\", \"description\": \"...\", \"questions\": [{\"text\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}, ...]}")
+        normalize_generated_answers(
+            generate_json("Generate a clinical case with a name, a description, and 3 multiple choice questions with 4 answers each based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"name\": \"...\", \"description\": \"...\", \"questions\": [{\"text\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}, ...]}")
+        )
     end
 
     def self.generate_flashcards(topic, count, difficulty)
@@ -76,6 +80,20 @@ class GenerativeAiService
         Rails.logger.error "#{label} (#{e.class})"
         raise ParseFailed, failure_message
     end
+
+    # Invariante #232: ninguna generacion de IA puede marcar is_correct en true.
+    def self.normalize_generated_answers(parsed)
+        return parsed unless parsed.is_a?(Hash)
+
+        Array(parsed["answers"]).each { |a| a["is_correct"] = false if a.is_a?(Hash) }
+        Array(parsed["questions"]).each do |question|
+            next unless question.is_a?(Hash)
+
+            Array(question["answers"]).each { |a| a["is_correct"] = false if a.is_a?(Hash) }
+        end
+        parsed
+    end
+    private_class_method :normalize_generated_answers
 
     def self.pdf_prompt
         <<~PROMPT

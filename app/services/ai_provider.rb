@@ -3,6 +3,8 @@
 require "net/http"
 require "json"
 require "base64"
+require "ipaddr"
+require "resolv"
 require "uri"
 
 # Unico punto de seleccion y llamada de proveedores de IA por configuracion.
@@ -11,11 +13,13 @@ require "uri"
 # - anthropic_compatible: API /v1/messages (Claude y compatibles).
 #
 # Configuracion solo por ENV; nunca se registran claves ni prompts con datos de
-# usuario. Los provesores gratuitos son lentos o intermitentes: timeouts y
-# reintentos acotados. Ver enarmapi#223.
+# usuario. Los proveedores gratuitos son lentos o intermitentes: timeouts y
+# reintentos acotados. AI_BASE_URL se valida contra SSRF antes de conectar.
+# Ver enarmapi#223.
 class AiProvider
   class NotConfigured < StandardError; end
   class ProviderError < StandardError; end
+  class TransientProviderError < ProviderError; end
   class InvalidResponse < StandardError; end
 
   PROVIDERS = %w[google openai_compatible anthropic_compatible].freeze
@@ -31,12 +35,19 @@ class AiProvider
   OPEN_TIMEOUT = 8
   READ_TIMEOUT = 60
   MAX_RETRIES = 2 # 1 intento inicial + hasta 2 reintentos
-  RETRYABLE_STATUS = [ 429, 500, 502, 503, 504 ].freeze
+  MAX_RESPONSE_BYTES = 1.megabyte
+  RETRYABLE_STATUS = [ 429, 502, 503, 504 ].freeze
   NOT_CONFIGURED_MESSAGE = "La generacion con IA todavia no esta disponible".freeze
   ERROR_MESSAGE = "El proveedor de IA no respondio correctamente".freeze
   INVALID_RESPONSE_MESSAGE = "La respuesta del proveedor no es valida".freeze
+  DEFAULT_SLEEPER = ->(seconds) { Kernel.sleep(seconds) }
+  BLOCKED_NETWORKS = %w[
+    0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16
+    172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4
+    ::/128 ::1/128 fc00::/7 fe80::/10 ff00::/8 2001:db8::/32
+  ].map { |cidr| IPAddr.new(cidr) }.freeze
 
-  attr_reader :name, :api_key, :base_url, :model, :env
+  attr_reader :name, :api_key, :base_url, :model
 
   def self.configured?(env = ENV)
     new(env).configured?
@@ -44,42 +55,38 @@ class AiProvider
     false
   end
 
-  def self.from_env(env = ENV)
-    new(env)
+  def self.from_env(env = ENV, sleeper: DEFAULT_SLEEPER)
+    new(env, sleeper: sleeper)
   end
 
-  def initialize(env = ENV)
+  def initialize(env = ENV, sleeper: DEFAULT_SLEEPER)
     @env = env
-    @name = (env["AI_PROVIDER"].to_s.strip.downcase.presence || DEFAULT_PROVIDER)
+    @sleeper = sleeper
+    @name = env["AI_PROVIDER"].to_s.strip.downcase.presence || DEFAULT_PROVIDER
     raise NotConfigured, NOT_CONFIGURED_MESSAGE unless PROVIDERS.include?(@name)
 
     @api_key = credential(env)
     raise NotConfigured, NOT_CONFIGURED_MESSAGE if @api_key.blank?
 
+    @base_url = resolve_base_url(env)
     @model = env["AI_MODEL"].to_s.strip.presence || DEFAULT_MODEL[@name]
-    @base_url = base_url_for(env)
   end
 
   def configured?
     api_key.present?
   end
 
-  # 文本 plano o JSON; pdf_bytes solo se adjunta cuando el proveedor lo soporta.
   def generate_text(prompt, pdf_bytes: nil)
     raise NotConfigured, NOT_CONFIGURED_MESSAGE unless configured?
 
     case name
-    when "google"
-      google_text(prompt, pdf_bytes)
-    when "openai_compatible"
-      openai_text(prompt, pdf_bytes)
-    when "anthropic_compatible"
-      anthropic_text(prompt, pdf_bytes)
+    when "google" then google_text(prompt, pdf_bytes)
+    when "openai_compatible" then openai_text(prompt, pdf_bytes)
+    when "anthropic_compatible" then anthropic_text(prompt, pdf_bytes)
     end
   end
 
   # Extrae JSON estricto de una respuesta (con o sin bloque de codigo markdown).
-  # Nunca regresa contenido crudo al llamador si no es JSON valido.
   def self.parse_json(text)
     cleaned = text.to_s.gsub(/```(?:json)?\s*/i, "").gsub(/```/, "").strip
     raise InvalidResponse, INVALID_RESPONSE_MESSAGE if cleaned.empty?
@@ -97,21 +104,67 @@ class AiProvider
     env["AI_API_KEY"].to_s.strip
   end
 
-  def base_url_for(env)
+  # Una URL explicita invalida NO cae silenciosamente al host por defecto:
+  # falla con NotConfigured (503 neutral).
+  def resolve_base_url(env)
     raw = env["AI_BASE_URL"].to_s.strip
-    return raw if raw.present? && http_url?(raw)
+    return default_base_url if raw.empty?
+    raise NotConfigured, NOT_CONFIGURED_MESSAGE unless safe_origin?(raw)
 
+    raw
+  end
+
+  def default_base_url
     return DEFAULT_OPENAI_BASE_URL if name == "openai_compatible"
     return DEFAULT_ANTHROPIC_BASE_URL if name == "anthropic_compatible"
 
     nil
   end
 
-  def http_url?(value)
+  def safe_origin?(value)
     uri = URI.parse(value)
-    (uri.scheme == "https" || uri.scheme == "http") && uri.host.present? && uri.userinfo.nil?
+    return false unless uri.is_a?(URI::HTTPS) || (uri.scheme == "http" && !production?)
+    return false unless uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
+    return false unless uri.port.between?(1, 65535)
+    return false unless uri.path.empty? || uri.path == "/" || uri.path.start_with?("/")
+
+    public_host?(uri.host)
   rescue URI::InvalidURIError
     false
+  end
+
+  def production?
+    defined?(Rails) && Rails.respond_to?(:env) && Rails.env.production?
+  end
+
+  # Bloquea literales privados/loopback/link-local/no especificados (IPv4 e
+  # IPv6) y cualquier hostname que resuelva a direcciones no publicas.
+  def public_host?(host)
+    return false if host.casecmp?("localhost") || host.downcase.end_with?(".localhost", ".local", ".internal")
+
+    if ip_literal?(host)
+      public_ip?(IPAddr.new(host.delete_prefix("[").delete_suffix("]")))
+    else
+      addresses = Resolv.getaddresses(host)
+      return false if addresses.empty?
+
+      addresses.all? { |address| public_ip?(IPAddr.new(address)) }
+    end
+  rescue IPAddr::InvalidAddressError, Resolv::ResolvError
+    false
+  end
+
+  def ip_literal?(host)
+    IPAddr.new(host.delete_prefix("[").delete_suffix("]"))
+    true
+  rescue IPAddr::InvalidAddressError
+    false
+  end
+
+  def public_ip?(ip)
+    return false if ip.loopback? || ip.private? || ip.link_local?
+
+    BLOCKED_NETWORKS.none? { |net| net.ipv4? == ip.ipv4? && net.include?(ip) }
   end
 
   # Google conserva la gema y el contrato de client.generate_content.
@@ -167,7 +220,7 @@ class AiProvider
 
   def post_json(url, body, extra_headers)
     uri = URI.parse(url)
-    raise ProviderError, ERROR_MESSAGE unless http_url?(url)
+    raise ProviderError, ERROR_MESSAGE unless safe_origin?(uri.to_s)
 
     with_retries do
       request = Net::HTTP::Post.new(uri.request_uri)
@@ -178,35 +231,51 @@ class AiProvider
 
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = uri.scheme == "https"
+      # Net::HTTP no sigue redirects por defecto.
       http.open_timeout = OPEN_TIMEOUT
       http.read_timeout = READ_TIMEOUT
-      response = http.request(request)
-      raise ProviderError, ERROR_MESSAGE if RETRYABLE_STATUS.include?(response.code.to_i)
-
-      unless response.code.to_i.between?(200, 299)
-        raise ProviderError, ERROR_MESSAGE
-      end
-
-      yield JSON.parse(response.body)
+      payload = read_limited_response(http, request)
+      yield JSON.parse(payload)
     end
-  rescue JSON::ParserError, SocketError, IOError, Timeout::Error, SystemCallError, OpenSSL::SSL::SSLError
-    raise ProviderError, ERROR_MESSAGE
+  rescue JSON::ParserError, SocketError, IOError, Timeout::Error, SystemCallError,
+         OpenSSL::SSL::SSLError, EOFError
+    raise TransientProviderError, ERROR_MESSAGE
   end
 
+  # Lee como maximo MAX_RESPONSE_BYTES antes de parsear: nunca materializa una
+  # respuesta desmedida ni expone su contenido en logs/errores.
+  def read_limited_response(http, request)
+    payload = +""
+    http.request(request) do |response|
+      code = response.code.to_i
+      if code.between?(200, 299) && response["content-length"].to_i > MAX_RESPONSE_BYTES
+        raise ProviderError, ERROR_MESSAGE
+      end
+      raise error_for_status(code), ERROR_MESSAGE unless code.between?(200, 299)
+
+      response.read_body do |chunk|
+        payload << chunk
+        raise ProviderError, ERROR_MESSAGE if payload.bytesize > MAX_RESPONSE_BYTES
+      end
+    end
+    payload
+  end
+
+  def error_for_status(code)
+    RETRYABLE_STATUS.include?(code) ? TransientProviderError : ProviderError
+  end
+
+  # Solo reintenta errores transitorios; el retardo se pasa explicitamente.
   def with_retries
     attempts = 0
     begin
       attempts += 1
       yield
-    rescue ProviderError, Timeout::Error
+    rescue TransientProviderError
       raise if attempts > MAX_RETRIES
 
-      sleep(retry_delay) unless ENV["RAILS_ENV"] == "test"
+      @sleeper.call(0.5 * attempts)
       retry
     end
-  end
-
-  def retry_delay
-    0.5 * attempts
   end
 end

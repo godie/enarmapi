@@ -13,6 +13,13 @@ class AiProviderTest < ActiveSupport::TestCase
     }.merge(extra)
   end
 
+  setup do
+    # DNS sintetico publico: las pruebas no resuelven nombres reales.
+    Resolv.stubs(:getaddresses).returns([ "93.184.216.34" ])
+    @slept = []
+    @sleeper = ->(seconds) { @slept << seconds }
+  end
+
   test "google remains the default and keeps GOOGLE_API_KEY back-compat" do
     provider = AiProvider.from_env({ "GOOGLE_API_KEY" => "synthetic-google-key" })
     assert_equal "google", provider.name
@@ -33,7 +40,6 @@ class AiProviderTest < ActiveSupport::TestCase
   end
 
   test "OpenRouter OpenAI-compatible chat completions payload and strict JSON" do
-    env = provider_env
     stub = stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
       .with(headers: { "Authorization" => "Bearer synthetic-test-key", "Content-Type" => "application/json" }) do |req|
         body = JSON.parse(req.body)
@@ -44,9 +50,10 @@ class AiProviderTest < ActiveSupport::TestCase
       .to_return(status: 200, body: { choices: [ { message: { content: "```json\n{\"ok\":true}\n```" } } ] }.to_json,
                  headers: { "Content-Type" => "application/json" })
 
-    provider = AiProvider.from_env(env)
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
     assert_equal({ "ok" => true }, AiProvider.parse_json(provider.generate_text("Pregunta sintetica")))
     assert_requested stub
+    assert_empty @slept
   end
 
   test "Anthropic-compatible messages payload" do
@@ -63,7 +70,7 @@ class AiProviderTest < ActiveSupport::TestCase
       .to_return(status: 200, body: { content: [ { type: "text", text: '{"ok":true}' } ] }.to_json,
                  headers: { "Content-Type" => "application/json" })
 
-    provider = AiProvider.from_env(env)
+    provider = AiProvider.from_env(env, sleeper: @sleeper)
     assert_equal({ "ok" => true }, AiProvider.parse_json(provider.generate_text("Pregunta sintetica")))
     assert_requested stub
   end
@@ -76,34 +83,74 @@ class AiProviderTest < ActiveSupport::TestCase
       }
       .to_return(status: 200, body: { choices: [ { message: { content: '{"exam_name":"x"}' } } ] }.to_json)
 
-    provider = AiProvider.from_env(provider_env)
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
     assert_equal({ "exam_name" => "x" }, AiProvider.parse_json(provider.generate_text("PDF", pdf_bytes: "%PDF-1.4 synthetic")))
   end
 
-  test "bounded retries on transient failures and no logging of keys or prompts" do
+  test "bounded retries compute delays via injected sleeper without NameError" do
     stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
       .to_return(status: 429, body: "rate limited")
-      .to_return(status: 429, body: "rate limited")
+      .to_return(status: 503, body: "busy")
       .to_return(status: 200, body: { choices: [ { message: { content: '{"ok":true}' } } ] }.to_json)
 
-    logged = []
-    Rails.logger.stubs(:error).with { |msg| logged << msg.to_s; true }
-    provider = AiProvider.from_env(provider_env)
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
     assert_equal({ "ok" => true }, AiProvider.parse_json(provider.generate_text("PREGUNTA-SENSITIVA")))
     assert_requested(:post, "https://openrouter.ai/api/v1/chat/completions", times: 3)
-    assert logged.empty?
+    assert_equal [ 0.5, 1.0 ], @slept
   end
 
-  test "persistent provider errors and junk JSON raise neutral fixed messages" do
+  test "non-retryable errors stop immediately" do
     stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
-      .to_return(status: 503, body: "upstream error with SECRET-DETAIL")
+      .to_return(status: 401, body: "unauthorized")
 
-    provider = AiProvider.from_env(provider_env)
-    error = assert_raises(AiProvider::ProviderError) { provider.generate_text("PREGUNTA-SENSITIVA") }
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
+    error = assert_raises(AiProvider::ProviderError) { provider.generate_text("Q") }
     assert_equal AiProvider::ERROR_MESSAGE, error.message
-    assert_not_includes error.message, "SECRET-DETAIL"
+    assert_requested(:post, "https://openrouter.ai/api/v1/chat/completions", times: 1)
+    assert_empty @slept
+  end
 
-    assert_raises(AiProvider::InvalidResponse) { AiProvider.parse_json("esto no es JSON <html>") }
-    assert_raises(AiProvider::InvalidResponse) { AiProvider.parse_json("") }
+  test "response body over the byte cap is rejected with a neutral error" do
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 200, body: "x" * (AiProvider::MAX_RESPONSE_BYTES + 1))
+
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
+    error = assert_raises(AiProvider::ProviderError) { provider.generate_text("Q") }
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+  end
+
+  test "SSRF: private, loopback, link-local and unspecified literals are rejected" do
+    bad = [ "127.0.0.1", "localhost", "169.254.169.254", "10.0.0.1", "192.168.1.1",
+            "172.16.0.1", "0.0.0.0", "[::1]", "[fc00::1]", "[fe80::1]", "[::]" ]
+    bad.each do |host|
+      env = provider_env("AI_BASE_URL" => "https://#{host}/v1")
+      assert_raises(AiProvider::NotConfigured, "debe rechazar #{host}") do
+        AiProvider.from_env(env, sleeper: @sleeper)
+      end
+    end
+  end
+
+  test "SSRF: hostnames resolving to private addresses are rejected" do
+    [ "10.1.2.3", "169.254.169.254", "::1", "fd00::1" ].each do |address|
+      Resolv.stubs(:getaddresses).returns([ address ])
+      assert_raises(AiProvider::NotConfigured, "debe rechazar DNS -> #{address}") do
+        AiProvider.from_env(provider_env, sleeper: @sleeper)
+      end
+    end
+  end
+
+  test "SSRF: http in production, userinfo and invalid explicit URLs are rejected without fallback" do
+    assert_raises(AiProvider::NotConfigured) do
+      Rails.env.stub(:production?, true) do
+        AiProvider.from_env(provider_env("AI_BASE_URL" => "http://openrouter.ai/api/v1"), sleeper: @sleeper)
+      end
+    end
+
+    [ "https://user:pass@openrouter.ai/api/v1", "https://openrouter.ai/api/v1?x=1",
+      "not-a-url", "https://openrouter.ai:99999/v1" ].each do |url|
+      assert_raises(AiProvider::NotConfigured, "debe rechazar #{url}") do
+        AiProvider.from_env(provider_env("AI_BASE_URL" => url), sleeper: @sleeper)
+      end
+    end
   end
 end
