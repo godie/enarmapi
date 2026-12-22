@@ -1,6 +1,15 @@
 class UsersController < ApplicationController
   before_action :authenticate_admin!, only: %i[index destroy]
   before_action :authenticate_user!, only: %i[show update stats contributions change_password change_username]
+
+  # Registrado DESPUES de authenticate_user!: Current.user ya esta cargado y
+  # el limite de cambio de clave se aplica por usuario autenticado.
+  rate_limit to: 5, within: 1.minute, only: :change_password, name: "change_password",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 10, within: 1.minute, only: %i[login google_login facebook_login],
+    name: "social_login_identifier", store: RATE_LIMIT_STORE_PROXY,
+    by: -> { params[:email].to_s.strip.downcase.presence || request.remote_ip },
+    with: RATE_LIMIT_RESPONSE
   # create es publico (registro), pero si viene token de admin lo cargamos para
   # permitir :role. Un jugador o anonimo no puede auto-asignarse rol.
   before_action :set_current_user_if_present, only: :create

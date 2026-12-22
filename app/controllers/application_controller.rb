@@ -1,6 +1,39 @@
 class ApplicationController < ActionController::API
   include SetCurrentRequestDetails
 
+  class RateLimitStoreProxy
+    def initialize(controller_class)
+      @controller_class = controller_class
+    end
+
+    def increment(...)
+      current_store.increment(...)
+    end
+
+    def method_missing(method, *args, **kwargs, &block)
+      current_store.public_send(method, *args, **kwargs, &block)
+    end
+
+    def respond_to_missing?(method, include_private = false)
+      current_store.respond_to?(method, include_private) || super
+    end
+
+    private
+
+    def current_store
+      @controller_class.rate_limit_store || Rails.cache
+    end
+  end
+
+  # En produccion WEB_CONCURRENCY=2: Rails.cache usa memory_store por proceso,
+  # por lo que los contadores de rate_limit son aproximados (no globales entre
+  # workers). Para limites exactos hay que configurar un store compartido.
+  class_attribute :rate_limit_store, default: nil
+  RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new(self)
+  RATE_LIMIT_RESPONSE = -> {
+    render json: { error: "Demasiados intentos. Intenta de nuevo más tarde." }, status: :too_many_requests
+  }
+
   # Orden importante: Rails busca el handler MAS RECIENTE declarado primero.
   # StandardError va primero para que los handlers especificos de abajo ganen.
   rescue_from StandardError, with: :render_internal_error

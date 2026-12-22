@@ -1,4 +1,21 @@
 class PasswordResetsController < ApplicationController
+  rate_limit to: 5, within: 15.minutes, only: :create, name: "forgot_identifier",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { params[:email].to_s.strip.downcase.presence || request.remote_ip },
+    with: RATE_LIMIT_RESPONSE
+  rate_limit to: 40, within: 15.minutes, only: :create, name: "forgot_ip",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 10, within: 15.minutes, only: :update, name: "reset_token",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { params[:token].to_s.strip.presence || request.remote_ip },
+    with: RATE_LIMIT_RESPONSE
+  rate_limit to: 60, within: 15.minutes, only: :update, name: "reset_ip",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 20, within: 15.minutes, only: :validate, name: "validate_token",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { params[:token].to_s.strip.presence || request.remote_ip },
+    with: RATE_LIMIT_RESPONSE
+
   # El flujo de reset es el unico endpoint sin auth: el usuario todavia no
   # puede iniciar sesion.
   # POST /users/password/forgot
