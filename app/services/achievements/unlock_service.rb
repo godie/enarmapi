@@ -10,16 +10,21 @@ module Achievements
       unlocked_achievements = []
       Achievement.find_each do |achievement|
         next if @user.achievements.exists?(achievement.id)
+        next unless criteria_met?(achievement)
 
-        if criteria_met?(achievement)
-          UserAchievement.create(user: @user, achievement: achievement)
-          unlocked_achievements << achievement
-        end
+        unlocked_achievements << achievement if award_achievement(achievement)
       end
       unlocked_achievements
     end
 
     private
+
+    def award_achievement(achievement)
+      UserAchievement.create!(user: @user, achievement: achievement)
+      true
+    rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+      false
+    end
 
     def criteria_met?(achievement)
       criteria = achievement.criteria.with_indifferent_access
@@ -42,7 +47,7 @@ module Achievements
 
     def check_exams_completed(criteria)
       required_count = criteria[:count].to_i
-      @user.taken_exams.count >= required_count
+      @user.user_exams.complete.count >= required_count
     end
 
     def check_category_accuracy(criteria)
@@ -50,7 +55,7 @@ module Achievements
       accuracy_threshold = criteria[:accuracy_threshold].to_f
       min_exams_in_category = (criteria[:min_exams_in_category] || 1).to_i
 
-      user_exams_in_category = @user.user_exams.joins(:exam)
+      user_exams_in_category = @user.user_exams.complete.joins(:exam)
                                         .where(exams: { category_id: category_id })
 
       distinct_exams_taken_count = user_exams_in_category.select(:exam_id).distinct.count
