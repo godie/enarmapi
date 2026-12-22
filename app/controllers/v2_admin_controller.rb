@@ -1,6 +1,77 @@
 class V2AdminController < ApplicationController
   before_action :authenticate_admin!
 
+  # Registrado despues de authenticate_admin!: el limite es por admin autenticado.
+  rate_limit to: 10, within: 1.minute, only: %i[update_ai_settings test_ai_settings],
+    name: "admin_ai_settings", store: RATE_LIMIT_STORE_PROXY,
+    by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
+
+  INVALID_AI_SETTINGS_MESSAGE = "Configuración de IA inválida".freeze
+  AI_TEST_PROMPT = 'Responde solo {"ok":true}'.freeze
+
+  # GET /v2/admin/ai_settings
+  def ai_settings
+    render json: ai_settings_json(AiSettings.instance)
+  end
+
+  # PUT /v2/admin/ai_settings
+  def update_ai_settings
+    settings = AiSettings.instance
+    provider = params[:provider].to_s.strip.downcase.presence || settings.provider
+    return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity unless AiProvider::PROVIDERS.include?(provider)
+
+    model = params[:model].to_s.strip.presence || settings.model.presence || AiProvider::DEFAULT_MODEL[provider]
+    base_url = nil
+    unless provider == "google"
+      base_url = (params.key?(:base_url) ? params[:base_url].to_s.strip.presence : settings.base_url.presence) ||
+                 AiProvider.default_base_url_for(provider)
+    end
+
+    raw_key = params[:api_key].to_s.strip
+    changed = []
+    changed << "provider" if settings.provider != provider
+    changed << "base_url" if settings.base_url != base_url
+    changed << "model" if settings.model != model
+
+    if ActiveModel::Type::Boolean.new.cast(params[:clear_api_key])
+      changed << "api_key" if settings.api_key_configured?
+      settings.api_key = nil
+    elsif raw_key.present?
+      return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity if !params[:api_key].is_a?(String) || raw_key.length > AiSettings::MAX_API_KEY_LENGTH
+
+      changed << "api_key"
+      settings.api_key = raw_key
+    elsif !settings.api_key_configured?
+      return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
+    end
+
+    settings.provider = provider
+    settings.base_url = base_url
+    settings.model = model
+    settings.updated_by_id = Current.user.id
+    settings.last_changed_fields = changed.to_json if changed.any?
+
+    if settings.save
+      render json: ai_settings_json(settings)
+    else
+      render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
+    end
+  rescue ActiveRecord::RecordNotUnique
+    render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
+  end
+
+  # POST /v2/admin/ai_settings/test — una completion minima, sin ecos del proveedor.
+  def test_ai_settings
+    provider = AiProvider.from_active
+    AiProvider.parse_json(provider.generate_text(AI_TEST_PROMPT))
+    render json: { ok: true, message: "Conexión con el proveedor de IA verificada" }
+  rescue AiProvider::NotConfigured
+    render json: { ok: false, message: AiProvider::NOT_CONFIGURED_MESSAGE }, status: :service_unavailable
+  rescue StandardError => e
+    Rails.logger.error "AI settings test failed (#{e.class})"
+    render json: { ok: false, message: "No se pudo verificar el proveedor de IA" }, status: :service_unavailable
+  end
+
   # GET /v2/admin/stats
   def stats
     start_of_day = Date.today.beginning_of_day
@@ -81,6 +152,20 @@ class V2AdminController < ApplicationController
   end
 
   private
+
+  def ai_settings_json(settings)
+    config = AiSettings.effective_config
+    editor = User.find_by(id: settings.updated_by_id) if settings.persisted?
+    {
+      provider: settings.provider.presence || config&.dig(:provider),
+      base_url: settings.base_url.presence || config&.dig(:base_url),
+      model: settings.model.presence || config&.dig(:model),
+      api_key_configured: config.present?,
+      source: AiSettings.source,
+      updated_at: settings.updated_at,
+      updated_by: editor && { id: editor.id, username: editor.username }
+    }
+  end
 
   def flashcard_params
     params.require(:flashcard).permit(:front, :back, :category_id, :status, :tags)
