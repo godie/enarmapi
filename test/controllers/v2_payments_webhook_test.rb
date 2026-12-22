@@ -26,10 +26,11 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
-  test "webhook activates the subscription on checkout.session.completed" do
+  test "webhook activates the subscription on checkout.session.completed when paid" do
     checkout_session = stub(
       subscription: "sub_123",
       customer: "cus_123",
+      payment_status: "paid",
       metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
     )
     event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
@@ -47,6 +48,255 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_equal "premium_monthly", subscription.plan
     assert_equal "active", subscription.status
     assert_equal "sub_123", subscription.stripe_subscription_id
+  end
+
+  test "webhook activates the subscription on checkout.session.completed when no_payment_required" do
+    checkout_session = stub(
+      subscription: "sub_trial_123",
+      customer: "cus_123",
+      payment_status: "no_payment_required",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_difference("Subscription.count", 1) do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    subscription = Subscription.find_by!(stripe_subscription_id: "sub_trial_123")
+    assert_equal @user.id, subscription.user_id
+    assert_equal "premium_monthly", subscription.plan
+    assert_equal "active", subscription.status
+  end
+
+  test "webhook records incomplete subscription on checkout.session.completed when unpaid" do
+    checkout_session = stub(
+      subscription: "sub_unpaid_123",
+      customer: "cus_123",
+      payment_status: "unpaid",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_difference("Subscription.count", 1) do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    subscription = Subscription.find_by!(stripe_subscription_id: "sub_unpaid_123")
+    assert_equal @user.id, subscription.user_id
+    assert_equal "premium_monthly", subscription.plan
+    assert_equal "incomplete", subscription.status
+  end
+
+  test "webhook records incomplete subscription on checkout.session.completed when payment_status is missing" do
+    checkout_session = stub(
+      subscription: "sub_missing_status_123",
+      customer: "cus_123",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_difference("Subscription.count", 1) do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    subscription = Subscription.find_by!(stripe_subscription_id: "sub_missing_status_123")
+    assert_equal "incomplete", subscription.status
+  end
+
+  test "webhook ignores checkout.session.completed when subscription is nil and does not overwrite nil rows" do
+    existing = Subscription.create!(
+      user: users(:player_two),
+      plan: "premium_monthly",
+      status: "incomplete",
+      stripe_subscription_id: nil,
+      stripe_customer_id: "cus_existing"
+    )
+    checkout_session = stub(
+      subscription: nil,
+      customer: "cus_123",
+      payment_status: "paid",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_no_difference("Subscription.count") do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    existing.reload
+    assert_equal users(:player_two).id, existing.user_id
+    assert_equal "incomplete", existing.status
+    assert_equal "cus_existing", existing.stripe_customer_id
+  end
+
+  test "webhook checkout.session.completed is idempotent and does not downgrade an active subscription on unpaid replay" do
+    subscription = Subscription.create!(
+      user: @user,
+      plan: "premium_monthly",
+      status: "active",
+      stripe_subscription_id: "sub_replay_123",
+      stripe_customer_id: "cus_123"
+    )
+    checkout_session = stub(
+      subscription: "sub_replay_123",
+      customer: "cus_123",
+      payment_status: "unpaid",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_no_difference("Subscription.count") do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    assert_equal "active", subscription.reload.status
+  end
+
+  test "webhook activates incomplete subscription on checkout.session.async_payment_succeeded" do
+    StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
+    subscription = Subscription.create!(
+      user: @user,
+      plan: "premium_monthly",
+      status: "incomplete",
+      stripe_subscription_id: "sub_async_ok",
+      stripe_customer_id: "cus_123"
+    )
+    payload = {
+      id: "evt_async_ok_1",
+      type: "checkout.session.async_payment_succeeded",
+      data: {
+        object: {
+          subscription: "sub_async_ok",
+          customer: "cus_123",
+          payment_status: "paid",
+          metadata: { user_id: @user.id.to_s, plan: "premium_monthly" }
+        }
+      }
+    }.to_json
+
+    assert_no_difference("Subscription.count") do
+      post "/v2/payments/webhook",
+        params: payload,
+        headers: { "Content-Type" => "application/json" }.merge(signed_header(payload))
+    end
+
+    assert_response :success
+    assert_equal "active", subscription.reload.status
+  end
+
+  test "webhook creates active subscription on checkout.session.async_payment_succeeded when delivered out of order" do
+    checkout_session = stub(
+      subscription: "sub_async_ooo",
+      customer: "cus_123",
+      payment_status: "paid",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.async_payment_succeeded", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_difference("Subscription.count", 1) do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    subscription = Subscription.find_by!(stripe_subscription_id: "sub_async_ooo")
+    assert_equal @user.id, subscription.user_id
+    assert_equal "premium_monthly", subscription.plan
+    assert_equal "active", subscription.status
+  end
+
+  test "webhook ignores checkout.session.async_payment_succeeded when subscription is nil" do
+    checkout_session = stub(
+      subscription: nil,
+      customer: "cus_123",
+      payment_status: "paid",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.async_payment_succeeded", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_no_difference("Subscription.count") do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+  end
+
+  test "webhook marks subscription incomplete_expired on checkout.session.async_payment_failed" do
+    StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
+    subscription = Subscription.create!(
+      user: @user,
+      plan: "premium_monthly",
+      status: "incomplete",
+      stripe_subscription_id: "sub_async_fail",
+      stripe_customer_id: "cus_123"
+    )
+    payload = {
+      id: "evt_async_fail_1",
+      type: "checkout.session.async_payment_failed",
+      data: {
+        object: {
+          subscription: "sub_async_fail",
+          customer: "cus_123",
+          payment_status: "unpaid",
+          metadata: { user_id: @user.id.to_s, plan: "premium_monthly" }
+        }
+      }
+    }.to_json
+
+    assert_no_difference("Subscription.count") do
+      post "/v2/payments/webhook",
+        params: payload,
+        headers: { "Content-Type" => "application/json" }.merge(signed_header(payload))
+    end
+
+    assert_response :success
+    assert_equal "incomplete_expired", subscription.reload.status
+  end
+
+  test "webhook does not create a subscription on checkout.session.async_payment_failed when no match exists" do
+    checkout_session = stub(
+      subscription: "sub_nonexistent",
+      customer: "cus_123",
+      payment_status: "unpaid",
+      metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" }
+    )
+    event = mock(type: "checkout.session.async_payment_failed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    assert_no_difference("Subscription.count") do
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+    end
+
+    assert_response :success
+    assert_nil Subscription.find_by(stripe_subscription_id: "sub_nonexistent")
   end
 
   test "modern signed webhook reads current_period_end from the subscription item" do
