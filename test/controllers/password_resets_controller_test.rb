@@ -207,6 +207,40 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal false, json_response["valid"]
   end
 
+  test "repeated POST validation does not consume the token, then reset does" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+
+    3.times do
+      post "/users/password/reset/validate", params: { token: raw_token }, as: :json
+      assert_response :success
+      assert_equal true, json_response["valid"]
+      assert_nil record.reload.used_at
+    end
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" },
+         as: :json
+    assert_response :success
+    assert record.reload.used_at.present?
+  end
+
+  test "validate prioritizes body over query string and ignores non-string tokens" do
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    # Cuerpo valido, query con basura: gana el cuerpo.
+    post "/users/password/reset/validate?token=basura", params: { token: raw_token }, as: :json
+    assert_response :success
+    assert_equal true, json_response["valid"]
+
+    # Cuerpo no string aunque la query tenga el token valido: invalido.
+    post "/users/password/reset/validate?token=#{CGI.escape(raw_token)}",
+         params: { token: [ raw_token ] }, as: :json
+    assert_response :success
+    assert_equal false, json_response["valid"]
+    assert_nil PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token)).used_at
+  end
+
   test "validate rejects a token passed only in the query string" do
     raw_token = PasswordResetToken.issue_for(@user)
 
