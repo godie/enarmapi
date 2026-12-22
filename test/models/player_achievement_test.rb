@@ -52,6 +52,15 @@ class PlayerAchievementTest < ActiveSupport::TestCase
     assert_includes duplicate_user_achievement.errors[:user_id], "ya ha ganado este logro"
   end
 
+  test "database unique index rejects duplicate user_id and achievement_id bypassing validations" do
+    UserAchievement.create!(user: @player_for_new_ach, achievement: @achievement_for_new_ach)
+
+    duplicate = UserAchievement.new(user: @player_for_new_ach, achievement: @achievement_for_new_ach)
+    assert_raises(ActiveRecord::RecordNotUnique) do
+      duplicate.save!(validate: false)
+    end
+  end
+
 
   test "achieved_at should be set on creation" do
     user_achievement = UserAchievement.new(user: @player_for_new_ach, achievement: @achievement_for_new_ach)

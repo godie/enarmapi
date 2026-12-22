@@ -38,7 +38,7 @@ module Achievements
       # Simulate user completing 1 exam
       # This requires creating related data like Exam, UserExam
       exam = Exam.create!(name: "Test Exam 1", category: @urgencias_category) # Assuming Exam model needs a category
-      UserExam.create!(user: @player, exam: exam, score: 80, completed_at: Time.current) # Changed from PlayerExam, player
+      UserExam.create!(user: @player, exam: exam, status: "completed", score: 80, completed_at: Time.current) # Changed from PlayerExam, player
 
       assert_difference "UserAchievement.count", 1 do # Changed from PlayerAchievement.count
         unlocked = Achievements::UnlockService.new(@player).call
@@ -53,7 +53,7 @@ module Achievements
       exam_category = @urgencias_category || Category.first || Category.create!(name: "General Test Category")
       5.times do |i|
         exam = Exam.create!(name: "Test Exam #{i+1}", category: exam_category)
-        UserExam.create!(user: @player, exam: exam, score: 70 + i*5, completed_at: Time.current) # Changed from PlayerExam, player
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 70 + i*5, completed_at: Time.current) # Changed from PlayerExam, player
       end
 
       # It should unlock both 1 exam and 5 exams achievements if user had none
@@ -84,7 +84,7 @@ module Achievements
 
       # Simulate completing 1 exam again
       exam = Exam.create!(name: "Test Exam Repeat", category: @urgencias_category)
-      UserExam.create!(user: @player, exam: exam, score: 80, completed_at: Time.current) # Changed from PlayerExam, player
+      UserExam.create!(user: @player, exam: exam, status: "completed", score: 80, completed_at: Time.current) # Changed from PlayerExam, player
 
       assert_no_difference "UserAchievement.count" do # Changed from PlayerAchievement.count
         unlocked = Achievements::UnlockService.new(@player).call
@@ -108,7 +108,7 @@ module Achievements
 
       min_exams_needed.times do |i|
         exam = Exam.create!(name: "Urgencias Exam #{i+1}", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, score: accuracy_threshold.to_i + 5, completed_at: Time.current) # Changed from PlayerExam, player
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: accuracy_threshold.to_i + 5, completed_at: Time.current) # Changed from PlayerExam, player
 
         questions_per_exam.times do |j|
           question = Question.create!(
@@ -161,7 +161,7 @@ module Achievements
 
       min_exams_needed.times do |i|
         exam = Exam.create!(name: "Low Score Urgencias Exam #{i+1}", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, score: 50, completed_at: Time.current) # Changed from PlayerExam, player
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 50, completed_at: Time.current) # Changed from PlayerExam, player
 
         question = Question.create!(
           clinical_case: ClinicalCase.create!(name: "Case U-Low-#{i}", category: @urgencias_category, description: "Desc U-Low-#{i}"),
@@ -186,7 +186,7 @@ module Achievements
       # Only 1 exam in category, but min_exams_in_category is likely 2 or more
       if @ach_urgencias_expert.criteria["min_exams_in_category"].to_i > 1
         exam = Exam.create!(name: "Single High Score Urgencias Exam", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, score: 90, completed_at: Time.current) # Changed from PlayerExam, player
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current) # Changed from PlayerExam, player
 
         question = Question.create!(
           clinical_case: ClinicalCase.create!(name: "Case U-Single-High", category: @urgencias_category, description: "Desc U-Single-High"),
@@ -208,7 +208,7 @@ module Achievements
 
       min_exams_needed.times do |i|
         exam = Exam.create!(name: "Repeat Accuracy Exam #{i + 1}", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, score: 80, completed_at: Time.current)
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 80, completed_at: Time.current)
       end
 
       q_correct = Question.create!(
@@ -240,7 +240,7 @@ module Achievements
 
       min_exams_needed.times do |i|
         exam = Exam.create!(name: "Latest Attempt Exam #{i + 1}", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, score: 90, completed_at: Time.current)
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current)
       end
 
       q1 = Question.create!(
@@ -264,7 +264,7 @@ module Achievements
 
       min_exams_needed.times do |i|
         exam = Exam.create!(name: "Latest Wrong Exam #{i + 1}", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, score: 90, completed_at: Time.current)
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current)
       end
 
       q1 = Question.create!(
@@ -281,6 +281,108 @@ module Achievements
       unlocked = Achievements::UnlockService.new(@player).call
       assert_not_includes unlocked, @ach_urgencias_expert, "Latest wrong attempt (higher id on same timestamp) should govern accuracy"
       assert_not @player.achievements.exists?(@ach_urgencias_expert.id)
+    end
+
+    test "does not unlock exams_completed achievements for in_progress or nil-status exams" do
+      5.times do |i|
+        exam = Exam.create!(name: "In Progress Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, status: "in_progress", started_at: Time.current)
+      end
+
+      nil_status_exam = Exam.create!(name: "Nil Status Exam", category: @urgencias_category)
+      UserExam.create!(user: @player, exam: nil_status_exam, status: nil, started_at: Time.current)
+
+      assert_no_difference "UserAchievement.count" do
+        unlocked = Achievements::UnlockService.new(@player).call
+        assert_empty unlocked
+      end
+
+      assert_not @player.achievements.exists?(@ach_exams_1.id)
+      assert_not @player.achievements.exists?(@ach_exams_5.id)
+    end
+
+    test "counts only completed exams when user has both completed and in_progress exams" do
+      completed_exam = Exam.create!(name: "Completed Exam 1", category: @urgencias_category)
+      UserExam.create!(user: @player, exam: completed_exam, status: "completed", score: 85, completed_at: Time.current)
+
+      4.times do |i|
+        exam = Exam.create!(name: "Started Only Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, status: "in_progress", started_at: Time.current)
+      end
+
+      assert_difference "UserAchievement.count", 1 do
+        unlocked = Achievements::UnlockService.new(@player).call
+        assert_equal [ @ach_exams_1 ], unlocked
+      end
+
+      assert @player.achievements.exists?(@ach_exams_1.id)
+      assert_not @player.achievements.exists?(@ach_exams_5.id)
+    end
+
+    test "does not unlock category_accuracy achievement with in_progress exams" do
+      min_exams_needed = @ach_urgencias_expert.criteria["min_exams_in_category"].to_i
+
+      min_exams_needed.times do |i|
+        exam = Exam.create!(name: "In Progress Urgencias Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, status: "in_progress", started_at: Time.current)
+      end
+
+      question = Question.create!(
+        clinical_case: ClinicalCase.create!(name: "Case U-InProgress", category: @urgencias_category, description: "Desc IP"),
+        text: "In progress Q?"
+      )
+      answer = Answer.create!(question: question, text: "Correct", is_correct: true)
+      UserAnswer.create!(user: @player, question: question, answer: answer, is_correct: true)
+
+      assert_no_difference "UserAchievement.count" do
+        unlocked = Achievements::UnlockService.new(@player).call
+        assert_empty unlocked
+      end
+
+      assert_not @player.achievements.exists?(@ach_urgencias_expert.id)
+    end
+
+    test "enforces unique (user_id, achievement_id) at the database level" do
+      UserAchievement.create!(user: @player, achievement: @ach_exams_1)
+
+      duplicate = UserAchievement.new(user: @player, achievement: @ach_exams_1)
+      assert_raises(ActiveRecord::RecordNotUnique) do
+        duplicate.save!(validate: false)
+      end
+
+      assert_equal 1, UserAchievement.where(user: @player, achievement: @ach_exams_1).count
+    end
+
+    test "handles ActiveRecord::RecordNotUnique cleanly without reporting duplicate as unlocked" do
+      5.times do |i|
+        exam = Exam.create!(name: "Concurrent Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current)
+      end
+
+      UserAchievement.expects(:create!).with(user: @player, achievement: @ach_exams_1)
+                     .raises(ActiveRecord::RecordNotUnique.new("Duplicate entry"))
+      UserAchievement.expects(:create!).with(user: @player, achievement: @ach_exams_5)
+                     .returns(true)
+
+      unlocked = Achievements::UnlockService.new(@player).call
+
+      assert_not_includes unlocked, @ach_exams_1
+      assert_includes unlocked, @ach_exams_5
+    end
+
+    test "handles ActiveRecord::RecordInvalid cleanly without reporting duplicate as unlocked" do
+      exam = Exam.create!(name: "Race Validation Exam", category: @urgencias_category)
+      UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current)
+
+      invalid_record = UserAchievement.new(user: @player, achievement: @ach_exams_1)
+      invalid_record.errors.add(:user_id, "ya ha ganado este logro")
+      UserAchievement.stubs(:create!).with(user: @player, achievement: @ach_exams_1)
+                     .raises(ActiveRecord::RecordInvalid.new(invalid_record))
+
+      unlocked = Achievements::UnlockService.new(@player).call
+
+      assert_empty unlocked
+      assert_not @player.achievements.exists?(@ach_exams_1.id)
     end
   end
 end
