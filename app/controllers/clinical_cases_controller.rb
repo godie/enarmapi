@@ -190,8 +190,9 @@ class ClinicalCasesController < ApplicationController
 
   def clinical_case_json(clinical_case)
     questions = @current_user&.admin? ? clinical_case.questions : clinical_case.questions.visible_to_players
+    answer_options = Answer.serialization_options(reveal_solution: @current_user&.admin?)
     json = clinical_case.as_json(except: MODERATION_FIELDS)
-    json["questions"] = questions.includes(:answers).map { |q| q.as_json(include: :answers) }
+    json["questions"] = questions.includes(:answers).map { |q| q.as_json(include: { answers: answer_options }) }
     json.merge("image_url" => image_url(clinical_case)).merge(admin_only_fields(clinical_case))
   end
 

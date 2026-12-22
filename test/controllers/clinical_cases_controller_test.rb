@@ -892,4 +892,61 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Pregunta original", question.text
     assert question.needs_review
   end
+
+  test "player show omits is_correct and description from nested answers" do
+    player = users(:player_one)
+    published_case = ClinicalCase.create!(name: "CasoSeguro", description: "Descripcion", category: @category, status: :published)
+    question = published_case.questions.create!(text: "Pregunta segura")
+    question.answers.create!(text: "Opcion correcta", is_correct: true, description: "Explicacion secreta")
+    question.answers.create!(text: "Opcion incorrecta", is_correct: false, description: "Otra explicacion")
+
+    get "/clinical_cases/#{published_case.id}", headers: player_auth_headers(player), as: :json
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    answers = body["questions"].flat_map { |q| q["answers"] }
+    assert_equal 2, answers.size
+    answers.each do |answer|
+      assert_equal %w[id question_id text], answer.keys.sort
+      assert_not answer.key?("is_correct")
+      assert_not answer.key?("description")
+    end
+  end
+
+  test "player create omits is_correct and description from nested answers" do
+    player = users(:player_one)
+
+    post clinical_cases_url,
+         params: { clinical_case: @valid_clinical_case_attrs },
+         headers: player_auth_headers(player),
+         as: :json
+    assert_response :created
+
+    body = JSON.parse(response.body)
+    answers = body["questions"].flat_map { |q| q["answers"] }
+    assert_equal 2, answers.size
+    answers.each do |answer|
+      assert_equal %w[id question_id text], answer.keys.sort
+      assert_not answer.key?("is_correct")
+      assert_not answer.key?("description")
+    end
+  end
+
+  test "admin show still includes is_correct and description on nested answers" do
+    published_case = ClinicalCase.create!(name: "CasoAdmin", description: "Descripcion", category: @category, status: :published)
+    question = published_case.questions.create!(text: "Pregunta admin")
+    question.answers.create!(text: "Opcion correcta", is_correct: true, description: "Explicacion admin")
+    question.answers.create!(text: "Opcion incorrecta", is_correct: false, description: "Otra explicacion")
+
+    get "/clinical_cases/#{published_case.id}", headers: @auth_headers, as: :json
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    answers = body["questions"].flat_map { |q| q["answers"] }
+    assert_equal 2, answers.size
+    answers.each do |answer|
+      assert answer.key?("is_correct")
+      assert answer.key?("description")
+    end
+  end
 end
