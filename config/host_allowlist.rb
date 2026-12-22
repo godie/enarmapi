@@ -5,13 +5,13 @@ require "uri"
 
 # Resuelve y valida la lista de hosts permitidos (config.hosts) en produccion
 # a partir de ALLOWED_HOSTS (lista separada por comas) o del host de API_URL,
-# con respaldo seguro en DEFAULT_HOST para evitar que config.hosts quede vacio
+# con respaldo seguro en DEFAULT_HOSTS para evitar que config.hosts quede vacio
 # (lo que desactivaria HostAuthorization en Rails).
 #
 # Se carga con require_relative desde config/environments/production.rb porque
 # ese archivo corre antes de que el autoloader de Rails este disponible.
 module HostAllowlist
-  DEFAULT_HOST = "enarmapi.godieboy.com".freeze
+  DEFAULT_HOSTS = %w[enarmapi.godieboy.com enarmapi.onrender.com].freeze
   IPV4_REGEX = /\A(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\z/
   HOSTNAME_LABEL_REGEX = /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/i
 
@@ -40,7 +40,7 @@ module HostAllowlist
         return resolve_api_url_host(raw_api_url)
       end
 
-      { hosts: [ DEFAULT_HOST ], warning: nil }
+      { hosts: DEFAULT_HOSTS, warning: nil }
     end
 
     def resolve_allowed_hosts(raw_allowed)
@@ -62,8 +62,8 @@ module HostAllowlist
       valid.uniq!
       if valid.empty?
         {
-          hosts: [ DEFAULT_HOST ],
-          warning: "ALLOWED_HOSTS no contiene hosts validos; usando respaldo #{DEFAULT_HOST}."
+          hosts: DEFAULT_HOSTS,
+          warning: "ALLOWED_HOSTS no contiene hosts validos; usando respaldo de hosts por defecto."
         }
       elsif had_invalid
         {
@@ -81,8 +81,8 @@ module HostAllowlist
         { hosts: [ host ], warning: nil }
       else
         {
-          hosts: [ DEFAULT_HOST ],
-          warning: "API_URL invalida para config.hosts; usando respaldo #{DEFAULT_HOST}."
+          hosts: DEFAULT_HOSTS,
+          warning: "API_URL invalida para config.hosts; usando respaldo de hosts por defecto."
         }
       end
     end

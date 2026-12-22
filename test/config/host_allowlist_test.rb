@@ -4,8 +4,9 @@ require "uri"
 require Rails.root.join("config/host_allowlist")
 
 class HostAllowlistTest < ActiveSupport::TestCase
-  test "defaults to DEFAULT_HOST when ALLOWED_HOSTS and API_URL are unset" do
-    assert_equal [ HostAllowlist::DEFAULT_HOST ], HostAllowlist.for_env({})
+  test "defaults to DEFAULT_HOSTS including the Render host when env vars are unset" do
+    assert_equal %w[enarmapi.godieboy.com enarmapi.onrender.com], HostAllowlist.for_env({})
+    assert_equal HostAllowlist::DEFAULT_HOSTS, HostAllowlist.for_env({})
     assert_nil HostAllowlist.warning({})
   end
 
@@ -42,16 +43,16 @@ class HostAllowlistTest < ActiveSupport::TestCase
     refute_includes warning, "secret.example.com"
   end
 
-  test "falls back to DEFAULT_HOST when all ALLOWED_HOSTS entries are invalid" do
+  test "falls back to DEFAULT_HOSTS when all ALLOWED_HOSTS entries are invalid" do
     env = { "ALLOWED_HOSTS" => "*, https://bad.example.com, user@host.com, bad_host:99999" }
-    assert_equal [ HostAllowlist::DEFAULT_HOST ], HostAllowlist.for_env(env)
+    assert_equal HostAllowlist::DEFAULT_HOSTS, HostAllowlist.for_env(env)
 
     warning = HostAllowlist.warning(env)
     assert_includes warning, "ALLOWED_HOSTS"
     refute_includes warning, "bad.example.com"
   end
 
-  test "falls back to DEFAULT_HOST when API_URL is non-HTTPS or malformed" do
+  test "falls back to DEFAULT_HOSTS when API_URL is non-HTTPS or malformed" do
     [
       "http://enarmapi.godieboy.com",
       "http://localhost:3000",
@@ -60,7 +61,7 @@ class HostAllowlistTest < ActiveSupport::TestCase
       "not-a-url"
     ].each do |bad_api_url|
       env = { "API_URL" => bad_api_url }
-      assert_equal [ HostAllowlist::DEFAULT_HOST ], HostAllowlist.for_env(env),
+      assert_equal HostAllowlist::DEFAULT_HOSTS, HostAllowlist.for_env(env),
         "Expected fallback for #{bad_api_url.inspect}"
 
       warning = HostAllowlist.warning(env)
@@ -115,7 +116,7 @@ class HostAllowlistTest < ActiveSupport::TestCase
     RUBY
 
     default_output = boot_production(boot_env, script)
-    assert_includes default_output, "HOSTS=enarmapi.godieboy.com"
+    assert_includes default_output, "HOSTS=enarmapi.godieboy.com,enarmapi.onrender.com"
     assert_includes default_output, "EXCLUDE_UP=true"
     assert_includes default_output, "EXCLUDE_API=false"
 
