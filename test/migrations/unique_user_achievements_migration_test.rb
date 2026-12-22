@@ -30,7 +30,12 @@ class UniqueUserAchievementsMigrationTest < ActiveSupport::TestCase
   end
 
   test "up adds the unique index which prevents a second award" do
+    # El schema de test ya trae el indice: se quita primero para ejercitar
+    # realmente el add_index de la migracion.
+    remove_index_if_present
     UserAchievement.delete_all
+    assert_not ActiveRecord::Base.connection.index_exists?(:user_achievements, INDEX, unique: true)
+
     MIGRATION.new.up
     assert ActiveRecord::Base.connection.index_exists?(:user_achievements, INDEX, unique: true)
 
