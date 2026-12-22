@@ -8,6 +8,9 @@ class ClinicalCasesController < ApplicationController
   before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image, :create_question_contribution ]
   before_action :authenticate_user!, only: [ :upload_image ]
 
+  # El store por defecto (Rails.cache) es por proceso (memory_store): alcanza
+  # con el único dyno actual de Render. Si la API escala horizontalmente,
+  # cambiar a un store compartido (Solid Cache / Redis). Ver enarmapi#192.
   rate_limit to: 10, within: 1.hour, only: :create_question_contribution,
     by: -> { Current.user&.id },
     with: -> { render json: { error: "Demasiadas contribuciones. Intenta de nuevo más tarde." }, status: :too_many_requests }

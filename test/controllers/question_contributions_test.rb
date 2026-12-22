@@ -207,6 +207,32 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     assert_equal "rejected", other.reload.status
   end
 
+  test "the 11th contribution in an hour is rate limited with 429" do
+    # rate_limit liga cache_store al definir la clase (NullStore en test): se
+    # inyecta un MemoryStore temporal solo para esta prueba y se restaura.
+    memory_store = ActiveSupport::Cache::MemoryStore.new
+    ClinicalCasesController.class_eval do
+      alias_method :rate_limiting_with_original_store, :rate_limiting
+      define_method(:rate_limiting) { |**kwargs| rate_limiting_with_original_store(**kwargs.merge(store: memory_store)) }
+    end
+
+    10.times do
+      post "/clinical_cases/#{@case.id}/question_contributions",
+           params: contribution_params, headers: @player_headers, as: :json
+      assert_response :created
+    end
+
+    post "/clinical_cases/#{@case.id}/question_contributions",
+         params: contribution_params, headers: @player_headers, as: :json
+    assert_response :too_many_requests
+  ensure
+    ClinicalCasesController.class_eval do
+      remove_method :rate_limiting
+      alias_method :rate_limiting, :rate_limiting_with_original_store
+      remove_method :rate_limiting_with_original_store
+    end
+  end
+
   test "cannot contribute to a non-published case or with fewer than two options" do
     unpublished = ClinicalCase.create!(name: "Pendiente", description: "Desc",
                                        category: categories(:one), status: :pending)
