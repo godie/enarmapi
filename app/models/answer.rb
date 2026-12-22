@@ -8,6 +8,14 @@ class Answer < ApplicationRecord
     id question_id text description is_correct created_at updated_at
   ].freeze
 
+  # Atributos seguros para jugadores antes de responder: omite la clave
+  # (is_correct) y la explicacion (description).
+  PLAYER_PUBLIC_ATTRIBUTES = %w[id question_id text].freeze
+
+  def self.serialization_options(reveal_solution:)
+    reveal_solution ? {} : { only: PLAYER_PUBLIC_ATTRIBUTES }
+  end
+
   # Writer unico de la clave: solo confirm_answer_keys puede fijar is_correct
   # en una pregunta importada pendiente (lo senala con confirming_key?).
   validate :confirmed_key_invariant

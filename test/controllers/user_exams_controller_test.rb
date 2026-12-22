@@ -42,16 +42,46 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
-  test "player does not see is_correct when showing a user_exam" do
+  test "player does not see is_correct or description when showing an in_progress user_exam" do
     player = users(:player_one)
     exam = Exam.create!(name: "Activo", category: categories(:one), active: true)
     ExamQuestion.create!(exam: exam, question: questions(:one), points: 10, position: 1)
-    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+    in_progress_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
 
-    get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
+    get "/user_exams/#{in_progress_exam.id}", headers: player_auth_headers(player), as: :json
 
     assert_response :success
-    assert_not_includes response.body, "is_correct", "player must not see which answer is correct"
+    answers = JSON.parse(response.body).dig("exam", "exam_questions").flat_map { |eq| eq.dig("question", "answers") }
+    assert answers.any?
+    answers.each do |answer|
+      assert_equal %w[id question_id text], answer.keys.sort
+      assert_not answer.key?("is_correct"), "player must not see which answer is correct"
+      assert_not answer.key?("description"), "player must not see answer explanations while in_progress"
+    end
+  end
+
+  test "player sees is_correct and description when showing a completed user_exam" do
+    player = users(:player_one)
+    exam = Exam.create!(name: "Completado", category: categories(:one), active: true)
+    ExamQuestion.create!(exam: exam, question: questions(:one), points: 10, position: 1)
+    completed_exam = UserExam.create!(
+      user: player,
+      exam: exam,
+      status: "completed",
+      started_at: 10.minutes.ago,
+      completed_at: Time.current,
+      score: 10
+    )
+
+    get "/user_exams/#{completed_exam.id}", headers: player_auth_headers(player), as: :json
+
+    assert_response :success
+    answers = JSON.parse(response.body).dig("exam", "exam_questions").flat_map { |eq| eq.dig("question", "answers") }
+    assert answers.any?
+    answers.each do |answer|
+      assert answer.key?("is_correct"), "completed exam should reveal correctness"
+      assert answer.key?("description"), "completed exam should reveal explanations"
+    end
   end
 
   test "an empty exam cannot be started or graded" do
@@ -71,7 +101,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "in_progress", user_exam.reload.status
   end
 
-  test "admin can see is_correct when showing a user_exam" do
+  test "admin can see is_correct and description when showing a user_exam" do
     exam = Exam.create!(name: "Gestion", category: categories(:one), active: true)
     ExamQuestion.create!(exam: exam, question: questions(:one), points: 10, position: 1)
     user_exam = UserExam.create!(user: @user, exam: exam, status: "in_progress", started_at: Time.current)
@@ -79,7 +109,12 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     get "/user_exams/#{user_exam.id}", headers: @auth_headers, as: :json
 
     assert_response :success
-    assert_includes response.body, "is_correct", "admin managing exams still sees correctness"
+    answers = JSON.parse(response.body).dig("exam", "exam_questions").flat_map { |eq| eq.dig("question", "answers") }
+    assert answers.any?
+    answers.each do |answer|
+      assert answer.key?("is_correct"), "admin managing exams still sees correctness"
+      assert answer.key?("description"), "admin managing exams still sees explanations"
+    end
   end
 
   test "completing an in-progress user_exam records answers, calculates score, and returns unlocked_achievements" do

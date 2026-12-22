@@ -30,6 +30,10 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
   test "model serializable_hash only exposes public attributes" do
     assert_equal Question::PUBLIC_ATTRIBUTES.sort, @question.serializable_hash.keys.sort
     assert_equal Answer::PUBLIC_ATTRIBUTES.sort, @answer.serializable_hash.keys.sort
+    assert_equal({}, Answer.serialization_options(reveal_solution: true))
+    assert_equal({ only: Answer::PLAYER_PUBLIC_ATTRIBUTES }, Answer.serialization_options(reveal_solution: false))
+    assert_equal Answer::PLAYER_PUBLIC_ATTRIBUTES.sort,
+                 @answer.serializable_hash(Answer.serialization_options(reveal_solution: false)).keys.sort
     INTERNAL_KEYS.each do |key|
       assert_not_includes @question.serializable_hash.keys, key
       assert_not_includes @answer.serializable_hash.keys, key
@@ -68,15 +72,21 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
     assert question["id"]
     assert_equal "Pregunta sintetica", question["text"]
     assert question["answers"].any?
-    assert question["answers"].first.key?("id")
-    assert question["answers"].first.key?("text")
-    assert question["answers"].first.key?("description")
+    question["answers"].each do |answer|
+      assert_equal Answer::PLAYER_PUBLIC_ATTRIBUTES.sort, answer.keys.sort
+      assert_not answer.key?("is_correct"), "jugador no ve la clave en casos clinicos"
+      assert_not answer.key?("description"), "jugador no ve la explicacion en casos clinicos"
+    end
 
     get "/user_exams/#{@user_exam.id}", headers: @player_headers, as: :json
     assert_response :success
     eq = JSON.parse(response.body).dig("exam", "exam_questions").find { |e| e["question_id"] == @question.id }
     assert_equal "Pregunta sintetica", eq.dig("question", "text")
-    assert_not eq.dig("question", "answers").first.key?("is_correct"), "jugador no ve la clave"
+    eq.dig("question", "answers").each do |answer|
+      assert_equal Answer::PLAYER_PUBLIC_ATTRIBUTES.sort, answer.keys.sort
+      assert_not answer.key?("is_correct"), "jugador no ve la clave"
+      assert_not answer.key?("description"), "jugador no ve la explicacion en simulacro en progreso"
+    end
   end
 
   test "practice answers do not expose internal key fields" do

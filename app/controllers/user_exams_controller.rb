@@ -12,13 +12,16 @@ class UserExamsController < ApplicationController
 
   # GET /user_exams/1
   def show
+    reveal_solution = @current_user.admin? || @user_exam.status == "completed"
     json = @user_exam.as_json(include: {
       exam: {
         include: {
           exam_questions: {
             include: {
               question: {
-                include: :answers
+                include: {
+                  answers: Answer.serialization_options(reveal_solution: reveal_solution)
+                }
               }
             }
           }
@@ -26,14 +29,6 @@ class UserExamsController < ApplicationController
       },
       user_exam_answers: {}
     })
-
-    # Al resolver el simulacro no se le dice al jugador cual respuesta es la
-    # correcta; el admin si lo ve (gestion).
-    unless @current_user.admin?
-      json["exam"]["exam_questions"].each do |eq|
-        (eq["question"]["answers"] || []).each { |answer| answer.delete("is_correct") }
-      end
-    end
 
     render json: json
   end
