@@ -1,7 +1,7 @@
 require "test_helper"
 
 class ClinicalCaseTest < ActiveSupport::TestCase
-  fixtures :categories
+  fixtures :users, :categories
   # Associations
   test "should belong to category" do
     clinical_case = ClinicalCase.new
@@ -154,5 +154,54 @@ class ClinicalCaseTest < ActiveSupport::TestCase
     )
 
     assert clinical_case.valid?, clinical_case.errors.full_messages.join(", ")
+  end
+
+  test "pending_cap_exceeded? counts only pending cases for the user" do
+    user = users(:user_one)
+    ClinicalCase::MAX_PENDING_PER_USER.times do |i|
+      ClinicalCase.create!(name: "Published #{i}", category: @category, status: :published, user: user)
+    end
+
+    assert_not ClinicalCase.pending_cap_exceeded?(user)
+
+    ClinicalCase::MAX_PENDING_PER_USER.times do |i|
+      ClinicalCase.create!(name: "Pending #{i}", category: @category, status: :pending, user: user)
+    end
+
+    assert ClinicalCase.pending_cap_exceeded?(user)
+  end
+
+  test "create_for_user! raises PendingCapExceeded when enforce_pending_cap is true and cap reached" do
+    user = users(:user_one)
+    ClinicalCase::MAX_PENDING_PER_USER.times do |i|
+      ClinicalCase.create!(name: "Capped #{i}", category: @category, status: :pending, user: user)
+    end
+
+    error = assert_raises(ClinicalCase::PendingCapExceeded) do
+      ClinicalCase.create_for_user!(
+        user: user,
+        attributes: { name: "Over Cap", category_id: @category.id },
+        enforce_pending_cap: true
+      )
+    end
+
+    assert_equal ClinicalCase.pending_cap_error_message, error.message
+  end
+
+  test "create_for_user! bypasses pending cap when enforce_pending_cap is false" do
+    admin = users(:admin)
+    ClinicalCase::MAX_PENDING_PER_USER.times do |i|
+      ClinicalCase.create!(name: "Admin Capped #{i}", category: @category, status: :pending, user: admin)
+    end
+
+    created = ClinicalCase.create_for_user!(
+      user: admin,
+      attributes: { name: "Admin Allowed", category_id: @category.id, status: :published },
+      enforce_pending_cap: false
+    )
+
+    assert created.persisted?
+    assert created.published?
+    assert_equal admin.id, created.user_id
   end
 end

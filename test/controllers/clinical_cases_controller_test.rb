@@ -949,4 +949,228 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
       assert answer.key?("description")
     end
   end
+
+  # --- Rate limit, pending cap, and magic-byte image checks on create/update ---
+  test "player create enforces rate limit and returns 429 when exceeded" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    10.times do |i|
+      post clinical_cases_url,
+           params: { clinical_case: { name: "RateLimitCase #{i}", description: "Desc", category_id: @category.id } },
+           headers: headers,
+           as: :json
+      assert_response :created
+    end
+
+    assert_no_difference("ClinicalCase.count") do
+      post clinical_cases_url,
+           params: { clinical_case: { name: "RateLimitCase Over", description: "Desc", category_id: @category.id } },
+           headers: headers,
+           as: :json
+    end
+
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+  ensure
+    store&.clear
+    ApplicationController.rate_limit_store = nil
+  end
+
+  test "admin create is not blocked by player rate limit" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+
+    11.times do |i|
+      post clinical_cases_url,
+           params: { clinical_case: { name: "AdminRateCase #{i}", description: "Desc", category_id: @category.id } },
+           headers: @auth_headers,
+           as: :json
+      assert_response :created
+    end
+  ensure
+    store&.clear
+    ApplicationController.rate_limit_store = nil
+  end
+
+  test "player create enforces pending cap and returns 422 when reached" do
+    player = users(:player_one)
+    ClinicalCase::MAX_PENDING_PER_USER.times do |i|
+      ClinicalCase.create!(name: "PendingCase #{i}", category: @category, status: :pending, user: player)
+    end
+
+    assert_no_difference("ClinicalCase.count") do
+      post clinical_cases_url,
+           params: { clinical_case: @valid_clinical_case_attrs },
+           headers: player_auth_headers(player),
+           as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal ClinicalCase.pending_cap_error_message, JSON.parse(response.body)["error"]
+  end
+
+  test "admin create is not blocked by pending cap" do
+    ClinicalCase::MAX_PENDING_PER_USER.times do |i|
+      ClinicalCase.create!(name: "AdminPendingCase #{i}", category: @category, status: :pending, user: @admin_user)
+    end
+
+    assert_difference("ClinicalCase.count", 1) do
+      post clinical_cases_url,
+           params: { clinical_case: @valid_clinical_case_attrs.merge(status: "published") },
+           headers: @auth_headers,
+           as: :json
+    end
+
+    assert_response :created
+    assert_equal "published", JSON.parse(response.body)["status"]
+  end
+
+  test "create rejects spoofed fake.png with plain-text payload and image/png content type" do
+    player = users(:player_one)
+    file = Tempfile.new([ "fake", ".png" ])
+    file.write("not-an-image")
+    file.rewind
+    spoofed = Rack::Test::UploadedFile.new(file.path, "image/png", original_filename: "fake.png")
+
+    assert_no_difference("ClinicalCase.count") do
+      post clinical_cases_url,
+           params: {
+             clinical_case: {
+               name: "SpoofedOnCreate",
+               description: "Desc",
+               category_id: @category.id,
+               image: spoofed
+             }
+           },
+           headers: player_auth_headers(player)
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+  ensure
+    file&.close!
+  end
+
+  test "create rejects malformed non-file image parameter" do
+    player = users(:player_one)
+
+    assert_no_difference("ClinicalCase.count") do
+      post clinical_cases_url,
+           params: {
+             clinical_case: {
+               name: "MalformedImageOnCreate",
+               description: "Desc",
+               category_id: @category.id,
+               image: "not-a-file"
+             }
+           },
+           headers: player_auth_headers(player),
+           as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+  end
+
+  test "create allows valid png upload" do
+    player = users(:player_one)
+    png = fixture_file_upload("test/fixtures/files/sample.png", "image/png")
+
+    assert_difference("ClinicalCase.count", 1) do
+      post clinical_cases_url,
+           params: {
+             clinical_case: {
+               name: "ValidPngOnCreate",
+               description: "Desc",
+               category_id: @category.id,
+               image: png
+             }
+           },
+           headers: player_auth_headers(player)
+    end
+
+    assert_response :created
+    created_case = ClinicalCase.find(JSON.parse(response.body)["id"])
+    assert created_case.image.attached?, "valid PNG should be attached on create"
+  end
+
+  test "create allows valid jpeg upload" do
+    player = users(:player_one)
+    file = Tempfile.new([ "valid", ".jpg" ])
+    file.binmode
+    file.write("\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9".b)
+    file.rewind
+    jpeg = Rack::Test::UploadedFile.new(file.path, "image/jpeg", original_filename: "valid.jpg")
+
+    assert_difference("ClinicalCase.count", 1) do
+      post clinical_cases_url,
+           params: {
+             clinical_case: {
+               name: "ValidJpegOnCreate",
+               description: "Desc",
+               category_id: @category.id,
+               image: jpeg
+             }
+           },
+           headers: player_auth_headers(player)
+    end
+
+    assert_response :created
+    created_case = ClinicalCase.find(JSON.parse(response.body)["id"])
+    assert created_case.image.attached?, "valid JPEG should be attached on create"
+  ensure
+    file&.close!
+  end
+
+  test "create allows blank image parameter" do
+    player = users(:player_one)
+
+    assert_difference("ClinicalCase.count", 1) do
+      post clinical_cases_url,
+           params: {
+             clinical_case: {
+               name: "BlankImageOnCreate",
+               description: "Desc",
+               category_id: @category.id,
+               image: ""
+             }
+           },
+           headers: player_auth_headers(player)
+    end
+
+    assert_response :created
+    created_case = ClinicalCase.find(JSON.parse(response.body)["id"])
+    assert_not created_case.image.attached?
+  end
+
+  test "update rejects spoofed fake.png without removing existing valid image" do
+    cc = ClinicalCase.create!(name: "SpoofedOnUpdate", category: @category, status: :published)
+    cc.image.attach(
+      io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
+      filename: "original.png",
+      content_type: "image/png"
+    )
+    original_blob_id = cc.reload.image.blob_id
+
+    file = Tempfile.new([ "fake", ".png" ])
+    file.write("not-an-image")
+    file.rewind
+    spoofed = Rack::Test::UploadedFile.new(file.path, "image/png", original_filename: "fake.png")
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { name: "UpdatedName", image: spoofed } },
+        headers: @auth_headers
+
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+    cc.reload
+    assert_equal "SpoofedOnUpdate", cc.name
+    assert cc.image.attached?, "existing valid image must remain attached"
+    assert_equal original_blob_id, cc.image.blob_id
+  ensure
+    file&.close!
+  end
 end
