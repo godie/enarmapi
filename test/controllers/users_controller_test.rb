@@ -911,6 +911,194 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil legacy.password_digest
   end
 
+  # --- JWT token_version & Revocation Tests ---
+  test "login encodes ver matching user token_version and rejects missing or mismatched ver with 401" do
+    user = User.create!(
+      username: "veruser",
+      email: "veruser@example.com",
+      password: "password123",
+      password_confirmation: "password123"
+    )
+
+    post login_users_url, params: { email: user.email, password: "password123" }, as: :json
+    assert_response :success
+    decoded = JsonWebToken.decode(json_response["token"])
+    assert_equal 0, decoded[:ver]
+
+    # Missing ver claim -> 401
+    token_without_ver = JsonWebToken.encode(user_id: user.id, player_id: user.id)
+    get user_url(user), headers: { "Authorization" => "Bearer #{token_without_ver}" }, as: :json
+    assert_response :unauthorized
+    assert_equal "No autorizado", json_response["error"]
+
+    # Non-integer ver claim -> 401
+    token_string_ver = JsonWebToken.encode(user_id: user.id, ver: "0")
+    get user_url(user), headers: { "Authorization" => "Bearer #{token_string_ver}" }, as: :json
+    assert_response :unauthorized
+
+    # Mismatched ver claim -> 401
+    token_wrong_ver = JsonWebToken.encode(user_id: user.id, ver: user.token_version + 1)
+    get user_url(user), headers: { "Authorization" => "Bearer #{token_wrong_ver}" }, as: :json
+    assert_response :unauthorized
+  end
+
+  test "admin password update via PATCH /users/:id increments token_version and invalidates old JWTs" do
+    target = User.create!(
+      username: "adminreset",
+      email: "adminreset@example.com",
+      password: "password123",
+      password_confirmation: "password123"
+    )
+    old_headers = player_auth_headers(target)
+
+    get user_url(target), headers: old_headers, as: :json
+    assert_response :success
+
+    # Non-password update keeps token_version and existing JWT valid
+    patch user_url(target),
+          params: { user: { name: "Solo Nombre" } },
+          headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 0, target.reload.token_version
+    get user_url(target), headers: old_headers, as: :json
+    assert_response :success
+
+    # Password update increments token_version and revokes old JWT
+    patch user_url(target),
+          params: { user: { password: "newpassword456", password_confirmation: "newpassword456" } },
+          headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal 1, target.reload.token_version
+
+    get user_url(target), headers: old_headers, as: :json
+    assert_response :unauthorized
+  end
+
+  test "POST /users/me/password increments token_version and invalidates pre-existing JWTs" do
+    user = User.create!(
+      username: "selfpwd",
+      email: "selfpwd@example.com",
+      password: "password123",
+      password_confirmation: "password123"
+    )
+    old_headers = player_auth_headers(user)
+
+    post me_password_users_url,
+         params: { current_password: "password123", password: "newpassword456", password_confirmation: "newpassword456" },
+         headers: old_headers, as: :json
+    assert_response :success
+    assert_equal 1, user.reload.token_version
+
+    get user_url(user), headers: old_headers, as: :json
+    assert_response :unauthorized
+  end
+
+  test "revoked admin JWT cannot assign admin role on POST /users" do
+    stale_admin_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @admin_user.id, ver: @admin_user.token_version + 99)}" }
+
+    post users_url,
+         params: { user: @valid_user_attrs.merge(role: "admin") },
+         headers: stale_admin_headers, as: :json
+    assert_response :created
+    created = User.find_by!(email: @valid_user_attrs[:email])
+    assert_equal "player", created.role
+  end
+
+  # --- Rate Limiting Tests ---
+  test "rate limits POST /users/login and legacy POST /players/login with 429 JSON" do
+    UsersController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+
+    5.times do
+      post login_users_url, params: { email: "nope@example.com", password: "wrong" }, as: :json
+      assert_response :unauthorized
+    end
+
+    5.times do
+      post "/players/login", params: { email: "nope@example.com", password: "wrong" }, as: :json
+      assert_response :unauthorized
+    end
+
+    post login_users_url, params: { email: "nope@example.com", password: "wrong" }, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+
+    post "/players/login", params: { email: "nope@example.com", password: "wrong" }, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    UsersController.rate_limit_store = nil
+  end
+
+  test "rate limits POST /users registration with 429 JSON" do
+    UsersController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+
+    5.times do |i|
+      post users_url,
+           params: { user: @valid_user_attrs.merge(email: "rl#{i}@example.com", username: "rluser#{i}") },
+           as: :json
+      assert_response :created
+    end
+
+    post users_url,
+         params: { user: @valid_user_attrs.merge(email: "rl6@example.com", username: "rluser6") },
+         as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    UsersController.rate_limit_store = nil
+  end
+
+  test "rate limits google_login and facebook_login independently with 429 JSON" do
+    UsersController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+
+    10.times do
+      post google_login_users_url, params: {}, as: :json
+      assert_response :bad_request
+    end
+
+    post google_login_users_url, params: {}, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+
+    # facebook_login has its own isolated counter
+    10.times do
+      post facebook_login_users_url, params: {}, as: :json
+      assert_response :bad_request
+    end
+
+    post facebook_login_users_url, params: {}, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    UsersController.rate_limit_store = nil
+  end
+
+  test "rate limits POST /users/me/password with 429 JSON" do
+    UsersController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+    user = User.create!(
+      username: "rlpwd",
+      email: "rlpwd@example.com",
+      password: "password123",
+      password_confirmation: "password123"
+    )
+    headers = player_auth_headers(user)
+
+    5.times do
+      post me_password_users_url,
+           params: { current_password: "wrong", password: "newpassword456", password_confirmation: "newpassword456" },
+           headers: headers, as: :json
+      assert_response :forbidden
+    end
+
+    post me_password_users_url,
+         params: { current_password: "wrong", password: "newpassword456", password_confirmation: "newpassword456" },
+         headers: headers, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    UsersController.rate_limit_store = nil
+  end
+
   private
 
   def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook", email_verified: true)

@@ -1,6 +1,30 @@
 class ApplicationController < ActionController::API
   include SetCurrentRequestDetails
 
+  class RateLimitStoreProxy
+    def initialize(controller_class)
+      @controller_class = controller_class
+    end
+
+    def increment(...)
+      current_store.increment(...)
+    end
+
+    def method_missing(method, *args, **kwargs, &block)
+      current_store.public_send(method, *args, **kwargs, &block)
+    end
+
+    def respond_to_missing?(method, include_private = false)
+      current_store.respond_to?(method, include_private) || super
+    end
+
+    private
+
+    def current_store
+      @controller_class.rate_limit_store || Rails.cache
+    end
+  end
+
   # Orden importante: Rails busca el handler MAS RECIENTE declarado primero.
   # StandardError va primero para que los handlers especificos de abajo ganen.
   rescue_from StandardError, with: :render_internal_error
@@ -36,7 +60,8 @@ class ApplicationController < ActionController::API
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
     Current.user = nil
-    Current.user = User.find_by(id: user_id) if user_id
+    user = User.find_by(id: user_id) if user_id
+    Current.user = user if user && valid_token_version?(token, user)
     @current_user = Current.user # Compatibilidad con controladores existentes
     render json: { error: "No autorizado" }, status: :unauthorized unless Current.user
   end
@@ -86,6 +111,10 @@ class ApplicationController < ActionController::API
   def pagination_params(default_per_page: nil)
     per_page = normalized_per_page(default: default_per_page)
     per_page ? { page: normalized_page, per_page: per_page } : { page: normalized_page }
+  end
+
+  def valid_token_version?(token, user)
+    token[:ver].is_a?(Integer) && token[:ver] == user.token_version
   end
 
   def decoded_token

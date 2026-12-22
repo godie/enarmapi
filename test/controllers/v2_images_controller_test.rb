@@ -3,7 +3,7 @@ require "test_helper"
 class V2ImagesControllerTest < ActionDispatch::IntegrationTest
   setup do
     @user = User.create!(email: "images-#{SecureRandom.hex(4)}@example.com", password: "password123", username: "img#{SecureRandom.hex(3)}")
-    @headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @user.id)}" }
+    @headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @user.id, ver: @user.token_version)}" }
     @category = Category.create!(name: "Images Cat #{SecureRandom.hex(3)}")
   end
 

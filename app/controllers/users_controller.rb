@@ -1,10 +1,30 @@
 class UsersController < ApplicationController
+  class_attribute :rate_limit_store, default: nil
+  RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new(self)
+  RATE_LIMIT_RESPONSE = -> {
+    render json: { error: "Demasiados intentos. Intenta de nuevo más tarde." }, status: :too_many_requests
+  }
+
+  rate_limit to: 10, within: 1.minute, only: :login, name: "login",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 5, within: 1.minute, only: :create, name: "create",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 10, within: 1.minute, only: :google_login, name: "google_login",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 10, within: 1.minute, only: :facebook_login, name: "facebook_login",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+
   before_action :authenticate_admin!, only: %i[index destroy]
   before_action :authenticate_user!, only: %i[show update stats contributions change_password change_username]
   # create es publico (registro), pero si viene token de admin lo cargamos para
   # permitir :role. Un jugador o anonimo no puede auto-asignarse rol.
   before_action :set_current_user_if_present, only: :create
   before_action :set_user, only: %i[show update destroy]
+
+  rate_limit to: 5, within: 1.minute, only: :change_password, name: "change_password",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { Current.user&.id || request.remote_ip },
+    with: RATE_LIMIT_RESPONSE
 
   # GET /users
   def index
@@ -292,8 +312,8 @@ class UsersController < ApplicationController
   def set_current_user_if_present
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
-    @current_user = User.find_by(id: user_id) if user_id
-    @current_user = nil unless @current_user&.admin?
+    user = User.find_by(id: user_id) if user_id
+    @current_user = user if user&.admin? && valid_token_version?(token, user)
   end
 
   def set_user
@@ -332,7 +352,7 @@ class UsersController < ApplicationController
   end
 
   def user_json(user)
-    token = JsonWebToken.encode(user_id: user.id, player_id: user.id)
+    token = JsonWebToken.encode(user_id: user.id, player_id: user.id, ver: user.token_version)
     {
       id: user.id,
       name: user.name,

@@ -350,6 +350,122 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_nil @user.email_verified_at, "la verificacion debe revertirse"
     assert_nil token_record.reload.used_at, "el token no debe quedar consumido"
   end
+
+  test "issuing a second reset token invalidates prior usable reset tokens for the same user" do
+    other_user = users(:player_one)
+    other_token = PasswordResetToken.issue_for(other_user)
+
+    first_token = PasswordResetToken.issue_for(@user)
+    second_token = PasswordResetToken.issue_for(@user)
+
+    post "/users/password/reset/validate", params: { token: first_token }, as: :json
+    assert_response :success
+    assert_equal false, json_response["valid"]
+
+    post "/users/password/reset",
+         params: { token: first_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :bad_request
+
+    post "/users/password/reset/validate", params: { token: second_token }, as: :json
+    assert_response :success
+    assert_equal true, json_response["valid"]
+
+    post "/users/password/reset/validate", params: { token: other_token }, as: :json
+    assert_response :success
+    assert_equal true, json_response["valid"]
+  end
+
+  test "completing a password reset increments token_version and invalidates pre-reset JWTs" do
+    pre_reset_headers = player_auth_headers(@user)
+    initial_version = @user.token_version
+
+    get user_url(@user), headers: pre_reset_headers, as: :json
+    assert_response :success
+
+    raw_token = PasswordResetToken.issue_for(@user)
+    post "/users/password/reset",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }
+    assert_response :success
+
+    @user.reload
+    assert_equal initial_version + 1, @user.token_version
+
+    get user_url(@user), headers: pre_reset_headers, as: :json
+    assert_response :unauthorized
+    assert_equal "No autorizado", json_response["error"]
+
+    post login_users_url, params: { email: @user.email, password: "nueva123" }, as: :json
+    assert_response :success
+    fresh_token = json_response["token"]
+    assert_equal @user.token_version, JsonWebToken.decode(fresh_token)[:ver]
+
+    get user_url(@user), headers: { "Authorization" => "Bearer #{fresh_token}" }, as: :json
+    assert_response :success
+  end
+
+  test "failed password reset does not increment token_version or invalidate existing JWTs" do
+    headers = player_auth_headers(@user)
+    initial_version = @user.token_version
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    post "/users/password/reset",
+         params: { token: raw_token, password: "corta", password_confirmation: "corta" }
+    assert_response :unprocessable_entity
+
+    assert_equal initial_version, @user.reload.token_version
+    get user_url(@user), headers: headers, as: :json
+    assert_response :success
+  end
+
+  test "rate limits POST /users/password/forgot with 429 JSON while keeping generic 200 under the limit" do
+    PasswordResetsController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+
+    5.times do
+      post "/users/password/forgot", params: { email: "nadie@example.com" }, as: :json
+      assert_response :success
+    end
+
+    post "/users/password/forgot", params: { email: "nadie@example.com" }, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    PasswordResetsController.rate_limit_store = nil
+  end
+
+  test "rate limits POST /users/password/reset with 429 JSON" do
+    PasswordResetsController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+
+    10.times do
+      post "/users/password/reset",
+           params: { token: "invalido", password: "nueva123", password_confirmation: "nueva123" },
+           as: :json
+      assert_response :bad_request
+    end
+
+    post "/users/password/reset",
+         params: { token: "invalido", password: "nueva123", password_confirmation: "nueva123" },
+         as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    PasswordResetsController.rate_limit_store = nil
+  end
+
+  test "rate limits POST /users/password/reset/validate with 429 JSON" do
+    PasswordResetsController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
+    raw_token = PasswordResetToken.issue_for(@user)
+
+    20.times do
+      post "/users/password/reset/validate", params: { token: raw_token }, as: :json
+      assert_response :success
+    end
+
+    post "/users/password/reset/validate", params: { token: raw_token }, as: :json
+    assert_response :too_many_requests
+    assert json_response["error"].present?
+  ensure
+    PasswordResetsController.rate_limit_store = nil
+  end
 end
 
 # Dos resets concurrentes con el MISMO token: solo uno debe ganar.

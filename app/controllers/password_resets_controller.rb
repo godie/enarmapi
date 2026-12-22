@@ -1,4 +1,17 @@
 class PasswordResetsController < ApplicationController
+  class_attribute :rate_limit_store, default: nil
+  RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new(self)
+  RATE_LIMIT_RESPONSE = -> {
+    render json: { error: "Demasiados intentos. Intenta de nuevo más tarde." }, status: :too_many_requests
+  }
+
+  rate_limit to: 5, within: 15.minutes, only: :create, name: "forgot",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 10, within: 15.minutes, only: :update, name: "reset",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+  rate_limit to: 20, within: 15.minutes, only: :validate, name: "validate",
+    store: RATE_LIMIT_STORE_PROXY, with: RATE_LIMIT_RESPONSE
+
   # El flujo de reset es el unico endpoint sin auth: el usuario todavia no
   # puede iniciar sesion.
   # POST /users/password/forgot

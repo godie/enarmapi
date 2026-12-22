@@ -3,7 +3,7 @@ require "test_helper"
 class V2ErrorsControllerTest < ActionDispatch::IntegrationTest
   setup do
     @user = User.create!(email: "errors-#{SecureRandom.hex(4)}@example.com", password: "password123", username: "err#{SecureRandom.hex(3)}")
-    @headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @user.id)}" }
+    @headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @user.id, ver: @user.token_version)}" }
 
     @category = Category.create!(name: "Errors Cat #{SecureRandom.hex(3)}")
     @question = Question.create!(text: "q repetida", category: @category)

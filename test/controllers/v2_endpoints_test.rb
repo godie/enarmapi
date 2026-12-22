@@ -4,7 +4,7 @@ class V2EndpointsTest < ActionDispatch::IntegrationTest
   setup do
     @user = User.create!(email: "test@example.com", password: "password123", username: "testuser")
     @category = Category.create!(name: "Test Category")
-    @token = JsonWebToken.encode(user_id: @user.id)
+    @token = JsonWebToken.encode(user_id: @user.id, ver: @user.token_version)
     @headers = { "Authorization" => "Bearer #{@token}" }
   end
 

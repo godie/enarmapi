@@ -6,8 +6,8 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
   setup do
     @admin = User.create!(email: "admin-v2@example.com", password: "password123", username: "adminv2", role: :admin)
     @player = User.create!(email: "player-v2@example.com", password: "password123", username: "playerv2")
-    @admin_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @admin.id)}" }
-    @player_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @player.id)}" }
+    @admin_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @admin.id, ver: @admin.token_version)}" }
+    @player_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: @player.id, ver: @player.token_version)}" }
   end
 
   test "admin stats returns global counters" do

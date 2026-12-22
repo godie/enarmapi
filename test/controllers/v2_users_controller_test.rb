@@ -3,7 +3,7 @@ require "test_helper"
 class V2UsersControllerTest < ActionDispatch::IntegrationTest
   setup do
     @user = User.create!(email: "profile@example.com", password: "password123", username: "profiledoc")
-    @token = JsonWebToken.encode(user_id: @user.id)
+    @token = JsonWebToken.encode(user_id: @user.id, ver: @user.token_version)
     @headers = { "Authorization" => "Bearer #{@token}" }
   end
 
