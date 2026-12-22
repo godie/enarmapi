@@ -36,7 +36,8 @@ class ApplicationController < ActionController::API
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
     Current.user = nil
-    Current.user = User.find_by(id: user_id) if user_id
+    user = User.find_by(id: user_id) if user_id
+    Current.user = user if user && valid_token_version?(token, user)
     @current_user = Current.user # Compatibilidad con controladores existentes
     render json: { error: "No autorizado" }, status: :unauthorized unless Current.user
   end
@@ -62,6 +63,16 @@ class ApplicationController < ActionController::API
   end
 
   private
+
+  # Tokens emitidos antes del deploy no traen 'ver': se aceptan mientras la
+  # version del usuario siga en 0, y se rechazan tras cualquier incremento
+  # (cambio o reseteo de contrasena). Ver enarmapi#258.
+  def valid_token_version?(token, user)
+    ver = token[:ver]
+    return user.token_version.to_i.zero? if ver.nil?
+
+    ver.is_a?(Integer) && ver == user.token_version.to_i
+  end
 
   # Normaliza page/per_page a enteros positivos. Un page mal formado (hash,
   # string, negativo) cae a 1 y per_page se limita a MAX_PER_PAGE, para que un

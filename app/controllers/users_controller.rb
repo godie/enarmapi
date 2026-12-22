@@ -292,8 +292,8 @@ class UsersController < ApplicationController
   def set_current_user_if_present
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
-    @current_user = User.find_by(id: user_id) if user_id
-    @current_user = nil unless @current_user&.admin?
+    candidate = User.find_by(id: user_id) if user_id
+    @current_user = candidate if candidate&.admin? && valid_token_version?(token, candidate)
   end
 
   def set_user
@@ -343,7 +343,7 @@ class UsersController < ApplicationController
       role: user.role,
       preferences: user.preferences_hash
     }
-    payload[:token] = JsonWebToken.encode(user_id: user.id, player_id: user.id) if include_token
+    payload[:token] = JsonWebToken.encode(user_id: user.id, player_id: user.id, ver: user.token_version) if include_token
     payload
   end
 

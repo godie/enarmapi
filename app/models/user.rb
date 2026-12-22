@@ -75,6 +75,7 @@ class User < ApplicationRecord
   end
 
   before_save :reset_email_verification, if: -> { persisted? && will_save_change_to_email? && !will_save_change_to_email_verified_at? }
+  before_save :increment_token_version, if: -> { persisted? && will_save_change_to_password_digest? }
 
   def email_verified?
     email_verified_at.present?
@@ -183,5 +184,9 @@ class User < ApplicationRecord
 
   def reset_email_verification
     self.email_verified_at = nil
+  end
+
+  def increment_token_version
+    self.token_version = token_version.to_i + 1
   end
 end

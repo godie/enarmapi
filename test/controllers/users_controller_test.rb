@@ -1043,6 +1043,43 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal user.id, decoded[:player_id]
   end
 
+  test "pre-deploy tokens without ver claim stay valid while token_version is 0" do
+    user = User.create!(username: "legacyver", email: "legacyver@example.com", password: "password123")
+    assert_equal 0, user.token_version
+    legacy_token = JsonWebToken.encode(user_id: user.id) # sin 'ver'
+
+    get "/users/me/stats", headers: { "Authorization" => "Bearer #{legacy_token}" }, as: :json
+    assert_response :success
+  end
+
+  test "tokens are revoked after password change and after password reset" do
+    user = User.create!(username: "revokever", email: "revokever@example.com", password: "password123")
+    legacy_token = JsonWebToken.encode(user_id: user.id) # pre-deploy, sin 'ver'
+
+    post "/users/me/password",
+         params: { current_password: "password123", password: "nuevaclave123", password_confirmation: "nuevaclave123" },
+         headers: player_auth_headers(user), as: :json
+    assert_response :success
+    assert_equal 1, user.reload.token_version
+
+    get "/users/me/stats", headers: { "Authorization" => "Bearer #{legacy_token}" }, as: :json
+    assert_response :unauthorized
+
+    current_token = JsonWebToken.encode(user_id: user.id, ver: user.token_version)
+    get "/users/me/stats", headers: { "Authorization" => "Bearer #{current_token}" }, as: :json
+    assert_response :success
+
+    raw_token = PasswordResetToken.issue_for(user)
+    post "/users/password/reset",
+         params: { token: raw_token, password: "terceraclave", password_confirmation: "terceraclave" },
+         as: :json
+    assert_response :success
+    assert_equal 2, user.reload.token_version
+
+    get "/users/me/stats", headers: { "Authorization" => "Bearer #{current_token}" }, as: :json
+    assert_response :unauthorized
+  end
+
   def stub_facebook_verification(facebook_id, email:, name: "Usuario Facebook", email_verified: true)
     service = mock("facebook_service")
     service.stubs(:verify).returns(
