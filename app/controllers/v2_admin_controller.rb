@@ -48,8 +48,11 @@ class V2AdminController < ApplicationController
     settings.provider = provider
     settings.base_url = base_url
     settings.model = model
+    # Sin cambios no se reatribuye la ultima modificacion a otro admin.
+    return render json: ai_settings_json(settings) if changed.empty?
+
     settings.updated_by_id = Current.user.id
-    settings.last_changed_fields = changed.to_json if changed.any?
+    settings.last_changed_fields = changed.to_json
 
     if settings.save
       render json: ai_settings_json(settings)

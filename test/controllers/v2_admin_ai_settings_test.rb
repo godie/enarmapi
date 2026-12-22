@@ -171,6 +171,27 @@ class V2AdminAiSettingsTest < ActionDispatch::IntegrationTest
     assert_no_secret_leak AiSettings.instance.last_changed_fields
   end
 
+  test "a no-op PUT by another admin does not rewrite audit attribution or timestamp" do
+    save_settings
+    assert_response :success
+    before = AiSettings.instance
+    original = { updated_by_id: before.updated_by_id, updated_at: before.updated_at,
+                 last_changed_fields: before.last_changed_fields }
+
+    other_admin = User.create!(email: "ai-admin-3@example.com", password: "password123",
+                               username: "aiadmin3", role: :admin)
+    other_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: other_admin.id)}" }
+    put "/v2/admin/ai_settings",
+        params: { provider: "openai_compatible", base_url: VALID_URL,
+                  model: "synthetic/free-model" },
+        headers: other_headers, as: :json
+    assert_response :success
+
+    after = AiSettings.instance
+    assert_equal original, { updated_by_id: after.updated_by_id, updated_at: after.updated_at,
+                             last_changed_fields: after.last_changed_fields }
+  end
+
   test "only admins can read, update or test AI settings" do
     get "/v2/admin/ai_settings", headers: @player_headers
     assert_response :forbidden
