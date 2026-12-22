@@ -4,8 +4,8 @@ class ClinicalCasesController < ApplicationController
   # notas de moderacion). Ver enarmapi#190.
   MODERATION_FIELDS = [ :moderation_notes, :rejection_reason ].freeze
 
-  before_action :authenticate_admin_or_player!, only: [ :index, :show, :create ]
-  before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image ]
+  before_action :authenticate_admin_or_player!, only: [ :index, :show, :create, :create_question_contribution ]
+  before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image, :create_question_contribution ]
   before_action :authenticate_user!, only: [ :upload_image ]
   before_action :set_clinical_case, only: %i[ show update destroy upload_image ]
 
@@ -24,7 +24,7 @@ class ClinicalCasesController < ApplicationController
       @cases = @cases.where("LOWER(name) LIKE ?", query)
     end
     # Conteo de preguntas en una sola consulta agregada (evita N+1 en el admin).
-    counts = Question.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
+    counts = Question.visible_to_players.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
     cases_json = @cases.map do |c|
       c.as_json(except: MODERATION_FIELDS)
        .merge("questions_count" => counts[c.id] || 0)
@@ -83,6 +83,39 @@ class ClinicalCasesController < ApplicationController
     end
   end
 
+  # POST /clinical_cases/:id/question_contributions
+  # El jugador aporta una pregunta a un caso ya publicado. Queda pending con
+  # todas las respuestas is_correct: false (nunca se fija clave desde la
+  # contribucion ni desde IA). Ver enarmapi#192.
+  def create_question_contribution
+    @clinical_case = ClinicalCase.find(params[:id])
+    unless @clinical_case.published?
+      return render json: { error: "Caso no disponible" }, status: :not_found
+    end
+
+    raw = params.require(:question)
+    text = raw[:text]
+    answers = raw[:answers_attributes]
+    unless text.is_a?(String) && text.strip.present? &&
+           answers.respond_to?(:values) && (2..4).cover?(answers.keys.size) &&
+           answers.values.all? { |a| a[:text].is_a?(String) && a[:text].strip.present? }
+      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
+    end
+
+    question = @clinical_case.questions.build(
+      text: text.strip, user: @current_user, status: :pending,
+      needs_review: true, key_confirmation_required: true
+    )
+    answers.values.each { |a| question.answers.build(text: a[:text].strip, is_correct: false) }
+
+    if question.save
+      render json: { id: question.id, clinical_case_id: @clinical_case.id, status: question.status },
+             status: :created
+    else
+      render json: { errors: question.errors.full_messages }, status: :unprocessable_entity
+    end
+  end
+
   def create
     clinical_case_params[:name] = "clinical_case_#{SecureRandom.hex(10)}" unless clinical_case_params[:name].present?
     @clinical_case = ClinicalCase.new(clinical_case_params)
@@ -127,7 +160,9 @@ class ClinicalCasesController < ApplicationController
   end
 
   def clinical_case_json(clinical_case)
-    json = clinical_case.as_json(include: { questions: { include: :answers } }, except: MODERATION_FIELDS)
+    questions = @current_user&.admin? ? clinical_case.questions : clinical_case.questions.visible_to_players
+    json = clinical_case.as_json(except: MODERATION_FIELDS)
+    json["questions"] = questions.includes(:answers).map { |q| q.as_json(include: :answers) }
     json.merge("image_url" => image_url(clinical_case)).merge(admin_only_fields(clinical_case))
   end
 

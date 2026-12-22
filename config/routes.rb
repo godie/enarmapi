@@ -15,6 +15,8 @@ Rails.application.routes.draw do
   post "v2/admin/flashcards/:id/reject", to: "v2_admin#reject_flashcard"
   post "v2/admin/contributions/:id/approve", to: "v2_admin#approve_contribution"
   post "v2/admin/contributions/:id/reject", to: "v2_admin#reject_contribution"
+  post "v2/admin/question_contributions/:id/approve", to: "v2_admin#approve_question_contribution"
+  post "v2/admin/question_contributions/:id/reject", to: "v2_admin#reject_question_contribution"
   put "v2/admin/flashcards/:id", to: "v2_admin#update_flashcard"
   patch "v2/admin/flashcards/:id", to: "v2_admin#update_flashcard"
   delete "v2/admin/flashcards/:id", to: "v2_admin#destroy_flashcard"
@@ -59,6 +61,7 @@ Rails.application.routes.draw do
     resources :clinical_cases, only: [ :index ]
   end
   post "clinical_cases/:id/image", to: "clinical_cases#upload_image"
+  post "clinical_cases/:id/question_contributions", to: "clinical_cases#create_question_contribution"
   post "achievements/:id/icon", to: "achievements#upload_icon"
   resources :clinical_cases
   resources :questions

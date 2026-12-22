@@ -1,6 +1,9 @@
 class Question < ApplicationRecord
+  enum :status, { pending: 0, published: 1, rejected: 2 }, default: :published
+
   belongs_to :clinical_case, optional: true, inverse_of: :questions
   belongs_to :category, optional: true
+  belongs_to :user, optional: true
 
   has_many :answers, dependent: :destroy
   has_many :user_answers, dependent: :destroy
@@ -11,6 +14,7 @@ class Question < ApplicationRecord
   accepts_nested_attributes_for :answers, allow_destroy: true
 
   validates :text, presence: true
+  validates :rejection_reason, presence: true, if: -> { rejected? && will_save_change_to_status? }
   validate :clinical_case_or_category_present
 
   # Solo confirm_answer_keys activa este flag en memoria para poder escribir
@@ -68,10 +72,12 @@ class Question < ApplicationRecord
   end
 
   scope :with_clinical_case, -> { where.not(clinical_case_id: nil) }
+  scope :visible_to_players, -> { published }
   scope :standalone, -> { where(clinical_case_id: nil) }
 
   scope :by_category, ->(category_id) {
-    left_joins(:clinical_case)
+    visible_to_players
+      .left_joins(:clinical_case)
       .where(
         "(questions.category_id = :category_id) OR (clinical_cases.category_id = :category_id)",
         category_id: category_id

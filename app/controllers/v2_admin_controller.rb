@@ -72,8 +72,6 @@ class V2AdminController < ApplicationController
     end
   end
 
-  private
-
   def flashcard_params
     params.require(:flashcard).permit(:front, :back, :category_id, :status, :tags)
   end
@@ -88,6 +86,61 @@ class V2AdminController < ApplicationController
 
     card.update!(status: status)
     render json: { id: card.id, status: card.status }
+  end
+
+  def approve_question_contribution
+    moderate_question_contribution("published")
+  end
+
+  def reject_question_contribution
+    moderate_question_contribution("rejected")
+  end
+
+  def moderate_question_contribution(status)
+    result = nil
+    chosen_id = params[:correct_answer_id].to_s
+
+    Question.transaction do
+      question = Question.lock.find_by(id: params[:id], status: :pending)
+      if question.nil?
+        result = :not_found
+        next
+      end
+
+      if status == "published"
+        unless chosen_id.match?(/\A[1-9]\d*\z/) && question.answers.exists?(id: chosen_id.to_i)
+          result = :invalid_key
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      attrs = { status: status }
+      attrs[:rejection_reason] = params[:rejection_reason].to_s.strip if status == "rejected"
+      if status == "published"
+        question.confirming_key = true
+        question.answers.where.not(id: chosen_id.to_i).update_all(is_correct: false)
+        question.answers.find(chosen_id.to_i).update!(is_correct: true)
+        attrs[:needs_review] = false
+      end
+
+      if question.update(attrs)
+        result = { id: question.id, status: question.status }
+      else
+        result = :invalid
+      end
+    end
+
+    case result
+    when :not_found
+      render json: { error: "Contribución no encontrada" }, status: :not_found
+    when :invalid_key
+      render json: { error: "La contribución no tiene una clave de respuesta válida" },
+             status: :unprocessable_entity
+    when :invalid
+      render json: { errors: [] }, status: :unprocessable_entity
+    else
+      render json: result
+    end
   end
 
   def moderate_contribution(status)
@@ -137,6 +190,8 @@ class V2AdminController < ApplicationController
     counts = Answer.where(question_id: question_ids, is_correct: true).group(:question_id).count
     question_ids.all? { |id| counts[id] == 1 }
   end
+
+  private
 
   # La tabla subscriptions no guarda importe; se toma del plan en StripeService.
   # Es una estimacion: lo suscrito hoy, no un cobro conciliado de Stripe.
