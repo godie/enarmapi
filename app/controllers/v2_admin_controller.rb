@@ -72,6 +72,16 @@ class V2AdminController < ApplicationController
     end
   end
 
+  def approve_question_contribution
+    moderate_question_contribution("published")
+  end
+
+  def reject_question_contribution
+    moderate_question_contribution("rejected")
+  end
+
+  private
+
   def flashcard_params
     params.require(:flashcard).permit(:front, :back, :category_id, :status, :tags)
   end
@@ -86,14 +96,6 @@ class V2AdminController < ApplicationController
 
     card.update!(status: status)
     render json: { id: card.id, status: card.status }
-  end
-
-  def approve_question_contribution
-    moderate_question_contribution("published")
-  end
-
-  def reject_question_contribution
-    moderate_question_contribution("rejected")
   end
 
   def moderate_question_contribution(status)
@@ -137,7 +139,7 @@ class V2AdminController < ApplicationController
       render json: { error: "La contribución no tiene una clave de respuesta válida" },
              status: :unprocessable_entity
     when :invalid
-      render json: { errors: [] }, status: :unprocessable_entity
+      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_entity
     else
       render json: result
     end
@@ -174,7 +176,7 @@ class V2AdminController < ApplicationController
       render json: { error: "La contribución no tiene una clave de respuesta válida" },
              status: :unprocessable_entity
     when :invalid
-      render json: { errors: [] }, status: :unprocessable_entity
+      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_entity
     else
       render json: result
     end
@@ -190,8 +192,6 @@ class V2AdminController < ApplicationController
     counts = Answer.where(question_id: question_ids, is_correct: true).group(:question_id).count
     question_ids.all? { |id| counts[id] == 1 }
   end
-
-  private
 
   # La tabla subscriptions no guarda importe; se toma del plan en StripeService.
   # Es una estimacion: lo suscrito hoy, no un cobro conciliado de Stripe.

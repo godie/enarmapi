@@ -7,6 +7,10 @@ class ClinicalCasesController < ApplicationController
   before_action :authenticate_admin_or_player!, only: [ :index, :show, :create, :create_question_contribution ]
   before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image, :create_question_contribution ]
   before_action :authenticate_user!, only: [ :upload_image ]
+
+  rate_limit to: 10, within: 1.hour, only: :create_question_contribution,
+    by: -> { Current.user&.id },
+    with: -> { render json: { error: "Demasiadas contribuciones. Intenta de nuevo más tarde." }, status: :too_many_requests }
   before_action :set_clinical_case, only: %i[ show update destroy upload_image ]
 
   # before_action :authenticate_request
@@ -93,12 +97,16 @@ class ClinicalCasesController < ApplicationController
       return render json: { error: "Caso no disponible" }, status: :not_found
     end
 
-    raw = params.require(:question)
+    raw = params[:question]
+    unless raw.is_a?(Hash) || raw.is_a?(ActionController::Parameters)
+      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
+    end
+
     text = raw[:text]
-    answers = raw[:answers_attributes]
-    unless text.is_a?(String) && text.strip.present? &&
-           answers.respond_to?(:values) && (2..4).cover?(answers.keys.size) &&
-           answers.values.all? { |a| a[:text].is_a?(String) && a[:text].strip.present? }
+    answer_items = normalized_contribution_answers(raw[:answers_attributes])
+    unless text.is_a?(String) && text.strip.present? && text.strip.length <= 1000 &&
+           answer_items && (2..4).cover?(answer_items.size) &&
+           answer_items.all? { |value| value.is_a?(String) && value.strip.present? && value.strip.length <= 500 }
       return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
     end
 
@@ -106,7 +114,7 @@ class ClinicalCasesController < ApplicationController
       text: text.strip, user: @current_user, status: :pending,
       needs_review: true, key_confirmation_required: true
     )
-    answers.values.each { |a| question.answers.build(text: a[:text].strip, is_correct: false) }
+    answer_items.each { |value| question.answers.build(text: value.strip, is_correct: false) }
 
     if question.save
       render json: { id: question.id, clinical_case_id: @clinical_case.id, status: question.status },
@@ -155,6 +163,24 @@ class ClinicalCasesController < ApplicationController
   end
 
   private
+
+  # Acepta Hash/Parameters (indexado) o Array; devuelve nil si la estructura
+  # no es valida o si algun elemento no expone :text como cadena.
+  def normalized_contribution_answers(answers)
+    list = if answers.is_a?(Array)
+             answers
+    elsif answers.is_a?(Hash) || answers.is_a?(ActionController::Parameters)
+             answers.values
+    end
+    return nil unless list
+
+    list.map do |item|
+      return nil unless item.is_a?(Hash) || item.is_a?(ActionController::Parameters)
+
+      item[:text]
+    end
+  end
+
   def set_clinical_case
     @clinical_case = ClinicalCase.find(params[:id])
   end

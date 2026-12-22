@@ -121,6 +121,92 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     assert_equal "published", question.reload.status
   end
 
+  test "rejected questions are hidden from players and blocked in practice" do
+    post "/clinical_cases/#{@case.id}/question_contributions",
+         params: contribution_params, headers: @player_headers, as: :json
+    question = Question.order(:id).last
+    answer = question.answers.order(:id).first
+
+    post "/v2/admin/question_contributions/#{question.id}/reject",
+         params: { rejection_reason: "Duplicada" }, headers: @admin_headers, as: :json
+    assert_response :success
+
+    get "/clinical_cases/#{@case.id}", headers: @player_headers, as: :json
+    assert_response :success
+    assert_not_includes response.body, "Pregunta sintetica"
+
+    post "/user_answers", params: { user_answers: [ { question_id: question.id, answer_id: answer.id } ] },
+         headers: @player_headers, as: :json
+    assert_response :unprocessable_entity
+  end
+
+  test "pending questions inside a published case are blocked in practice" do
+    post "/clinical_cases/#{@case.id}/question_contributions",
+         params: contribution_params, headers: @player_headers, as: :json
+    question = Question.order(:id).last
+    answer = question.answers.order(:id).first
+
+    post "/user_answers", params: { user_answers: [ { question_id: question.id, answer_id: answer.id } ] },
+         headers: @player_headers, as: :json
+    assert_response :unprocessable_entity
+  end
+
+  test "malformed answers_attributes, too many or too long options return 422 not 500" do
+    payloads = [
+      { question: "texto" },
+      { question: { text: "Q", answers_attributes: [ "no-es-hash", { text: "B" } ] } },
+      { question: { text: "Q", answers_attributes: [ { text: "A" }, { text: "B" },
+                                                      { text: "C" }, { text: "D" }, { text: "E" } ] } },
+      { question: { text: "x" * 1001, answers_attributes: [ { text: "A" }, { text: "B" } ] } },
+      { question: { text: "Q", answers_attributes: [ { text: "x" * 501 }, { text: "B" } ] } }
+    ]
+    payloads.each do |payload|
+      assert_no_difference("Question.count") do
+        post "/clinical_cases/#{@case.id}/question_contributions",
+             params: payload, headers: @player_headers, as: :json
+      end
+      assert_response :unprocessable_entity, "payload=#{payload.inspect}"
+    end
+  end
+
+  test "an array of answers_attributes is accepted" do
+    payload = { question: { text: "Pregunta con array",
+                            answers_attributes: [ { text: "A" }, { text: "B" } ] } }
+    assert_difference("Question.count", 1) do
+      post "/clinical_cases/#{@case.id}/question_contributions",
+           params: payload, headers: @player_headers, as: :json
+    end
+    assert_response :created
+    assert_equal 2, Question.order(:id).last.answers.count
+  end
+
+  test "questions_count excludes pending and rejected questions for players" do
+    # La fixture del caso ya tiene preguntas publicadas? Se crea una pendiente.
+    post "/clinical_cases/#{@case.id}/question_contributions",
+         params: contribution_params, headers: @player_headers, as: :json
+    pending = Question.order(:id).last
+
+    get "/clinical_cases", headers: @player_headers, as: :json
+    assert_response :success
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["id"] == @case.id }
+    assert_equal 0, row["questions_count"]
+    assert_not_includes response.body, "Pregunta sintetica"
+
+    reject = ->(q) {
+      post "/v2/admin/question_contributions/#{q.id}/reject",
+           params: { rejection_reason: "No aplica" }, headers: @admin_headers, as: :json
+      assert_response :success
+    }
+    reject.call(pending)
+    # Otra pregunta rechazada directamente sobre el caso.
+    other = @case.questions.create!(text: "Rechazada", status: :rejected,
+                                    rejection_reason: "No aplica")
+    get "/clinical_cases", headers: @player_headers, as: :json
+    row = JSON.parse(response.body)["clinical_cases"].find { |c| c["id"] == @case.id }
+    assert_equal 0, row["questions_count"]
+    assert_equal "rejected", other.reload.status
+  end
+
   test "cannot contribute to a non-published case or with fewer than two options" do
     unpublished = ClinicalCase.create!(name: "Pendiente", description: "Desc",
                                        category: categories(:one), status: :pending)

@@ -105,7 +105,7 @@ class UsersController < ApplicationController
   # GET /users/me/contributions - clinical cases contributed by the current user
   def contributions
     cases = @current_user.clinical_cases.includes(:category).order(created_at: :desc)
-    questions = Question.where(user_id: @current_user.id).includes(:clinical_case).order(created_at: :desc)
+    questions = Question.where(user_id: @current_user.id).order(created_at: :desc)
     render json: {
       contributions: cases.map { |c|
         {

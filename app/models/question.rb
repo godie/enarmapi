@@ -73,6 +73,7 @@ class Question < ApplicationRecord
 
   scope :with_clinical_case, -> { where.not(clinical_case_id: nil) }
   scope :visible_to_players, -> { published }
+  scope :not_visible_to_players, -> { where(needs_review: true).or(where.not(status: :published)) }
   scope :standalone, -> { where(clinical_case_id: nil) }
 
   scope :by_category, ->(category_id) {
@@ -97,7 +98,7 @@ class Question < ApplicationRecord
   end
 
   def published_for_practice?
-    clinical_case.nil? || clinical_case.published?
+    published? && (clinical_case.nil? || clinical_case.published?)
   end
 
   private
