@@ -1,4 +1,6 @@
 class UserExamsController < ApplicationController
+  class InvalidAnswersError < StandardError; end
+
   before_action :authenticate_user!
   before_action :set_user_exam, only: [ :show, :update ]
 
@@ -61,12 +63,15 @@ class UserExamsController < ApplicationController
 
   # PATCH/PUT /user_exams/1
   def update
-    if @user_exam.status == "completed"
-      return render json: { error: "Este examen ya ha sido completado" }, status: :unprocessable_entity
-    end
-
+    already_completed = false
     blocked = false
-    ActiveRecord::Base.transaction do
+
+    @user_exam.with_lock do
+      if @user_exam.status == "completed"
+        already_completed = true
+        raise ActiveRecord::Rollback
+      end
+
       # Revisar DENTRO de la transaccion: el examen pudo cambiar despues de
       # iniciarse. Nunca se califican preguntas sin clave confirmada.
       if !@user_exam.exam.exam_questions.exists? ||
@@ -97,6 +102,10 @@ class UserExamsController < ApplicationController
       )
     end
 
+    if already_completed
+      return render json: { error: "Este examen ya ha sido completado" }, status: :unprocessable_entity
+    end
+
     if blocked
       return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
     end
@@ -109,10 +118,12 @@ class UserExamsController < ApplicationController
       score: @user_exam.score,
       unlocked_achievements: unlocked_achievements.map { |ach| { id: ach.id, name: ach.name } }
     }
+  rescue InvalidAnswersError => e
+    render json: { error: e.message }, status: :unprocessable_entity
   rescue ActiveRecord::RecordInvalid => e
     render json: { error: e.message }, status: :unprocessable_entity
-  rescue => e
-    render json: { error: "Ocurrió un error al procesar el examen: #{e.message}" }, status: :internal_server_error
+  rescue ActiveRecord::RecordNotUnique
+    render json: { error: "Respuesta duplicada para una pregunta de este examen" }, status: :unprocessable_entity
   end
 
   private
@@ -124,8 +135,15 @@ class UserExamsController < ApplicationController
   end
 
   def answers_params
-    params.require(:answers).map do |answer_param|
-      answer_param.permit(:exam_question_id, :answer_id)
+    raw_answers = params.require(:answers)
+    unless raw_answers.is_a?(Array) &&
+           raw_answers.all? { |entry| entry.is_a?(ActionController::Parameters) || entry.is_a?(Hash) }
+      raise InvalidAnswersError, "Formato de respuestas inválido"
+    end
+
+    raw_answers.map do |answer_param|
+      permitted = answer_param.is_a?(ActionController::Parameters) ? answer_param : ActionController::Parameters.new(answer_param)
+      permitted.permit(:exam_question_id, :answer_id)
     end
   end
 end

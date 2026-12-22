@@ -81,4 +81,161 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes response.body, "is_correct", "admin managing exams still sees correctness"
   end
+
+  test "completing an in-progress user_exam records answers, calculates score, and returns unlocked_achievements" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+    eq_two = exam_questions(:eq_one_q_two)
+
+    assert_difference("UserExamAnswer.count", 2) do
+      patch "/user_exams/#{user_exam.id}",
+            params: {
+              answers: [
+                { exam_question_id: eq_one.id, answer_id: answers(:one).id },
+                { exam_question_id: eq_two.id, answer_id: answers(:four).id }
+              ]
+            },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :success
+    assert_equal "completed", user_exam.reload.status
+    assert_equal 10, user_exam.score
+    assert_equal 10, json_response["score"]
+    assert_equal "completed", json_response.dig("user_exam", "status")
+    assert_kind_of Array, json_response["unlocked_achievements"]
+  end
+
+  test "updating an already completed user_exam returns 422 without modifying answers or unlocking achievements" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(
+      user: player,
+      exam: @exam,
+      status: "completed",
+      started_at: 10.minutes.ago,
+      completed_at: Time.current,
+      score: 10
+    )
+    eq_one = exam_questions(:eq_one_q_one)
+
+    Achievements::UnlockService.expects(:new).never
+
+    assert_no_difference("UserExamAnswer.count") do
+      patch "/user_exams/#{user_exam.id}",
+            params: {
+              answers: [ { exam_question_id: eq_one.id, answer_id: answers(:one).id } ]
+            },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "Este examen ya ha sido completado", json_response["error"]
+    assert_equal 10, user_exam.reload.score
+  end
+
+  test "update re-checks completed status inside with_lock when another request completes first" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+
+    # Simula que otra transaccion completo el examen antes de adquirir el lock de fila.
+    UserExam.define_method(:with_lock) do |lock = true, &block|
+      UserExam.where(id: id).update_all(status: "completed", completed_at: Time.current, score: 10)
+      super(lock, &block)
+    end
+
+    Achievements::UnlockService.expects(:new).never
+
+    assert_no_difference("UserExamAnswer.count") do
+      patch "/user_exams/#{user_exam.id}",
+            params: {
+              answers: [ { exam_question_id: eq_one.id, answer_id: answers(:one).id } ]
+            },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "Este examen ya ha sido completado", json_response["error"]
+    assert_equal "completed", user_exam.reload.status
+  ensure
+    UserExam.remove_method(:with_lock) if UserExam.instance_methods(false).include?(:with_lock)
+  end
+
+  test "malformed answers array elements return 422 without leaking Ruby exception details" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+
+    assert_no_difference("UserExamAnswer.count") do
+      patch "/user_exams/#{user_exam.id}",
+            params: { answers: [ "not-a-hash" ] },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "Formato de respuestas inválido", json_response["error"]
+    assert_not_includes response.body, "NoMethodError"
+    assert_not_includes response.body, "permit"
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "non-array answers payload returns 422 without leaking Ruby exception details" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+
+    patch "/user_exams/#{user_exam.id}",
+          params: { answers: "not-an-array" },
+          headers: player_auth_headers(player),
+          as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "Formato de respuestas inválido", json_response["error"]
+    assert_not_includes response.body, "NoMethodError"
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "duplicate answer database uniqueness error returns 422 without leaking SQL details" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+
+    UserExamAnswer.any_instance.stubs(:save!).raises(ActiveRecord::RecordNotUnique.new("Duplicate entry '1-1' for key 'idx_user_exam_answers'"))
+
+    patch "/user_exams/#{user_exam.id}",
+          params: {
+            answers: [ { exam_question_id: eq_one.id, answer_id: answers(:one).id } ]
+          },
+          headers: player_auth_headers(player),
+          as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "Respuesta duplicada para una pregunta de este examen", json_response["error"]
+    assert_not_includes response.body, "Duplicate entry"
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "unexpected internal error during update returns generic HTTP 500 JSON without leaking e.message" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+
+    UserExam.any_instance.stubs(:calculate_score).raises(RuntimeError.new("sensitive internal failure detail"))
+
+    patch "/user_exams/#{user_exam.id}",
+          params: {
+            answers: [ { exam_question_id: eq_one.id, answer_id: answers(:one).id } ]
+          },
+          headers: player_auth_headers(player),
+          as: :json
+
+    assert_response :internal_server_error
+    assert_equal({ "error" => "Error interno del servidor" }, json_response)
+    assert_not_includes response.body, "sensitive internal failure detail"
+    assert_not_includes response.body, "Ocurrió un error al procesar el examen"
+    assert_equal "in_progress", user_exam.reload.status
+  end
 end
