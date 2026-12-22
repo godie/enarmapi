@@ -930,12 +930,12 @@ Image validation rules for update are the same as create:
 
 ### GET `/leaderboard`
 - Purpose: Top 10 users by achievement points.
-- Required headers: none
-- Status codes: `200`
+- Required headers: `Authorization: Bearer <JWT>`
+- Status codes: `200`, `401`
 - Example response (`200`):
 ```json
 [
-  { "id": 2, "name": "Ana", "username": "ana", "total_points": 420 }
+  { "username": "ana", "total_points": 420 }
 ]
 ```
 
