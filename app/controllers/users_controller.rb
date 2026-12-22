@@ -176,7 +176,12 @@ class UsersController < ApplicationController
       @current_user.password = new_password
       @current_user.password_confirmation = confirmation
       if @current_user.save
-        result = { status: :ok, body: { message: "Contrasena actualizada" } }
+        # Se conservan las claves anteriores y solo se agrega un JWT nuevo con
+        # la version actualizada para que el cliente no quede desautenticado.
+        fresh_token = JsonWebToken.encode(
+          user_id: @current_user.id, player_id: @current_user.id, ver: @current_user.token_version
+        )
+        result = { status: :ok, body: { message: "Contrasena actualizada", token: fresh_token } }
       else
         result = { status: :unprocessable_entity, body: { errors: @current_user.errors.full_messages } }
       end

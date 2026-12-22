@@ -75,7 +75,11 @@ class User < ApplicationRecord
   end
 
   before_save :reset_email_verification, if: -> { persisted? && will_save_change_to_email? && !will_save_change_to_email_verified_at? }
-  before_save :increment_token_version, if: -> { persisted? && will_save_change_to_password_digest? }
+  # Incremento atomico y monotonico en la base de datos, dentro de la misma
+  # transaccion que escribe password_digest: cualquier ruta (cambio de clave,
+  # reset o admin PATCH) avanza la version sin depender del valor en memoria.
+  after_save :advance_token_version_atomically,
+             if: -> { saved_change_to_password_digest? && !previously_new_record? }
 
   def email_verified?
     email_verified_at.present?
@@ -186,7 +190,8 @@ class User < ApplicationRecord
     self.email_verified_at = nil
   end
 
-  def increment_token_version
-    self.token_version = token_version.to_i + 1
+  def advance_token_version_atomically
+    self.class.where(id: id).update_all("token_version = token_version + 1")
+    reload
   end
 end

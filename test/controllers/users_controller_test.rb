@@ -1046,7 +1046,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   test "pre-deploy tokens without ver claim stay valid while token_version is 0" do
     user = User.create!(username: "legacyver", email: "legacyver@example.com", password: "password123")
     assert_equal 0, user.token_version
-    legacy_token = JsonWebToken.encode(user_id: user.id) # sin 'ver'
+    legacy_token = JsonWebToken.encode(user_id: user.id, player_id: user.id) # sin 'ver'
 
     get "/users/me/stats", headers: { "Authorization" => "Bearer #{legacy_token}" }, as: :json
     assert_response :success
@@ -1054,7 +1054,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
 
   test "tokens are revoked after password change and after password reset" do
     user = User.create!(username: "revokever", email: "revokever@example.com", password: "password123")
-    legacy_token = JsonWebToken.encode(user_id: user.id) # pre-deploy, sin 'ver'
+    legacy_token = JsonWebToken.encode(user_id: user.id, player_id: user.id) # pre-deploy, sin 'ver'
 
     post "/users/me/password",
          params: { current_password: "password123", password: "nuevaclave123", password_confirmation: "nuevaclave123" },
@@ -1089,6 +1089,49 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       email_verified: email_verified
     )
     Auth::FacebookTokenVerificationService.stubs(:new).returns(service)
+  end
+
+  test "POST /users/me/password returns a fresh token that works immediately" do
+    user = User.create!(username: "freshtoken", email: "freshtoken@example.com", password: "password123")
+
+    post "/users/me/password",
+         params: { current_password: "password123", password: "nuevaclave123", password_confirmation: "nuevaclave123" },
+         headers: player_auth_headers(user), as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal "Contrasena actualizada", body["message"]
+    assert body["token"].present?
+    assert_equal 1, user.reload.token_version
+
+    get "/users/me/stats", headers: { "Authorization" => "Bearer #{body['token']}" }, as: :json
+    assert_response :success
+  end
+
+  test "concurrent password writes advance token_version monotonically over independent connections" do
+    user = User.create!(username: "concurrentver", email: "concurrentver@example.com", password: "password123")
+    results = Queue.new
+    threads = [ "clave_uno_123", "clave_dos_123" ].map do |new_password|
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          # Ruta sin lock previo (como admin PATCH /users/:id) con instancia
+          # independiente: el incremento es atomico en la base igualmente.
+          view = User.find(user.id)
+          view.password = new_password
+          view.save!
+        end
+      rescue StandardError => e
+        results << "#{e.class}: #{e.message}"
+      end
+    end
+    threads.each(&:join)
+
+    assert_equal [], Array.new(results.size) { results.pop }
+    assert_equal 2, user.reload.token_version, "ambos writes deben incrementar la version"
+
+    # El token emitido tras el primer cambio (ver=1) queda revocado.
+    interim = JsonWebToken.encode(user_id: user.id, player_id: user.id, ver: 1)
+    get "/users/me/stats", headers: { "Authorization" => "Bearer #{interim}" }, as: :json
+    assert_response :unauthorized
   end
 
   def stub_google_verification(google_id, email:, name: "Usuario Google", email_verified: true)
