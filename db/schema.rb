@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000005) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -272,6 +272,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000005) do
     t.string "status"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.json "draft_answers"
+    t.json "flagged_question_ids"
+    t.integer "current_question_index", default: 0, null: false
+    t.integer "elapsed_seconds", default: 0, null: false
     t.index ["exam_id"], name: "index_user_exams_on_exam_id"
     t.index ["user_id"], name: "index_user_exams_on_user_id"
   end

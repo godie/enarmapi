@@ -273,4 +273,166 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "Ocurrió un error al procesar el examen"
     assert_equal "in_progress", user_exam.reload.status
   end
+
+  test "saves and restores draft progress without exposing answer keys while in_progress" do
+    player = users(:player_one)
+    @exam.update!(time_limit: 30)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+    eq_two = exam_questions(:eq_one_q_two)
+
+    patch "/user_exams/#{user_exam.id}/progress",
+          params: {
+            answers: { eq_one.id.to_s => answers(:one).id },
+            flagged_question_ids: [ eq_two.id ],
+            current_question_index: 1,
+            elapsed_seconds: 45
+          },
+          headers: player_auth_headers(player),
+          as: :json
+
+    assert_response :success
+    assert_equal({ eq_one.id.to_s => answers(:one).id }, json_response["draft_answers"])
+    assert_equal [ eq_two.id ], json_response["flagged_question_ids"]
+    assert_equal 1, json_response["current_question_index"]
+    assert json_response["remaining_seconds"].is_a?(Integer)
+    assert_not json_response.key?("results")
+    assert_not_includes response.body, "is_correct"
+
+    get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
+    assert_response :success
+    assert_equal({ eq_one.id.to_s => answers(:one).id }, json_response["draft_answers"])
+    assert_equal [ eq_two.id ], json_response["flagged_question_ids"]
+    assert_equal 1, json_response["current_question_index"]
+    assert_not json_response.key?("results")
+    shown_answers = json_response.dig("exam", "exam_questions").flat_map { |eq| eq.dig("question", "answers") }
+    shown_answers.each do |ans|
+      assert_not ans.key?("is_correct")
+      assert_not ans.key?("description")
+    end
+
+    get "/user_exams", headers: player_auth_headers(player), as: :json
+    assert_response :success
+    entry = json_response.find { |item| item["id"] == user_exam.id }
+    assert_not_nil entry
+    assert_equal 1, entry["answered_count"]
+    assert_equal 2, entry["questions_count"]
+    assert_equal [ eq_two.id ], entry["flagged_question_ids"]
+  end
+
+  test "progress rejects another user's exam, invalid question/answer ids, completed exams, and expired exams" do
+    player = users(:player_one)
+    other_player = users(:player_two)
+    @exam.update!(time_limit: 30)
+    eq_one = exam_questions(:eq_one_q_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+
+    # Multi-user isolation
+    patch "/user_exams/#{user_exam.id}/progress",
+          params: { answers: { eq_one.id.to_s => answers(:one).id } },
+          headers: player_auth_headers(other_player),
+          as: :json
+    assert_response :not_found
+    assert_equal({}, user_exam.reload.normalized_draft_answers)
+
+    # Answer belonging to wrong question
+    patch "/user_exams/#{user_exam.id}/progress",
+          params: { answers: { eq_one.id.to_s => answers(:three).id } },
+          headers: player_auth_headers(player),
+          as: :json
+    assert_response :unprocessable_entity
+    assert_equal({}, user_exam.reload.normalized_draft_answers)
+
+    # Invalid flagged question id
+    patch "/user_exams/#{user_exam.id}/progress",
+          params: { flagged_question_ids: [ 999_999 ] },
+          headers: player_auth_headers(player),
+          as: :json
+    assert_response :unprocessable_entity
+
+    # Expired exam based on authoritative server started_at + time_limit
+    travel(@exam.time_limit.minutes + 5.seconds) do
+      patch "/user_exams/#{user_exam.id}/progress",
+            params: { answers: { eq_one.id.to_s => answers(:one).id } },
+            headers: player_auth_headers(player),
+            as: :json
+      assert_response :unprocessable_entity
+      assert_equal true, json_response["expired"]
+      assert_equal 0, json_response["remaining_seconds"]
+    end
+
+    # Completed exam cannot accept draft progress
+    user_exam.update!(status: "completed", completed_at: Time.current, score: 0)
+    patch "/user_exams/#{user_exam.id}/progress",
+          params: { answers: { eq_one.id.to_s => answers(:one).id } },
+          headers: player_auth_headers(player),
+          as: :json
+    assert_response :unprocessable_entity
+    assert_equal "Este examen ya ha sido completado", json_response["error"]
+  end
+
+  test "completing an exam returns per-question graded results with explanations including unanswered questions" do
+    player = users(:player_one)
+    correct_one = answers(:one)
+    correct_one.update!(text: "Respuesta correcta 1", description: "Explicación clínica de prueba")
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: 2.minutes.ago)
+    eq_one = exam_questions(:eq_one_q_one)
+    eq_two = exam_questions(:eq_one_q_two)
+
+    # Answer only question 1 (incorrectly with answers(:two)), leave question 2 unanswered
+    patch "/user_exams/#{user_exam.id}",
+          params: {
+            answers: [
+              { exam_question_id: eq_one.id, answer_id: answers(:two).id }
+            ]
+          },
+          headers: player_auth_headers(player),
+          as: :json
+
+    assert_response :success
+    assert_equal 0, json_response["correct_answers_count"]
+    assert_equal 2, json_response["incorrect_answers_count"]
+    assert_equal 1, json_response["unanswered_count"]
+    assert_equal 2, json_response["total_questions"]
+    assert_equal 25, json_response["max_score"]
+
+    results = json_response["results"]
+    assert_equal 2, results.size
+    first = results.find { |r| r["exam_question_id"] == eq_one.id }
+    second = results.find { |r| r["exam_question_id"] == eq_two.id }
+
+    assert_equal false, first["is_correct"]
+    assert_equal false, first["unanswered"]
+    assert_equal answers(:two).id, first["selected_answer_id"]
+    assert_equal correct_one.id, first["correct_answer_id"]
+    assert_equal correct_one.text, first["correct_answer_text"]
+    assert_equal "Explicación clínica de prueba", first["explanation"]
+
+    assert_equal false, second["is_correct"]
+    assert_equal true, second["unanswered"]
+    assert_nil second["selected_answer_id"]
+    assert_equal answers(:three).id, second["correct_answer_id"]
+
+    # Revisiting GET /user_exams/:id also returns full graded results
+    get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
+    assert_response :success
+    assert_equal 2, json_response["results"].size
+    assert_equal 0, json_response["correct_answers_count"]
+    assert_equal 2, json_response["incorrect_answers_count"]
+  end
+
+  test "completing an exam with empty answers array succeeds for timed auto-submit" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: 1.minute.ago)
+
+    patch "/user_exams/#{user_exam.id}",
+          params: { answers: [] },
+          headers: player_auth_headers(player),
+          as: :json
+
+    assert_response :success
+    assert_equal "completed", user_exam.reload.status
+    assert_equal 0, json_response["score"]
+    assert_equal 2, json_response["unanswered_count"]
+  end
 end
