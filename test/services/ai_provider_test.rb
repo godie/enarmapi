@@ -119,6 +119,56 @@ class AiProviderTest < ActiveSupport::TestCase
     assert_equal AiProvider::ERROR_MESSAGE, error.message
   end
 
+  test "HTTP 500 is retried with bounded attempts" do
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 500, body: "internal")
+      .to_return(status: 500, body: "internal")
+      .to_return(status: 500, body: "internal")
+
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
+    assert_raises(AiProvider::ProviderError) { provider.generate_text("Q") }
+    assert_requested(:post, "https://openrouter.ai/api/v1/chat/completions", times: 3)
+    assert_equal [ 0.5, 1.0 ], @slept
+  end
+
+  test "chunked response without Content-Length over the cap is rejected while accumulating" do
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 200,
+                 body_chunks: [ "x" * 600_000, "x" * 600_000 ],
+                 headers: { "Content-Type" => "application/json" })
+
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
+    error = assert_raises(AiProvider::ProviderError) { provider.generate_text("Q") }
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+  end
+
+  test "Google path caps oversized response content before parsing" do
+    ENV["GOOGLE_API_KEY"] = "synthetic-google-key"
+    fake_client = Object.new
+    fake_client.define_singleton_method(:generate_content) do |_payload|
+      Struct.new(:content).new("x" * (AiProvider::MAX_RESPONSE_BYTES + 1))
+    end
+    GenerativeAiService.stubs(:client).returns(fake_client)
+
+    provider = AiProvider.from_env({ "GOOGLE_API_KEY" => "synthetic-google-key" }, sleeper: @sleeper)
+    error = assert_raises(AiProvider::ProviderError) { provider.generate_text("Q") }
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+  end
+
+  test "DNS rebinding: the connection is pinned to the first validated public IP" do
+    # Primera resolucion publica; una segunda resolucion daria una IP privada.
+    Resolv.stubs(:getaddresses).returns([ "93.184.216.34" ], [ "10.0.0.7" ])
+    pinned = nil
+    Net::HTTP.any_instance.stubs(:ipaddr=).with { |ip| pinned = ip; true }
+
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 200, body: { choices: [ { message: { content: '{"ok":true}' } } ] }.to_json)
+
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
+    assert_equal({ "ok" => true }, AiProvider.parse_json(provider.generate_text("Q")))
+    assert_equal "93.184.216.34", pinned, "debe anclar la conexion a la IP validada"
+  end
+
   test "SSRF: private, loopback, link-local and unspecified literals are rejected" do
     bad = [ "127.0.0.1", "localhost", "169.254.169.254", "10.0.0.1", "192.168.1.1",
             "172.16.0.1", "0.0.0.0", "[::1]", "[fc00::1]", "[fe80::1]", "[::]" ]

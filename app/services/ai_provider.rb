@@ -36,7 +36,7 @@ class AiProvider
   READ_TIMEOUT = 60
   MAX_RETRIES = 2 # 1 intento inicial + hasta 2 reintentos
   MAX_RESPONSE_BYTES = 1.megabyte
-  RETRYABLE_STATUS = [ 429, 502, 503, 504 ].freeze
+  RETRYABLE_STATUS = [ 429, 500, 502, 503, 504 ].freeze
   NOT_CONFIGURED_MESSAGE = "La generacion con IA todavia no esta disponible".freeze
   ERROR_MESSAGE = "El proveedor de IA no respondio correctamente".freeze
   INVALID_RESPONSE_MESSAGE = "La respuesta del proveedor no es valida".freeze
@@ -109,7 +109,11 @@ class AiProvider
   def resolve_base_url(env)
     raw = env["AI_BASE_URL"].to_s.strip
     return default_base_url if raw.empty?
-    raise NotConfigured, NOT_CONFIGURED_MESSAGE unless safe_origin?(raw)
+
+    # Se resuelve y valida una sola vez y se guarda para anclar la conexion:
+    # nunca se vuelve a consultar DNS antes de conectar (DNS rebinding).
+    @validated_addresses = validated_origin_addresses(raw)
+    raise NotConfigured, NOT_CONFIGURED_MESSAGE if @validated_addresses.empty?
 
     raw
   end
@@ -121,16 +125,16 @@ class AiProvider
     nil
   end
 
-  def safe_origin?(value)
+  def validated_origin_addresses(value)
     uri = URI.parse(value)
-    return false unless uri.is_a?(URI::HTTPS) || (uri.scheme == "http" && !production?)
-    return false unless uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
-    return false unless uri.port.between?(1, 65535)
-    return false unless uri.path.empty? || uri.path == "/" || uri.path.start_with?("/")
+    return [] unless uri.is_a?(URI::HTTPS) || (uri.scheme == "http" && !production?)
+    return [] unless uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
+    return [] unless uri.port.between?(1, 65535)
+    return [] unless uri.path.empty? || uri.path == "/" || uri.path.start_with?("/")
 
-    public_host?(uri.host)
+    validated_addresses(uri.host)
   rescue URI::InvalidURIError
-    false
+    []
   end
 
   def production?
@@ -139,19 +143,24 @@ class AiProvider
 
   # Bloquea literales privados/loopback/link-local/no especificados (IPv4 e
   # IPv6) y cualquier hostname que resuelva a direcciones no publicas.
-  def public_host?(host)
-    return false if host.casecmp?("localhost") || host.downcase.end_with?(".localhost", ".local", ".internal")
+  # Devuelve la lista de IPs publicas validadas para anclar la conexion.
+  def validated_addresses(host)
+    return [] if host.blank? || host.casecmp?("localhost") ||
+                 host.downcase.end_with?(".localhost", ".local", ".internal")
 
-    if ip_literal?(host)
-      public_ip?(IPAddr.new(host.delete_prefix("[").delete_suffix("]")))
+    addresses = if ip_literal?(host)
+                  [ host.delete_prefix("[").delete_suffix("]") ]
     else
-      addresses = Resolv.getaddresses(host)
-      return false if addresses.empty?
-
-      addresses.all? { |address| public_ip?(IPAddr.new(address)) }
+                  Resolv.getaddresses(host)
     end
+    return [] if addresses.empty?
+
+    ips = addresses.map { |address| IPAddr.new(address) }
+    return [] unless ips.all? { |ip| public_ip?(ip) }
+
+    ips.map(&:to_s)
   rescue IPAddr::InvalidAddressError, Resolv::ResolvError
-    false
+    []
   end
 
   def ip_literal?(host)
@@ -176,7 +185,12 @@ class AiProvider
     with_retries do
       client = GenerativeAiService.client(model: model)
       response = client.generate_content({ contents: { role: "user", parts: parts } })
-      response.content.to_s
+      text = response.content.to_s
+      # El SDK de Gemini no expone streaming de respuesta: se acota antes de
+      # devolverla al parseo para no materializar salidas desmedidas.
+      raise ProviderError, ERROR_MESSAGE if text.bytesize > MAX_RESPONSE_BYTES
+
+      text
     end
   end
 
@@ -220,7 +234,13 @@ class AiProvider
 
   def post_json(url, body, extra_headers)
     uri = URI.parse(url)
-    raise ProviderError, ERROR_MESSAGE unless safe_origin?(uri.to_s)
+    raise ProviderError, ERROR_MESSAGE if @validated_addresses.blank?
+
+    # Se ancla la conexion a una IP ya validada para cerrar el intervalo de
+    # DNS rebinding: Net::HTTP conserva uri.host para SNI, verificacion de
+    # certificado y cabecera Host, pero conecta solo a esta IP.
+    pinned_ips = @validated_addresses || validated_addresses(uri.host)
+    raise ProviderError, ERROR_MESSAGE if pinned_ips.empty?
 
     with_retries do
       request = Net::HTTP::Post.new(uri.request_uri)
@@ -230,7 +250,9 @@ class AiProvider
       request.body = JSON.generate(body)
 
       http = Net::HTTP.new(uri.host, uri.port)
+      http.ipaddr = pinned_ips.first
       http.use_ssl = uri.scheme == "https"
+      http.verify_mode = OpenSSL::SSL::VERIFY_PEER if http.use_ssl?
       # Net::HTTP no sigue redirects por defecto.
       http.open_timeout = OPEN_TIMEOUT
       http.read_timeout = READ_TIMEOUT
