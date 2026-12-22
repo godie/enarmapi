@@ -72,6 +72,12 @@ procedimiento actual.
 
 ## Variables de entorno
 
+Variables clave para orígenes y autorización de host en producción:
+
+- `APP_URL`: origen HTTPS del frontend web (por defecto `https://enarm.godieboy.com`). Se usa para Stripe Checkout, correos de recuperación y fallback de CORS. **No** se usa como host de Active Storage.
+- `API_URL`: origen HTTPS de la API (por defecto `https://enarmapi.godieboy.com`). Se usa para construir URLs canónicas de blobs de Active Storage (imágenes de casos clínicos e íconos de logros) sin reflejar encabezados `Host` ni `X-Forwarded-Host`.
+- `ALLOWED_HOSTS`: lista opcional de hostnames permitidos separados por coma para `config.hosts` de Rails (por ejemplo `enarmapi.godieboy.com`). Si no se define, se toma el host de `API_URL`; si tampoco está definida o es inválida, se usan por defecto `enarmapi.godieboy.com` y `enarmapi.onrender.com` (así el dominio de Render sigue funcionando sin configuración adicional). La ruta `/up` queda excluida de `HostAuthorization` para los health checks de Render.
+
 Este documento no lista las claves de los servicios; ver:
 
 - `.env.example` (plantilla general).

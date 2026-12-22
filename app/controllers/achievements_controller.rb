@@ -79,9 +79,7 @@ class AchievementsController < ApplicationController
   def icon_url(achievement)
     return achievement.icon_url unless achievement.icon.attached?
 
-    rails_blob_url(achievement.icon, host: request.base_url)
-  rescue StandardError
-    nil
+    api_blob_url(achievement.icon)
   end
 
   def validate_icon(file)
