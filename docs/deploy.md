@@ -78,6 +78,28 @@ Variables clave para orígenes y autorización de host en producción:
 - `API_URL`: origen HTTPS de la API (por defecto `https://enarmapi.godieboy.com`). Se usa para construir URLs canónicas de blobs de Active Storage (imágenes de casos clínicos e íconos de logros) sin reflejar encabezados `Host` ni `X-Forwarded-Host`.
 - `ALLOWED_HOSTS`: lista opcional de hostnames permitidos separados por coma para `config.hosts` de Rails (por ejemplo `enarmapi.godieboy.com`). Si no se define, se toma el host de `API_URL`; si tampoco está definida o es inválida, se usan por defecto `enarmapi.godieboy.com` y `enarmapi.onrender.com` (así el dominio de Render sigue funcionando sin configuración adicional). La ruta `/up` queda excluida de `HostAuthorization` para los health checks de Render.
 
+### Proveedor de IA (`enarmapi#223`)
+
+La capa de IA se configura **solo por variables de entorno**. Sin la
+configuración completa del proveedor activo, los endpoints responden `503` con
+un mensaje genérico (`La generacion con IA todavia no esta disponible`), sin
+filtrar detalles del proveedor ni claves en los logs.
+
+| Variable | Qué define | Valores / notas |
+|---|---|---|
+| `AI_PROVIDER` | Proveedor activo | `google` (por defecto), `openai_compatible` (recomendado para OpenRouter), `anthropic_compatible` |
+| `GOOGLE_API_KEY` | Credencial para `google` | Compatibilidad con el despliegue actual |
+| `AI_API_KEY` | Credencial para `openai_compatible` / `anthropic_compatible` | Sin valor por defecto |
+| `AI_BASE_URL` | URL base del proveedor compatible | OpenRouter: `https://openrouter.ai/api/v1`; Anthropic: `https://api.anthropic.com` |
+| `AI_MODEL` | Modelo a usar | Por defecto `gemini-1.5-flash` / `openai/gpt-4o-mini` / `claude-3-5-haiku-latest` |
+
+Los modelos gratuitos suelen estar limitados o ser intermitentes: hay timeouts
+y hasta 2 reintentos acotados ante respuestas transitorias (429/5xx). Las
+respuestas se exigen en JSON válido; si el modelo devuelve texto inválido se
+responde un error genérico sin exponer el contenido. **La IA nunca marca
+`is_correct`**: solo propone sugerencias en los campos de revisión; la clave
+confirmada la fija el admin (#232).
+
 Este documento no lista las claves de los servicios; ver:
 
 - `.env.example` (plantilla general).
