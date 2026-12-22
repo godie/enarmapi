@@ -45,6 +45,7 @@ class AiProvider
     0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16
     172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4
     ::/128 ::1/128 fc00::/7 fe80::/10 ff00::/8 2001:db8::/32
+    ::ffff:0:0/96 64:ff9b::/96 2002::/16
   ].map { |cidr| IPAddr.new(cidr) }.freeze
 
   attr_reader :name, :api_key, :base_url, :model
@@ -108,14 +109,18 @@ class AiProvider
   # falla con NotConfigured (503 neutral).
   def resolve_base_url(env)
     raw = env["AI_BASE_URL"].to_s.strip
-    return default_base_url if raw.empty?
+    # Google usa el SDK Gemini y no tiene URL base REST propia.
+    return nil if raw.empty? && default_base_url.nil?
 
-    # Se resuelve y valida una sola vez y se guarda para anclar la conexion:
-    # nunca se vuelve a consultar DNS antes de conectar (DNS rebinding).
-    @validated_addresses = validated_origin_addresses(raw)
+    candidate = raw.empty? ? default_base_url : raw
+    raise NotConfigured, NOT_CONFIGURED_MESSAGE if candidate.blank?
+
+    # Se resuelve y valida una sola vez (tambien para el default) y se guarda
+    # para anclar la conexion: nunca se vuelve a consultar DNS antes de conectar.
+    @validated_addresses = validated_origin_addresses(candidate)
     raise NotConfigured, NOT_CONFIGURED_MESSAGE if @validated_addresses.empty?
 
-    raw
+    candidate
   end
 
   def default_base_url
@@ -158,7 +163,7 @@ class AiProvider
     ips = addresses.map { |address| IPAddr.new(address) }
     return [] unless ips.all? { |ip| public_ip?(ip) }
 
-    ips.map(&:to_s)
+    ips.map { |ip| ip.native.to_s }
   rescue IPAddr::InvalidAddressError, Resolv::ResolvError
     []
   end
@@ -171,6 +176,9 @@ class AiProvider
   end
 
   def public_ip?(ip)
+    # IPv4-mapped IPv6 (::ffff:127.0.0.1, etc.) reporta ipv4?/loopback?/private?
+    # false en Ruby IPAddr: se normaliza a IPv4 antes de evaluar.
+    ip = ip.native
     return false if ip.loopback? || ip.private? || ip.link_local?
 
     BLOCKED_NETWORKS.none? { |net| net.ipv4? == ip.ipv4? && net.include?(ip) }
@@ -239,8 +247,7 @@ class AiProvider
     # Se ancla la conexion a una IP ya validada para cerrar el intervalo de
     # DNS rebinding: Net::HTTP conserva uri.host para SNI, verificacion de
     # certificado y cabecera Host, pero conecta solo a esta IP.
-    pinned_ips = @validated_addresses || validated_addresses(uri.host)
-    raise ProviderError, ERROR_MESSAGE if pinned_ips.empty?
+    pinned_ips = @validated_addresses
 
     with_retries do
       request = Net::HTTP::Post.new(uri.request_uri)

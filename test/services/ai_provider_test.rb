@@ -155,23 +155,42 @@ class AiProviderTest < ActiveSupport::TestCase
     assert_equal AiProvider::ERROR_MESSAGE, error.message
   end
 
-  test "DNS rebinding: the connection is pinned to the first validated public IP" do
+  test "the default base URL path works end to end for OpenRouter and Anthropic" do
+    [ [ "openai_compatible", "https://openrouter.ai/api/v1/chat/completions",
+        { choices: [ { message: { content: '{"ok":"openrouter"}' } } ] } ],
+      [ "anthropic_compatible", "https://api.anthropic.com/v1/messages",
+        { content: [ { type: "text", text: '{"ok":"anthropic"}' } ] } ] ].each do |provider_name, url, body|
+      env = { "AI_PROVIDER" => provider_name, "AI_API_KEY" => "synthetic-test-key" }
+      stub_request(:post, url).to_return(status: 200, body: body.to_json)
+
+      provider = AiProvider.from_env(env, sleeper: @sleeper)
+      result = AiProvider.parse_json(provider.generate_text("Pregunta sintetica"))
+      assert_equal "ok", result.keys.first
+      assert_requested(:post, url)
+    end
+  end
+
+  test "DNS rebinding: retries reuse the same pinned IP and resolve DNS once" do
     # Primera resolucion publica; una segunda resolucion daria una IP privada.
-    Resolv.stubs(:getaddresses).returns([ "93.184.216.34" ], [ "10.0.0.7" ])
-    pinned = nil
-    Net::HTTP.any_instance.stubs(:ipaddr=).with { |ip| pinned = ip; true }
+    Resolv.expects(:getaddresses).with("openrouter.ai").once.returns([ "93.184.216.34" ])
+    pinned = []
+    Net::HTTP.any_instance.stubs(:ipaddr=).with { |ip| pinned << ip; true }
 
     stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 500, body: "busy")
       .to_return(status: 200, body: { choices: [ { message: { content: '{"ok":true}' } } ] }.to_json)
 
     provider = AiProvider.from_env(provider_env, sleeper: @sleeper)
     assert_equal({ "ok" => true }, AiProvider.parse_json(provider.generate_text("Q")))
-    assert_equal "93.184.216.34", pinned, "debe anclar la conexion a la IP validada"
+    assert_equal [ "93.184.216.34", "93.184.216.34" ], pinned,
+                 "todos los intentos deben anclar la misma IP validada"
   end
 
   test "SSRF: private, loopback, link-local and unspecified literals are rejected" do
     bad = [ "127.0.0.1", "localhost", "169.254.169.254", "10.0.0.1", "192.168.1.1",
-            "172.16.0.1", "0.0.0.0", "[::1]", "[fc00::1]", "[fe80::1]", "[::]" ]
+            "172.16.0.1", "0.0.0.0", "[::1]", "[fc00::1]", "[fe80::1]", "[::]",
+            "[::ffff:127.0.0.1]", "[::ffff:169.254.169.254]", "[::ffff:10.0.0.1]",
+            "[::ffff:0:0]", "[64:ff9b::10.0.0.1]", "[2002:0a00:0001::]" ]
     bad.each do |host|
       env = provider_env("AI_BASE_URL" => "https://#{host}/v1")
       assert_raises(AiProvider::NotConfigured, "debe rechazar #{host}") do
@@ -181,7 +200,8 @@ class AiProviderTest < ActiveSupport::TestCase
   end
 
   test "SSRF: hostnames resolving to private addresses are rejected" do
-    [ "10.1.2.3", "169.254.169.254", "::1", "fd00::1" ].each do |address|
+    [ "10.1.2.3", "169.254.169.254", "::1", "fd00::1",
+      "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1" ].each do |address|
       Resolv.stubs(:getaddresses).returns([ address ])
       assert_raises(AiProvider::NotConfigured, "debe rechazar DNS -> #{address}") do
         AiProvider.from_env(provider_env, sleeper: @sleeper)
