@@ -65,6 +65,13 @@ class StripeService
       Stripe::Checkout::Session.create(params)
     end
 
+    def cancel_subscription_at_period_end(stripe_subscription_id)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      Stripe.api_key = secret_key
+      Stripe::Subscription.update(stripe_subscription_id, { cancel_at_period_end: true })
+    end
+
     def plan_price(plan_id)
       plan = PLANS[plan_id]
       plan && { amount_cents: plan[:amount_cents], currency: plan[:currency] }

@@ -393,4 +393,29 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal Time.at(period_end), subscription.reload.current_period_end
   end
+
+  test "webhook syncs cancel_at_period_end on customer.subscription.updated" do
+    StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
+    subscription = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      cancel_at_period_end: false,
+      stripe_subscription_id: "sub_cancel_sync", stripe_customer_id: "cus_123"
+    )
+    period_end = Time.utc(2027, 5, 1).to_i
+    payload = {
+      id: "evt_cancel_sync_1", type: "customer.subscription.updated",
+      data: { object: {
+        id: "sub_cancel_sync", status: "active", cancel_at_period_end: true,
+        items: { data: [ { id: "si_1", current_period_end: period_end } ] }
+      } }
+    }.to_json
+
+    post "/v2/payments/webhook", params: payload,
+         headers: { "Content-Type" => "application/json" }.merge(signed_header(payload))
+
+    assert_response :success
+    subscription.reload
+    assert_equal true, subscription.cancel_at_period_end
+    assert_equal Time.at(period_end), subscription.current_period_end
+  end
 end
