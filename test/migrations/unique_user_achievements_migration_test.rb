@@ -2,6 +2,9 @@ require "test_helper"
 require Rails.root.join("db/migrate/20261222000004_enforce_unique_user_achievements_and_backfill_completed_user_exams")
 
 class UniqueUserAchievementsMigrationTest < ActiveSupport::TestCase
+  # MySQL ejecuta DDL (add_index/drop_index) con commit implicito, lo que
+  # invalida los savepoints de los tests transaccionales.
+  self.use_transactional_tests = false
   fixtures :users, :achievements
 
   MIGRATION = EnforceUniqueUserAchievementsAndBackfillCompletedUserExams
@@ -30,7 +33,12 @@ class UniqueUserAchievementsMigrationTest < ActiveSupport::TestCase
   end
 
   test "up adds the unique index which prevents a second award" do
+    # El schema de test ya trae el indice: se quita primero para ejercitar
+    # realmente el add_index de la migracion.
+    remove_index_if_present
     UserAchievement.delete_all
+    assert_not ActiveRecord::Base.connection.index_exists?(:user_achievements, INDEX, unique: true)
+
     MIGRATION.new.up
     assert ActiveRecord::Base.connection.index_exists?(:user_achievements, INDEX, unique: true)
 
@@ -41,6 +49,11 @@ class UniqueUserAchievementsMigrationTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordNotUnique) do
       ActiveRecord::Base.connection.execute(sql)
     end
+  ensure
+    # Restaurar filas e indice aunque la prueba falle a mitad, para no dejar
+    # el esquema compartido alterado para el resto de la suite.
+    UserAchievement.delete_all
+    add_index_unless_present
   end
 
   test "down removes only the unique index" do
