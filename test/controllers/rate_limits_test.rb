@@ -128,6 +128,17 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
     assert cache_keys.any? { |k| k.include?("ip:203.0.113.72") }
   end
 
+  test "social limiter does not 500 when user is a string and falls back to per-IP" do
+    service = mock("google_service")
+    service.stubs(:verify).raises(Auth::GoogleIdTokenVerificationService::TokenVerificationError, "inválido")
+    Auth::GoogleIdTokenVerificationService.stubs(:new).returns(service)
+
+    post "/players/google_login", params: { user: "abc" },
+         headers: { "REMOTE_ADDR" => "203.0.113.90" }, as: :json
+    assert_not_equal 500, response.status, "user como cadena no debe provocar 500"
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.90") }
+  end
+
   test "reset and validate treat non-string body tokens as blank (per-IP fallback)" do
     raw_token = PasswordResetToken.issue_for(@u1)
     post "/users/password/reset/validate", params: { token: raw_token },

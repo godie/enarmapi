@@ -18,10 +18,11 @@ class UsersController < ApplicationController
   rate_limit to: 10, within: 1.minute, only: %i[google_login facebook_login],
     name: "social_login_token", store: RATE_LIMIT_STORE_PROXY,
     by: -> {
+      nested = nested_user_params
       raw = params[:google_id_token] || params[:id_token] ||
             params[:facebook_access_token] || params[:access_token] ||
-            params.dig(:user, :google_id_token) || params.dig(:user, :id_token) ||
-            params.dig(:user, :facebook_access_token) || params.dig(:user, :access_token)
+            (nested && (nested[:google_id_token] || nested[:id_token] ||
+                        nested[:facebook_access_token] || nested[:access_token]))
       raw.present? ? "tok:#{ApplicationController.digest_identifier(raw)}" : "ip:#{request.remote_ip}"
     },
     with: RATE_LIMIT_RESPONSE
@@ -260,7 +261,8 @@ class UsersController < ApplicationController
   # The token is verified server-side using Google's public keys.
   def google_login
     # Accept both google_id_token (new format) and id_token (from frontend @react-oauth/google)
-    google_token = params[:google_id_token] || params[:id_token] || params.dig(:user, :google_id_token) || params.dig(:user, :id_token)
+    nested = nested_user_params
+    google_token = params[:google_id_token] || params[:id_token] || nested[:google_id_token] || nested[:id_token]
 
     if google_token.blank?
       render json: { error: "google_id_token (o id_token) es requerido para autenticación con Google." }, status: :bad_request
@@ -280,7 +282,8 @@ class UsersController < ApplicationController
   # Params: { facebook_access_token: "<token from Facebook>" }
   # The token is verified server-side using Facebook Graph API.
   def facebook_login
-    facebook_token = params[:facebook_access_token] || params[:access_token] || params.dig(:user, :facebook_access_token) || params.dig(:user, :access_token)
+    nested = nested_user_params
+    facebook_token = params[:facebook_access_token] || params[:access_token] || nested[:facebook_access_token] || nested[:access_token]
 
     if facebook_token.blank?
       render json: { error: "facebook_access_token es requerido para autenticación con Facebook." }, status: :bad_request
@@ -297,6 +300,12 @@ class UsersController < ApplicationController
   end
 
   private
+
+  # user puede llegar como cadena en requests malformados: solo se indexa
+  # cuando es un objeto de parametros. Ver enarmapi#258.
+  def nested_user_params
+    params[:user].is_a?(ActionController::Parameters) ? params[:user] : {}
+  end
 
   def valid_registration_password_input?(password, confirmation)
     return false unless password.is_a?(String) && password.present? && !password.include?("\0")
