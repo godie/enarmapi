@@ -21,12 +21,14 @@ class V2ErrorsController < ApplicationController
     end.sort_by { |s| -s[:count] }.take(5)
 
     recent_failed_questions = failed_answers.take(10).map do |ua|
+      correct_answer = ua.question.answers.find(&:is_correct?)
+      explanation = correct_answer&.description.presence || ua.answer&.description.presence
       {
         id: "q#{ua.question.id}",
         question: ua.question.text,
-        correctAnswer: ua.question.answers.find(&:is_correct?)&.text,
+        correctAnswer: correct_answer&.text,
         userAnswer: ua.answer.text,
-        explanation: ua.answer.description # O la del correct answer si estuviera ahí
+        explanation: explanation
       }
     end
 

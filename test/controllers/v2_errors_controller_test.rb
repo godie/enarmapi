@@ -58,4 +58,56 @@ class V2ErrorsControllerTest < ActionDispatch::IntegrationTest
     entry = json["recentFailedQuestions"].find { |item| item["id"] == "q#{@question.id}" }
     assert_equal @right.text, entry["correctAnswer"]
   end
+
+  test "explanation uses correct answer description when wrong answer description is blank" do
+    @wrong.update!(description: "")
+    @right.update!(description: "El sulfato de magnesio es de primera línea en preeclampsia severa.")
+    UserAnswer.create!(user: @user, question: @question, answer: @wrong)
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    entry = json["recentFailedQuestions"].find { |item| item["id"] == "q#{@question.id}" }
+    assert_equal "El sulfato de magnesio es de primera línea en preeclampsia severa.", entry["explanation"]
+  end
+
+  test "explanation prefers correct answer description over wrong answer description" do
+    @wrong.update!(description: "Nota del distractor")
+    @right.update!(description: "Perla clínica de la respuesta correcta")
+    UserAnswer.create!(user: @user, question: @question, answer: @wrong)
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    entry = json["recentFailedQuestions"].find { |item| item["id"] == "q#{@question.id}" }
+    assert_equal "Perla clínica de la respuesta correcta", entry["explanation"]
+  end
+
+  test "explanation falls back to wrong answer description when correct answer description is blank" do
+    @wrong.update!(description: "La hidralazina controla la TA pero no previene convulsiones.")
+    @right.update!(description: "   ")
+    UserAnswer.create!(user: @user, question: @question, answer: @wrong)
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    entry = json["recentFailedQuestions"].find { |item| item["id"] == "q#{@question.id}" }
+    assert_equal "La hidralazina controla la TA pero no previene convulsiones.", entry["explanation"]
+  end
+
+  test "explanation is nil when neither correct nor wrong answer has a non-blank description" do
+    @wrong.update!(description: "  ")
+    @right.update!(description: "")
+    UserAnswer.create!(user: @user, question: @question, answer: @wrong)
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    entry = json["recentFailedQuestions"].find { |item| item["id"] == "q#{@question.id}" }
+    assert_nil entry["explanation"]
+  end
 end
