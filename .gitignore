@@ -44,3 +44,4 @@
 codedb.snapshot
 test_failes.log
 /.claude/
+/.verification-artifacts/
