@@ -34,17 +34,23 @@ class AchievementsController < ApplicationController
     file = params[:icon]
     return render json: { error: "Imagen requerida" }, status: :bad_request if file.blank?
 
-    errors = validate_icon(file)
-    if errors.any?
-      return render json: { errors: errors }, status: :unprocessable_entity
+    result = UploadedFileValidator.call(
+      file,
+      allowed_types: Achievement::ALLOWED_ICON_TYPES,
+      max_size: Achievement::MAX_ICON_SIZE,
+      invalid_type_message: "Icon debe ser PNG o JPG",
+      max_size_message: "Icon no debe superar 1 MB"
+    )
+    if result.errors.any?
+      return render json: { errors: result.errors }, status: :unprocessable_entity
     end
 
     # No se persiste el Content-Type declarado por el cliente: se adjunta el
     # tipo detectado por Marcel sobre los bytes reales. Ver enarmapi#193.
     @achievement.icon.attach(
-      io: icon_io(file),
+      io: result.io,
       filename: File.basename(file.original_filename.to_s).gsub(/[^A-Za-z0-9._-]/, "_"),
-      content_type: detected_icon_type(file)
+      content_type: result.content_type
     )
     if @achievement.save
       render json: achievement_json(@achievement)
@@ -80,31 +86,5 @@ class AchievementsController < ApplicationController
     return achievement.icon_url unless achievement.icon.attached?
 
     api_blob_url(achievement.icon)
-  end
-
-  def validate_icon(file)
-    unless file.respond_to?(:tempfile) || file.respond_to?(:to_io)
-      return [ "Icon debe ser PNG o JPG" ]
-    end
-
-    errors = []
-    unless Achievement::ALLOWED_ICON_TYPES.include?(detected_icon_type(file))
-      errors << "Icon debe ser PNG o JPG"
-    end
-    errors << "Icon no debe superar 1 MB" if icon_io(file).size > Achievement::MAX_ICON_SIZE
-    errors
-  end
-
-  def icon_io(file)
-    io = file.respond_to?(:tempfile) ? file.tempfile : file.to_io
-    io.rewind if io.respond_to?(:rewind)
-    io
-  end
-
-  def detected_icon_type(file)
-    io = icon_io(file)
-    type = Marcel::MimeType.for(io)
-    io.rewind if io.respond_to?(:rewind)
-    type
   end
 end
