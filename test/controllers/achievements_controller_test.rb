@@ -85,6 +85,26 @@ class AchievementsControllerTest < ActionDispatch::IntegrationTest
     assert_includes JSON.parse(response.body), "icon_url"
   end
 
+  test "upload_icon validates stream with Marcel::MimeType.for only once per valid upload" do
+    file = Rack::Test::UploadedFile.new(
+      Rails.root.join("test/fixtures/files/sample.png"), "image/png"
+    )
+    direct_marcel_calls = 0
+    original_for = Marcel::MimeType.method(:for)
+
+    Marcel::MimeType.stub(:for, ->(*args, **kwargs) {
+      direct_marcel_calls += 1 if kwargs.empty?
+      original_for.call(*args, **kwargs)
+    }) do
+      post "/achievements/#{@achievement1.id}/icon", params: { icon: file }, headers: admin_auth_headers
+    end
+
+    assert_response :success
+    assert_equal 1, direct_marcel_calls
+    assert @achievement1.reload.icon.attached?
+    assert_equal "image/png", @achievement1.icon.content_type
+  end
+
   test "players cannot upload icons" do
     file = Rack::Test::UploadedFile.new(
       Rails.root.join("test/fixtures/files/sample.png"), "image/png"

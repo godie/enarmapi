@@ -64,9 +64,15 @@ class ClinicalCasesController < ApplicationController
     file = params[:image]
     return render json: { error: "Imagen requerida" }, status: :bad_request if file.blank?
 
-    validation_errors = validate_uploaded_image(file)
-    if validation_errors.any?
-      return render json: { errors: validation_errors }, status: :unprocessable_content
+    validation = UploadedFileValidator.call(
+      file,
+      allowed_types: ClinicalCase::ALLOWED_IMAGE_TYPES,
+      max_size: ClinicalCase::MAX_IMAGE_SIZE,
+      invalid_type_message: "Image debe ser PNG o JPG",
+      max_size_message: "Image no debe superar 5 MB"
+    )
+    if validation.errors.any?
+      return render json: { errors: validation.errors }, status: :unprocessable_content
     end
 
     outcome = nil
@@ -247,31 +253,14 @@ class ClinicalCasesController < ApplicationController
     file = raw_case[:image]
     return nil if file.blank?
 
-    errors = validate_uploaded_image(file)
-    errors.any? ? errors : nil
-  end
-
-  def validate_uploaded_image(file)
-    unless file.respond_to?(:tempfile) || file.respond_to?(:to_io)
-      return [ "Image debe ser PNG o JPG" ]
-    end
-
-    io = file.respond_to?(:tempfile) ? file.tempfile : file.to_io
-    io.rewind if io.respond_to?(:rewind)
-    detected_type = Marcel::MimeType.for(io)
-    io.rewind if io.respond_to?(:rewind)
-
-    errors = []
-    unless ClinicalCase::ALLOWED_IMAGE_TYPES.include?(detected_type)
-      errors << "Image debe ser PNG o JPG"
-    end
-
-    byte_size = file.respond_to?(:size) ? file.size : io.size
-    if byte_size > ClinicalCase::MAX_IMAGE_SIZE
-      errors << "Image no debe superar 5 MB"
-    end
-
-    errors
+    validation = UploadedFileValidator.call(
+      file,
+      allowed_types: ClinicalCase::ALLOWED_IMAGE_TYPES,
+      max_size: ClinicalCase::MAX_IMAGE_SIZE,
+      invalid_type_message: "Image debe ser PNG o JPG",
+      max_size_message: "Image no debe superar 5 MB"
+    )
+    validation.errors.any? ? validation.errors : nil
   end
 
   def clinical_case_params
