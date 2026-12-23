@@ -7,12 +7,12 @@ class QuestionsController < ApplicationController
   def index
     if params[:clinical_case_id]
       @clinical_case = ClinicalCase.find_by(id: params[:clinical_case_id])
-      return render json: { error: "ClinicalCase not found" }, status: :not_found unless @clinical_case
+      return render json: { error: "No se encontró el caso clínico solicitado.", error_code: "record_not_found" }, status: :not_found unless @clinical_case
 
       @questions = @clinical_case.questions
     elsif params[:category_id]
       @category = Category.find_by(id: params[:category_id])
-      return render json: { error: "Category not found" }, status: :not_found unless @category
+      return render json: { error: "No se encontró la especialidad solicitada.", error_code: "record_not_found" }, status: :not_found unless @category
 
       @questions = Question.by_category(params[:category_id])
     else
@@ -73,7 +73,7 @@ class QuestionsController < ApplicationController
   def set_question
     @question = Question.find(params[:id])
   rescue ActiveRecord::RecordNotFound
-    render json: { error: "Question not found" }, status: :not_found
+    render json: { error: "No se encontró la pregunta solicitada.", error_code: "record_not_found" }, status: :not_found
   end
 
   # Vista de lista: campos de la pregunta + su categoria efectiva (la propia o

@@ -202,6 +202,9 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
       post categories_url, params: { category: { name: "Sin pass" } }, headers: @auth_headers, as: :json
     end
     assert_response :unauthorized
+    json = JSON.parse(response.body)
+    assert_equal "current_password_required", json["error_code"]
+    assert_not_includes json["error"], "current_password"
   end
 
   test "create with a wrong current_password is 403" do
@@ -209,6 +212,9 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
       post categories_url, params: { category: { name: "Pass mala" }, current_password: "nope" }, headers: @auth_headers, as: :json
     end
     assert_response :forbidden
+    json = JSON.parse(response.body)
+    assert_equal "current_password_incorrect", json["error_code"]
+    assert_not_includes json["error"], "current_password"
   end
 
   test "create with the correct current_password works" do
@@ -300,6 +306,9 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
   test "a non-string current_password is rejected with 400" do
     patch category_url(@category_one), params: { category: { name: "X" }, current_password: { a: "b" } }, headers: @auth_headers, as: :json
     assert_response :bad_request
+    json = JSON.parse(response.body)
+    assert_equal "current_password_invalid", json["error_code"]
+    assert_not_includes json["error"], "current_password"
     assert_equal @category_one.name, @category_one.reload.name
   end
 
