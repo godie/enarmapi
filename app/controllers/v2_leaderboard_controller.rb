@@ -82,7 +82,9 @@ class V2LeaderboardController < ApplicationController
         {
           rank: index + 1,
           nickname: nickname_for(user.username, user.name),
-          points: user.total_points.to_i,
+          # Se lee el alias ya calculado por SQL: User#total_points dispararia
+          # dos queries adicionales por fila (N+1). Ver enarmapi#286.
+          points: user.read_attribute("total_points").to_i,
           # User no tiene avatar; el front pinta un fallback. Ver enarmapi#158.
           avatar: nil
         }

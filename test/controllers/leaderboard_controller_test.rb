@@ -294,4 +294,30 @@ class LeaderboardControllerTest < ActionDispatch::IntegrationTest
     get "/v2/leaderboard/national"
     assert_response :unauthorized
   end
+
+  test "v2 national leaderboard reads alias points with a single query" do
+    user = users(:player_one)
+    achievement = achievements(:exams_completed_5)
+    UserAchievement.create!(user: user, achievement: achievement)
+    correct_question = Question.create!(text: "q", category: categories(:one))
+    correct_answer = correct_question.answers.create!(text: "a", is_correct: true)
+    UserAnswer.create!(user: user, question: correct_question, answer: correct_answer)
+
+    queries = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+      queries << payload[:name] unless payload[:name] == "SCHEMA"
+    end
+    begin
+      top = V2LeaderboardController.new.send(:fetch_top_players)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_equal 1, queries.count("User Load")
+    assert_equal 0, queries.count("Achievement Sum")
+    assert_equal 0, queries.count("UserAnswer Count")
+    entry = top.find { |item| item[:nickname] == "Player Fixture One" }
+    assert_not_nil entry
+    assert_equal user.total_points, entry[:points]
+  end
 end
