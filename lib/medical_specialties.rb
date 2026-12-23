@@ -9,10 +9,9 @@
 # Se carga con la tarea explicita `bin/rails db:seed:specialties` (NO con
 # db/seeds.rb en produccion). Ver enarmapi#191.
 #
-# Nota: el modelo Category normaliza el nombre con titleize al guardar, asi
-# que se busca con el mismo criterio para que el seed sea idempotente (el
-# nombre guardado puede diferir del de la lista: "Medicina de Urgencias" ->
-# "Medicina De Urgencias").
+# Nota: Category solo normaliza espacios al guardar (ver enarmapi#209), asi
+# que este modulo aplica titleize explicitamente al buscar y crear para que el
+# seed sea idempotente con los nombres canonicos de la lista.
 module MedicalSpecialties
   LIST = [
     { name: "Medicina General", description: "Casos clinicos generales del simulador ENARM" },
