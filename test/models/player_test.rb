@@ -109,6 +109,7 @@ class PlayerTest < ActiveSupport::TestCase
     assert_equal 1, stats[:incorrect_answers], "Incorrect answers count in stats is wrong"
     assert_equal ((2.0/3.0) * 100).round(2), stats[:accuracy_percentage], "Accuracy percentage in stats is wrong"
     assert_equal 3, stats[:questions_answered], "Distinct questions answered count in stats is wrong"
+    assert_equal 1, stats[:cases_solved], "Distinct clinical cases solved count in stats is wrong"
     assert_not_nil stats[:last_activity], "Last activity should be populated in stats"
   end
 
@@ -120,6 +121,7 @@ class PlayerTest < ActiveSupport::TestCase
     assert_equal 0, stats[:incorrect_answers]
     assert_equal 0, stats[:accuracy_percentage]
     assert_equal 0, stats[:questions_answered]
+    assert_equal 0, stats[:cases_solved]
     assert_nil stats[:last_activity]
   end
 

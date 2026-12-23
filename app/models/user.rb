@@ -106,6 +106,7 @@ class User < ApplicationRecord
       incorrect_answers: user_answers.incorrect.count,
       accuracy_percentage: calculate_accuracy,
       questions_answered: answered_questions.distinct.count,
+      cases_solved: answered_questions.where.not(clinical_case_id: nil).distinct.count(:clinical_case_id),
       last_activity: user_answers.maximum(:created_at),
       progress_by_specialty: progress_by_specialty
     }
@@ -168,6 +169,40 @@ class User < ApplicationRecord
     {}
   end
 
+  # Resuelve en lote la especialidad principal de varios usuarios con una sola
+  # consulta a Category (evita N+1 en /v2/users/search y /messages).
+  def self.specialty_names_for(users)
+    user_list = Array(users)
+    return {} if user_list.empty?
+
+    category_ids = user_list.flat_map(&:preferred_specialty_category_ids).uniq
+    categories_by_id = category_ids.any? ? Category.where(id: category_ids).pluck(:id, :name).to_h : {}
+
+    user_list.each_with_object({}) do |user, resolved|
+      resolved[user.id] = user.display_specialty(categories_by_id: categories_by_id)
+    end
+  end
+
+  def display_specialty(categories_by_id: nil)
+    prefs = preferences_hash
+    candidate_ids = preferred_specialty_category_ids(prefs)
+
+    if candidate_ids.any?
+      lookup = categories_by_id || Category.where(id: candidate_ids).pluck(:id, :name).to_h
+      resolved_name = candidate_ids.lazy.filter_map { |cat_id| lookup[cat_id] }.first
+      return resolved_name if resolved_name.present?
+    end
+
+    legacy = prefs["specialty"]
+    legacy.is_a?(String) ? legacy.presence : nil
+  end
+
+  def preferred_specialty_category_ids(prefs = preferences_hash)
+    priority_id = positive_integer_id(prefs["priority_category_id"])
+    first_specialty_id = prefs["specialties"].is_a?(Array) ? positive_integer_id(prefs["specialties"].first) : nil
+    [ priority_id, first_specialty_id ].compact.uniq
+  end
+
   def answered_questions
     Question.joins(:user_answers).where(user_answers: { user_id: id })
   end
@@ -193,5 +228,12 @@ class User < ApplicationRecord
   def advance_token_version_atomically
     self.class.where(id: id).update_all("token_version = token_version + 1")
     reload
+  end
+
+  def positive_integer_id(value)
+    return value if value.is_a?(Integer) && value.positive?
+    return value.to_i if value.is_a?(String) && /\A[1-9]\d*\z/.match?(value.strip)
+
+    nil
   end
 end
