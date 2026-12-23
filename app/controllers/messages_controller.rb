@@ -35,6 +35,7 @@ class MessagesController < ApplicationController
                           .maximum(:id)
     candidate_ids = (sent_max.values + received_max.values).compact.uniq
     candidate_messages = Message.where(id: candidate_ids).index_by(&:id)
+    specialties = User.display_specialties_for(@users)
 
     render json: @users.map { |u|
       last_msg = [ candidate_messages[sent_max[u.id]], candidate_messages[received_max[u.id]] ]
@@ -45,7 +46,7 @@ class MessagesController < ApplicationController
         id: u.id,
         name: u.name,
         username: u.username,
-        specialty: preferences["specialty"],
+        specialty: specialties[u.id],
         avatar: preferences["avatar"],
         last_message: last_msg&.content,
         last_message_time: last_msg&.created_at,

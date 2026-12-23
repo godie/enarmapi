@@ -106,9 +106,14 @@ class User < ApplicationRecord
       incorrect_answers: user_answers.incorrect.count,
       accuracy_percentage: calculate_accuracy,
       questions_answered: answered_questions.distinct.count,
+      clinical_cases_solved: solved_clinical_cases_count,
       last_activity: user_answers.maximum(:created_at),
       progress_by_specialty: progress_by_specialty
     }
+  end
+
+  def solved_clinical_cases_count
+    answered_questions.where.not(clinical_case_id: nil).distinct.count(:clinical_case_id)
   end
 
   # Avance por especialidad para el dashboard. Usa la especialidad efectiva de
@@ -166,6 +171,69 @@ class User < ApplicationRecord
     prefs.is_a?(Hash) ? prefs : {}
   rescue JSON::ParserError
     {}
+  end
+
+  def self.parse_category_id(value)
+    case value
+    when Integer
+      value if value.positive?
+    when String
+      stripped = value.strip
+      stripped.to_i if /\A\d+\z/.match?(stripped) && stripped.to_i.positive?
+    end
+  end
+
+  def self.candidate_specialty_category_ids(preferences)
+    priority_id = parse_category_id(preferences["priority_category_id"])
+    first_specialty_id = if preferences["specialties"].is_a?(Array)
+      parse_category_id(preferences["specialties"].first)
+    end
+    [ priority_id, first_specialty_id ].compact.uniq
+  end
+
+  def self.display_specialties_for(users)
+    user_list = users.to_a
+    return {} if user_list.empty?
+
+    prefs_by_user_id = {}
+    category_ids = []
+
+    user_list.each do |user|
+      prefs = user.preferences_hash
+      prefs_by_user_id[user.id] = prefs
+      category_ids.concat(candidate_specialty_category_ids(prefs))
+    end
+
+    category_ids.uniq!
+    category_names_by_id = if category_ids.any?
+      Category.where(id: category_ids).pluck(:id, :name).to_h
+    else
+      {}
+    end
+
+    user_list.each_with_object({}) do |user, result|
+      result[user.id] = resolve_specialty_from_preferences(prefs_by_user_id[user.id], category_names_by_id)
+    end
+  end
+
+  def self.resolve_specialty_from_preferences(preferences, category_names_by_id)
+    candidate_specialty_category_ids(preferences).each do |category_id|
+      name = category_names_by_id[category_id]
+      return name if name.present?
+    end
+
+    legacy = preferences["specialty"]
+    legacy.is_a?(String) ? legacy.strip.presence : nil
+  end
+
+  def display_specialty(category_names_by_id = nil)
+    prefs = preferences_hash
+    if category_names_by_id.nil?
+      candidate_ids = self.class.candidate_specialty_category_ids(prefs)
+      category_names_by_id = candidate_ids.any? ? Category.where(id: candidate_ids).pluck(:id, :name).to_h : {}
+    end
+
+    self.class.resolve_specialty_from_preferences(prefs, category_names_by_id)
   end
 
   def answered_questions

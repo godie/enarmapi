@@ -222,4 +222,72 @@ class UserTest < ActiveSupport::TestCase
     user.update!(email: "changed_#{SecureRandom.hex(4)}@example.com")
     assert_not user.reload.email_verified?, "Changing email must clear email_verified_at"
   end
+
+  test "stats[:clinical_cases_solved] counts distinct clinical cases and excludes standalone questions" do
+    user = User.create!(
+      username: "cases_user_#{SecureRandom.hex(4)}",
+      email: "cases_#{SecureRandom.hex(4)}@example.com",
+      password: "password123"
+    )
+    category = Category.create!(name: "Especialidad Casos #{SecureRandom.hex(3)}")
+    case_one = ClinicalCase.create!(name: "Caso 1", description: "Desc 1", category: category, status: :published)
+    case_two = ClinicalCase.create!(name: "Caso 2", description: "Desc 2", category: category, status: :published)
+
+    q1 = Question.create!(text: "P1", clinical_case: case_one, status: :published)
+    a1 = Answer.create!(question: q1, text: "R1", is_correct: true)
+    q2 = Question.create!(text: "P2", clinical_case: case_one, status: :published)
+    a2 = Answer.create!(question: q2, text: "R2", is_correct: false)
+    q3 = Question.create!(text: "P3", clinical_case: case_two, status: :published)
+    a3 = Answer.create!(question: q3, text: "R3", is_correct: true)
+    standalone_q = Question.create!(text: "S1", category: category, status: :published)
+    standalone_a = Answer.create!(question: standalone_q, text: "SR1", is_correct: true)
+
+    # Answering 2 questions in case_one, repeating q1, 1 question in case_two, and 1 standalone question
+    UserAnswer.create!(user: user, question: q1, answer: a1, is_correct: true)
+    UserAnswer.create!(user: user, question: q1, answer: a1, is_correct: true)
+    UserAnswer.create!(user: user, question: q2, answer: a2, is_correct: false)
+    UserAnswer.create!(user: user, question: q3, answer: a3, is_correct: true)
+    UserAnswer.create!(user: user, question: standalone_q, answer: standalone_a, is_correct: true)
+
+    stats = user.stats
+    assert_equal 4, stats[:questions_answered]
+    assert_equal 2, stats[:clinical_cases_solved]
+  end
+
+  test "display_specialty resolves priority_category_id, then first specialty, then legacy specialty" do
+    cat_priority = Category.create!(name: "Cardiología #{SecureRandom.hex(3)}")
+    cat_first = Category.create!(name: "Pediatría #{SecureRandom.hex(3)}")
+
+    u_priority = User.create!(
+      email: "prio_#{SecureRandom.hex(3)}@example.com",
+      password: "password123",
+      preferences: { "priority_category_id" => cat_priority.id, "specialties" => [ cat_first.id ], "specialty" => "Legacy" }
+    )
+    u_first = User.create!(
+      email: "first_#{SecureRandom.hex(3)}@example.com",
+      password: "password123",
+      preferences: { "priority_category_id" => nil, "specialties" => [ cat_first.id.to_s ], "specialty" => "Legacy" }
+    )
+    u_stale_priority = User.create!(
+      email: "stale_#{SecureRandom.hex(3)}@example.com",
+      password: "password123",
+      preferences: { "priority_category_id" => 999_999, "specialties" => [ cat_first.id ], "specialty" => "Legacy" }
+    )
+    u_legacy = User.create!(
+      email: "legacy_#{SecureRandom.hex(3)}@example.com",
+      password: "password123",
+      preferences: { "specialties" => [], "specialty" => "Cirugía General" }
+    )
+
+    assert_equal cat_priority.name, u_priority.display_specialty
+    assert_equal cat_first.name, u_first.display_specialty
+    assert_equal cat_first.name, u_stale_priority.display_specialty
+    assert_equal "Cirugía General", u_legacy.display_specialty
+
+    batched = User.display_specialties_for([ u_priority, u_first, u_stale_priority, u_legacy ])
+    assert_equal cat_priority.name, batched[u_priority.id]
+    assert_equal cat_first.name, batched[u_first.id]
+    assert_equal cat_first.name, batched[u_stale_priority.id]
+    assert_equal "Cirugía General", batched[u_legacy.id]
+  end
 end
