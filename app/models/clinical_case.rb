@@ -1,6 +1,9 @@
 class ClinicalCase < ApplicationRecord
   MAX_IMAGE_SIZE = 5.megabytes
   ALLOWED_IMAGE_TYPES = [ "image/png", "image/jpeg" ].freeze
+  MAX_PENDING_PER_USER = 20
+
+  class PendingCapExceeded < StandardError; end
 
   belongs_to :category
   # Autor del caso (opcional: casos antiguos o creados por admin sin autor).
@@ -17,6 +20,37 @@ class ClinicalCase < ApplicationRecord
   # rechazados antes de esta columna (motivo NULL) se pueden seguir editando.
   validates :rejection_reason, presence: true, if: -> { rejected? && will_save_change_to_status? }
   validate :image_must_be_valid
+
+  def self.pending_cap_exceeded?(user, requested_count = 1)
+    return false unless user
+
+    pending_count = uncached { where(user_id: user.id, status: :pending).count }
+    pending_count + requested_count > MAX_PENDING_PER_USER
+  end
+
+  def self.pending_cap_error_message
+    "Has alcanzado el límite de #{MAX_PENDING_PER_USER} casos clínicos pendientes de aprobación"
+  end
+
+  def self.create_for_user!(user:, attributes:, enforce_pending_cap: true)
+    create_record = lambda do
+      clinical_case = new(attributes)
+      clinical_case.user_id = user.id if user.present?
+      clinical_case.status = :pending if enforce_pending_cap
+      clinical_case.save!
+      clinical_case
+    end
+
+    return create_record.call unless enforce_pending_cap && user.present?
+
+    user.with_lock do
+      if pending_cap_exceeded?(user)
+        raise PendingCapExceeded, pending_cap_error_message
+      end
+
+      create_record.call
+    end
+  end
 
   def tag_list
     tags&.split(",")&.map(&:strip) || []

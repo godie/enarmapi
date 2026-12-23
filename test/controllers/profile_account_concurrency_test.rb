@@ -77,8 +77,11 @@ class ProfileAccountConcurrencyTest < ActionDispatch::IntegrationTest
       { current_password: "password123", password: "clave_dos_#{@suffix}", password_confirmation: "clave_dos_#{@suffix}" }
     ], method: :post)
 
-    assert_equal [ 200, 403 ].sort, results.map(&:first).sort,
-                 "solo un cambio debe ganar: #{results.inspect}"
+    statuses = results.map(&:first).sort
+    # La solicitud perdedora recibe 403 si la clave vieja ya dejo de servir, o
+    # 401 si el primer cambio revoco el token compartido antes de autenticarla.
+    assert_equal 1, statuses.count(200), "solo un cambio debe ganar: #{results.inspect}"
+    assert_includes [ 401, 403 ], statuses.last, "solo un cambio debe ganar: #{results.inspect}"
     @user.reload
     assert_not @user.authenticate("password123"), "la contrasena vieja debe dejar de servir"
     assert !!@user.authenticate("clave_uno_#{@suffix}") ^ !!@user.authenticate("clave_dos_#{@suffix}"),
