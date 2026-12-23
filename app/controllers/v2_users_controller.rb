@@ -58,7 +58,7 @@ class V2UsersController < ApplicationController
   def public_profile_json(user)
     stats = user.stats
     preferences = user.preferences_hash
-    {
+    json = {
       id: user.id,
       nickname: user.username || user.name,
       name: user.name,
@@ -80,5 +80,10 @@ class V2UsersController < ApplicationController
         }
       }
     }
+    if FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user) &&
+       user.specialist_profile&.is_verified?
+      json["specialistVerified"] = true
+    end
+    json
   end
 end

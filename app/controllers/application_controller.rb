@@ -75,12 +75,20 @@ class ApplicationController < ActionController::API
   end
 
   def authenticate_user!
+    render json: { error: "No autorizado", error_code: "unauthorized" }, status: :unauthorized unless resolve_current_user!
+  end
+
+  # Resuelve Current.user desde el JWT sin renderizar 401: los gates que deben
+  # ocultar recursos con 404 evaluan el flag con la identidad ya cargada.
+  def resolve_current_user!
+    return @resolved_current_user if defined?(@resolved_current_user)
+
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
     Current.user = nil
     user = User.find_by(id: user_id) if user_id
     Current.user = user if user && valid_token_version?(token, user)
-    render json: { error: "No autorizado", error_code: "unauthorized" }, status: :unauthorized unless Current.user
+    @resolved_current_user = Current.user
   end
 
   def authenticate_admin!
