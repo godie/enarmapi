@@ -28,8 +28,10 @@ class V2UsersController < ApplicationController
                 .where("LOWER(name) LIKE :pattern OR LOWER(username) LIKE :pattern", pattern: pattern)
                 .order(:name, :id)
                 .limit(SEARCH_LIMIT)
+                .to_a
 
-    render json: users.map { |user| search_result_json(user) }
+    specialties_by_user_id = User.specialty_names_for(users)
+    render json: users.map { |user| search_result_json(user, specialty: specialties_by_user_id[user.id]) }
   end
 
   # GET /v2/users/:id/public-profile
@@ -42,13 +44,13 @@ class V2UsersController < ApplicationController
 
   private
 
-  def search_result_json(user)
+  def search_result_json(user, specialty:)
     preferences = user.preferences_hash
     {
       id: user.id,
       name: user.name,
       username: user.username,
-      specialty: preferences["specialty"],
+      specialty: specialty,
       avatar: preferences["avatar"]
     }
   end
@@ -60,12 +62,12 @@ class V2UsersController < ApplicationController
       id: user.id,
       nickname: user.username || user.name,
       name: user.name,
-      specialty: preferences["specialty"],
+      specialty: user.display_specialty,
       verified: user.achievements.any?,
       avatar: preferences["avatar"],
       stats: {
         totalPoints: user.total_points,
-        casesSolved: stats[:questions_answered],
+        casesSolved: stats[:cases_solved],
         accuracy: stats[:accuracy_percentage]
       },
       achievements: user.achievements.map { |achievement|

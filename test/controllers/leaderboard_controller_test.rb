@@ -114,6 +114,7 @@ class LeaderboardControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, json["currentUser"]["points"]
     player_entry = json["topPlayers"].find { |entry| entry["nickname"] == player.username }
     assert_not_nil player_entry
+    assert_equal player.id, player_entry["id"]
     assert_equal 2, player_entry["points"]
   end
 

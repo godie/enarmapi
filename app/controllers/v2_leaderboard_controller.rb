@@ -1,6 +1,6 @@
 class V2LeaderboardController < ApplicationController
   TOP_LIMIT = 100
-  TOP_PLAYERS_CACHE_KEY = "v2_leaderboard/national/top_100".freeze
+  TOP_PLAYERS_CACHE_KEY = "v2_leaderboard/national/top_100/v2".freeze
   TOP_PLAYERS_CACHE_TTL = 60.seconds
   RATE_LIMIT_REQUESTS = 30
   RATE_LIMIT_WINDOW = 1.minute
@@ -80,6 +80,7 @@ class V2LeaderboardController < ApplicationController
       .each_with_index
       .map do |user, index|
         {
+          id: user.id,
           rank: index + 1,
           nickname: nickname_for(user.username, user.name),
           # Se lee el alias ya calculado por SQL: User#total_points dispararia

@@ -245,4 +245,35 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     refreshed = JSON.parse(response.body).find { |u| u["id"] == @other_user.id }
     assert_equal 0, refreshed["unread_count"]
   end
+
+  test "index resolves V2 specialties from preferences with a single batched Category query" do
+    cat_priority = Category.create!(name: "Urgencias #{SecureRandom.hex(3)}")
+    cat_first = Category.create!(name: "Ginecología #{SecureRandom.hex(3)}")
+
+    @other_user.update!(preferences: { "priority_category_id" => cat_priority.id, "specialties" => [ cat_first.id ] })
+    peer = users(:player_one)
+    peer.update!(preferences: { "specialties" => [ cat_first.id ] })
+
+    Message.create!(sender: @user, receiver: @other_user, content: "Hola 1")
+    Message.create!(sender: @user, receiver: peer, content: "Hola 2")
+
+    category_queries = 0
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+      next if payload[:name] == "SCHEMA"
+      category_queries += 1 if payload[:sql].include?("`categories`")
+    end
+
+    begin
+      get messages_url, headers: @auth_headers
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_response :success
+    assert_equal 1, category_queries, "Expected a single batched Category query in messages#index"
+
+    json = JSON.parse(response.body)
+    assert_equal cat_priority.name, json.find { |u| u["id"] == @other_user.id }["specialty"]
+    assert_equal cat_first.name, json.find { |u| u["id"] == peer.id }["specialty"]
+  end
 end
