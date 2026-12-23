@@ -21,7 +21,7 @@ class CategoriesController < ApplicationController
      # guardar (ver clinical_cases_controller#create).
      render json: @category, status: :created, location: category_path(@category)
     else
-      render json: @category.errors, status: :unprocessable_entity
+      render json: @category.errors, status: :unprocessable_content
     end
   end
 
@@ -35,7 +35,7 @@ class CategoriesController < ApplicationController
      if @category.update(category_params)
       render json: @category, status: :ok, location: category_path(@category)
      else
-      render json: @category.errors, status: :unprocessable_entity
+      render json: @category.errors, status: :unprocessable_content
      end
   end
 
@@ -69,7 +69,7 @@ class CategoriesController < ApplicationController
       return render json: { error: "La contraseña actual no tiene un formato válido.", error_code: "current_password_invalid" }, status: :bad_request
     end
 
-    return if @current_user&.authenticate(password)
+    return if Current.user&.authenticate(password)
 
     render json: { error: "La contraseña actual es incorrecta.", error_code: "current_password_incorrect" }, status: :forbidden
   end

@@ -17,36 +17,12 @@ class V2AiController < ApplicationController
   PendingCapExceeded = Flashcard::PendingCapExceeded
   class InvalidGeneratedFlashcards < StandardError; end
 
-  class RateLimitStoreProxy
-    def increment(...)
-      current_store.increment(...)
-    end
-
-    def method_missing(method, *args, **kwargs, &block)
-      current_store.public_send(method, *args, **kwargs, &block)
-    end
-
-    def respond_to_missing?(method, include_private = false)
-      current_store.respond_to?(method, include_private) || super
-    end
-
-    private
-
-    def current_store
-      V2AiController.rate_limit_store || Rails.cache
-    end
-  end
-
-  RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new
-
-  class_attribute :rate_limit_store, default: nil
-
   before_action :authenticate_user!
 
   rate_limit to: RATE_LIMIT_REQUESTS,
     within: RATE_LIMIT_WINDOW,
     only: :generate_flashcards,
-    store: RATE_LIMIT_STORE_PROXY,
+    store: RateLimitStoreProxy.new(self),
     by: -> { Current.user.id },
     with: -> { render json: { error: "Demasiadas solicitudes de generación. Intenta de nuevo más tarde." }, status: :too_many_requests }
 
@@ -67,18 +43,18 @@ class V2AiController < ApplicationController
     return render json: { error: "El tema es obligatorio" }, status: :bad_request if topic.blank?
 
     if topic.length > MAX_TOPIC_LENGTH
-      return render json: { error: "El tema no puede superar #{MAX_TOPIC_LENGTH} caracteres" }, status: :unprocessable_entity
+      return render json: { error: "El tema no puede superar #{MAX_TOPIC_LENGTH} caracteres" }, status: :unprocessable_content
     end
 
     difficulty = normalized_difficulty
     if difficulty.nil?
-      return render json: { error: "La dificultad debe ser fácil, intermedio o difícil" }, status: :unprocessable_entity
+      return render json: { error: "La dificultad debe ser fácil, intermedio o difícil" }, status: :unprocessable_content
     end
 
     count = (params[:count].presence&.to_i || 5).clamp(1, MAX_FLASHCARDS)
 
     if persist? && pending_flashcard_cap_exceeded?(count)
-      return render json: { error: pending_cap_error_message }, status: :unprocessable_entity
+      return render json: { error: pending_cap_error_message }, status: :unprocessable_content
     end
 
     raw_suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
@@ -86,17 +62,17 @@ class V2AiController < ApplicationController
 
     render json: (persist? ? save_flashcards(suggestions) : suggestions)
   rescue PendingCapExceeded
-    render json: { error: pending_cap_error_message }, status: :unprocessable_entity
+    render json: { error: pending_cap_error_message }, status: :unprocessable_content
   rescue InvalidGeneratedFlashcards => e
     Rails.logger.warn("generate_flashcards: invalid AI output - #{e.message}")
-    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_entity
+    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
   rescue GenerativeAiService::NotConfigured => e
     Rails.logger.info("generate_flashcards: servicio de IA no configurado")
     render json: { error: e.message, available: false }, status: :service_unavailable
   rescue => e
     # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
     Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
-    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_entity
+    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
   end
 
   private

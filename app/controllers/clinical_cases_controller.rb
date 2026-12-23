@@ -4,9 +4,8 @@ class ClinicalCasesController < ApplicationController
   # notas de moderacion). Ver enarmapi#190.
   MODERATION_FIELDS = [ :moderation_notes, :rejection_reason ].freeze
 
-  before_action :authenticate_admin_or_player!, only: [ :index, :show, :create, :create_question_contribution ]
+  before_action :authenticate_user!, only: [ :index, :show, :create, :upload_image, :create_question_contribution ]
   before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image, :create_question_contribution ]
-  before_action :authenticate_user!, only: [ :upload_image ]
 
   # El store por defecto (Rails.cache) es por proceso (memory_store): alcanza
   # con el único dyno actual de Render. Si la API escala horizontalmente,
@@ -27,8 +26,8 @@ class ClinicalCasesController < ApplicationController
     @cases = ClinicalCase.includes(:user).paginate(pagination_params).order(id: :desc)
     # El jugador solo ve casos publicados (los suyos, en cualquier estado, los
     # ve en /users/me/contributions). El admin ve todo y puede filtrar por status.
-    @cases = @cases.where(status: :published) unless @current_user.admin?
-    @cases = @cases.where(status: params[:status]) if @current_user.admin? && params[:status].present?
+    @cases = @cases.where(status: :published) unless Current.user.admin?
+    @cases = @cases.where(status: params[:status]) if Current.user.admin? && params[:status].present?
     if params[:category_id]
       @cases = @cases.where(category_id: params[:category_id])
     end
@@ -73,7 +72,7 @@ class ClinicalCasesController < ApplicationController
       max_size_message: "Image no debe superar 5 MB"
     )
     if validation.errors.any?
-      return render json: { errors: validation.errors }, status: :unprocessable_entity
+      return render json: { errors: validation.errors }, status: :unprocessable_content
     end
 
     outcome = nil
@@ -87,7 +86,7 @@ class ClinicalCasesController < ApplicationController
       if @clinical_case.save
         outcome = :ok
       else
-        outcome = :unprocessable_entity
+        outcome = :unprocessable_content
         raise ActiveRecord::Rollback
       end
     end
@@ -98,7 +97,7 @@ class ClinicalCasesController < ApplicationController
     when :ok
       render json: { id: @clinical_case.id, image_url: image_url(@clinical_case) }
     else
-      render json: { errors: @clinical_case.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: @clinical_case.errors.full_messages }, status: :unprocessable_content
     end
   end
 
@@ -114,7 +113,7 @@ class ClinicalCasesController < ApplicationController
 
     raw = params[:question]
     unless raw.is_a?(Hash) || raw.is_a?(ActionController::Parameters)
-      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
+      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_content
     end
 
     text = raw[:text]
@@ -122,11 +121,11 @@ class ClinicalCasesController < ApplicationController
     unless text.is_a?(String) && text.strip.present? && text.strip.length <= 1000 &&
            answer_items && (2..4).cover?(answer_items.size) &&
            answer_items.all? { |value| value.is_a?(String) && value.strip.present? && value.strip.length <= 500 }
-      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
+      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_content
     end
 
     question = @clinical_case.questions.build(
-      text: text.strip, user: @current_user, status: :pending,
+      text: text.strip, user: Current.user, status: :pending,
       needs_review: true, key_confirmation_required: true
     )
     answer_items.each { |value| question.answers.build(text: value.strip, is_correct: false) }
@@ -135,19 +134,19 @@ class ClinicalCasesController < ApplicationController
       render json: { id: question.id, clinical_case_id: @clinical_case.id, status: question.status },
              status: :created
     else
-      render json: { errors: question.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: question.errors.full_messages }, status: :unprocessable_content
     end
   end
 
   def create
     if (image_errors = validate_case_image_param)
-      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_content
     end
 
     @clinical_case = ClinicalCase.create_for_user!(
-      user: @current_user,
+      user: Current.user,
       attributes: clinical_case_params,
-      enforce_pending_cap: !@current_user.admin?
+      enforce_pending_cap: !Current.user.admin?
     )
 
     # Ruta relativa a proposito: `location:` con un modelo genera una URL
@@ -157,9 +156,9 @@ class ClinicalCasesController < ApplicationController
     render json: clinical_case_json(@clinical_case), status: :created,
            location: clinical_case_path(@clinical_case)
   rescue ClinicalCase::PendingCapExceeded => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    render json: { error: e.message }, status: :unprocessable_content
   rescue ActiveRecord::RecordInvalid => e
-    render json: e.record.errors, status: :unprocessable_entity
+    render json: e.record.errors, status: :unprocessable_content
   end
 
   def destroy
@@ -169,7 +168,7 @@ class ClinicalCasesController < ApplicationController
 
   def update
     if (image_errors = validate_case_image_param)
-      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_content
     end
 
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
@@ -180,7 +179,7 @@ class ClinicalCasesController < ApplicationController
     if updated
       render json: clinical_case_json(@clinical_case)
     else
-      render json: @clinical_case.errors, status: :unprocessable_entity
+      render json: @clinical_case.errors, status: :unprocessable_content
     end
   end
 
@@ -208,15 +207,15 @@ class ClinicalCasesController < ApplicationController
   end
 
   def clinical_case_json(clinical_case)
-    questions = @current_user&.admin? ? clinical_case.questions : clinical_case.questions.visible_to_players
-    answer_options = Answer.serialization_options(reveal_solution: @current_user&.admin?)
+    questions = Current.user&.admin? ? clinical_case.questions : clinical_case.questions.visible_to_players
+    answer_options = Answer.serialization_options(reveal_solution: Current.user&.admin?)
     json = clinical_case.as_json(except: MODERATION_FIELDS)
     json["questions"] = questions.includes(:answers).map { |q| q.as_json(include: { answers: answer_options }) }
     json.merge("image_url" => image_url(clinical_case)).merge(admin_only_fields(clinical_case))
   end
 
   def admin_only_fields(clinical_case)
-    return {} unless @current_user&.admin?
+    return {} unless Current.user&.admin?
 
     { "moderation_notes" => clinical_case.moderation_notes, "author" => author_json(clinical_case) }
   end
@@ -238,13 +237,13 @@ class ClinicalCasesController < ApplicationController
 
   # El admin ve cualquier caso; el jugador solo los publicados o los suyos.
   def visible_to_current_user?(clinical_case)
-    return true if @current_user.admin?
+    return true if Current.user.admin?
 
-    clinical_case.status == "published" || clinical_case.user_id == @current_user.id
+    clinical_case.status == "published" || clinical_case.user_id == Current.user.id
   end
 
   def can_upload_image?(clinical_case)
-    @current_user.admin? || (clinical_case.user_id == @current_user.id && clinical_case.pending?)
+    Current.user.admin? || (clinical_case.user_id == Current.user.id && clinical_case.pending?)
   end
 
   def validate_case_image_param
@@ -271,7 +270,7 @@ class ClinicalCasesController < ApplicationController
       :category_id,
       :image
     ]
-    permitted.push(:status, *MODERATION_FIELDS) if @current_user&.admin?
+    permitted.push(:status, *MODERATION_FIELDS) if Current.user&.admin?
 
     params.require(:clinical_case).permit(
       *permitted,

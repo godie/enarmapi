@@ -202,7 +202,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
 
     post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "pending", contribution.reload.status
   end
 
@@ -237,7 +237,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     no_questions = ClinicalCase.create!(name: "Sin preguntas", description: "Descripcion",
                                         category: categories(:one), status: :pending)
     post "/v2/admin/contributions/#{no_questions.id}/approve", headers: @admin_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "pending", no_questions.reload.status
 
     pending = ClinicalCase.create!(name: "Pendiente", description: "Descripcion",
@@ -245,7 +245,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     question = Question.create!(text: "Pregunta", clinical_case: pending, needs_review: true)
     question.answers.create!(text: "Opcion", is_correct: true)
     post "/v2/admin/contributions/#{pending.id}/approve", headers: @admin_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "pending", pending.reload.status
 
     [ 0, 2 ].each do |correct_count|
@@ -254,7 +254,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
       q = Question.create!(text: "Pregunta", clinical_case: record, needs_review: false)
       4.times { |i| q.answers.create!(text: "Opcion #{i}", is_correct: i < correct_count) }
       post "/v2/admin/contributions/#{record.id}/approve", headers: @admin_headers, as: :json
-      assert_response :unprocessable_entity, "con #{correct_count} correctas"
+      assert_response :unprocessable_content, "con #{correct_count} correctas"
       assert_equal "pending", record.reload.status
     end
   end
@@ -266,7 +266,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     post "/v2/admin/contributions/#{contribution.id}/reject",
          params: { rejection_reason: "   " }, headers: @admin_headers, as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "pending", contribution.reload.status
   end
 

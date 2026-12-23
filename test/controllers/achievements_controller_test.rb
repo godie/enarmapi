@@ -121,7 +121,7 @@ class AchievementsControllerTest < ActionDispatch::IntegrationTest
       Rails.root.join("test/fixtures/files/test.pdf"), "application/pdf"
     )
     post "/achievements/#{@achievement1.id}/icon", params: { icon: bad }, headers: admin_auth_headers
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not @achievement1.reload.icon.attached?
 
     big = Tempfile.new([ "big-icon", ".png" ])
@@ -129,7 +129,7 @@ class AchievementsControllerTest < ActionDispatch::IntegrationTest
     big.close
     big_file = Rack::Test::UploadedFile.new(big.path, "image/png")
     post "/achievements/#{@achievement1.id}/icon", params: { icon: big_file }, headers: admin_auth_headers
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not @achievement1.reload.icon.attached?
   end
 
@@ -148,7 +148,7 @@ class AchievementsControllerTest < ActionDispatch::IntegrationTest
 
     post "/achievements/#{@achievement1.id}/icon", params: { icon: file }, headers: admin_auth_headers
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not @achievement1.reload.icon.attached?
   end
 

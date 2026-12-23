@@ -114,7 +114,7 @@ class V2AdminAiSettingsTest < ActionDispatch::IntegrationTest
       "https://[::ffff:127.0.0.1]/v1", "https://localhost/v1", "https://user:pass@openrouter.ai/v1",
       "not-a-url" ].each do |bad_url|
       save_settings(base_url: bad_url)
-      assert_response :unprocessable_entity, "debe rechazar #{bad_url}"
+      assert_response :unprocessable_content, "debe rechazar #{bad_url}"
       assert_no_secret_leak response.body
       refute_includes response.body, bad_url
       assert_not AiSettings.instance.persisted?
@@ -122,18 +122,18 @@ class V2AdminAiSettingsTest < ActionDispatch::IntegrationTest
 
     Rails.env.stub(:production?, true) do
       save_settings(base_url: "http://openrouter.ai/api/v1")
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
     end
   end
 
   test "invalid provider and first-save without api_key are rejected with 422" do
     save_settings(provider: "unknown")
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     put "/v2/admin/ai_settings",
         params: { provider: "openai_compatible", base_url: VALID_URL, model: "synthetic/free-model" },
         headers: @admin_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not AiSettings.instance.persisted?
   end
 

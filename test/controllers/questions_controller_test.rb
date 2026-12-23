@@ -231,7 +231,7 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("Question.count") do
       post questions_url, params: { question: @invalid_question_attrs_no_association }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     response_json = JSON.parse(response.body)
     assert_includes response_json["base"], "La pregunta debe estar asociada a un caso clínico o a una categoría"
   end
@@ -240,7 +240,7 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("Question.count") do
       post questions_url, params: { question: @invalid_question_attrs_both_associations }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     response_json = JSON.parse(response.body)
     assert_includes response_json["base"], "La pregunta no puede estar asociada a un caso clínico y a una categoría directamente"
   end
@@ -338,7 +338,7 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("Question.count") do
       post questions_url, params: { question: @invalid_question_attrs_no_text }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     response_json = JSON.parse(response.body)
     assert_includes response_json["text"], "can't be blank"
   end
@@ -346,7 +346,7 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
   test "should not update question with invalid data (blank text)" do
     original_text = @existing_question_in_cc.text
     put question_url(@existing_question_in_cc), params: { question: { text: "" } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     @existing_question_in_cc.reload
     assert_equal original_text, @existing_question_in_cc.text
   end

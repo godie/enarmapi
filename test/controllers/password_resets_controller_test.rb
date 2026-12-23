@@ -177,7 +177,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     post "/users/password/reset",
       params: { token: raw_token, password: "nueva123", password_confirmation: "otra123" }
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "validates a token" do
@@ -282,7 +282,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     post "/users/password/reset",
          params: { token: raw_token, password: "corta", password_confirmation: "corta" }
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_nil token_record.reload.used_at, "una validacion fallida no debe consumir el token"
 
     # El mismo token todavia sirve con una contrasena valida.
@@ -299,7 +299,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     post "/users/password/reset",
          params: { token: raw_token, password: "abc\0def", password_confirmation: "abc\0def" }
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_nil token_record.reload.used_at
   end
 
@@ -309,7 +309,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     [ { password: "", password_confirmation: "" }, { password: "nueva123" } ].each do |extra|
       post "/users/password/reset", params: { token: raw_token }.merge(extra)
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
       assert_nil token_record.reload.used_at
     end
     post "/users/password/reset",
@@ -324,7 +324,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
     post "/users/password/reset",
          params: { token: raw_token, password: long, password_confirmation: long }
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_nil token_record.reload.used_at
 
     post "/users/password/reset",

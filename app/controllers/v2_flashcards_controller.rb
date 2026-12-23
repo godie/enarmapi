@@ -7,7 +7,7 @@ class V2FlashcardsController < ApplicationController
 
     flashcard = Flashcard.new(attrs.merge(user: Current.user))
     unless flashcard.valid?
-      return render json: { errors: flashcard.errors.full_messages }, status: :unprocessable_entity
+      return render json: { errors: flashcard.errors.full_messages }, status: :unprocessable_content
     end
 
     created = Flashcard.create_for_user!(
@@ -18,9 +18,9 @@ class V2FlashcardsController < ApplicationController
 
     render json: created, status: :created
   rescue Flashcard::PendingCapExceeded => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    render json: { error: e.message }, status: :unprocessable_content
   rescue ActiveRecord::RecordInvalid => e
-    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
 
   def review
