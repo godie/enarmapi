@@ -1,8 +1,12 @@
 # Omakase Ruby styling for Rails
 inherit_gem: { rubocop-rails-omakase: rubocop.yml }
 
-# Overwrite or add rules to create your own house style
-#
-# # Use `[a, [b, c]]` not `[ a, [ b, c ] ]`
-# Layout/SpaceInsideArrayLiteralBrackets:
-#   Enabled: false
+# Rescates explicitos y nunca silenciosos: todo error capturado debe registrar
+# o transformar el fallo de forma deliberada.
+Style/RescueStandardError:
+  Enabled: true
+  EnforcedStyle: explicit
+
+Lint/SuppressedException:
+  Enabled: true
+  AllowComments: false
