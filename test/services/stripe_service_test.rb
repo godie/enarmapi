@@ -46,7 +46,8 @@ class StripeServiceTest < ActiveSupport::TestCase
       client_reference_id: @user.id.to_s,
       metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" },
       subscription_data: { metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly" } },
-      customer_email: @user.email
+      customer_email: @user.email,
+      allow_promotion_codes: true
     }
 
     Stripe::Checkout::Session.expects(:create).with(expected).returns(stub(url: "https://checkout.stripe.com/x", id: "cs_1"))
@@ -210,6 +211,53 @@ class StripeServiceTest < ActiveSupport::TestCase
 
     assert_raises(StripeService::NotConfigured) do
       StripeService.cancel_subscription_at_period_end("sub_cancel_1")
+    end
+  end
+
+  test "applies Stripe discounts and user_coupon_id metadata without allow_promotion_codes when valid coupon_code is provided" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(
+      code: "ENARM20",
+      coupon_type: "percentage",
+      expiration_date: 1.week.from_now,
+      percent_off: 20,
+      stripe_promotion_code_id: "promo_enarm20"
+    )
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+
+    Stripe::Checkout::Session.expects(:create).with { |params|
+      params[:discounts] == [ { promotion_code: "promo_enarm20" } ] &&
+        !params.key?(:allow_promotion_codes) &&
+        params[:metadata]["user_coupon_id"] == user_coupon.id.to_s &&
+        params[:metadata]["coupon_code"] == "ENARM20" &&
+        params[:subscription_data][:metadata]["user_coupon_id"] == user_coupon.id.to_s
+    }.returns(stub(url: "https://checkout.stripe.com/disc", id: "cs_disc"))
+
+    session = StripeService.create_checkout_session(
+      user: @user,
+      plan_id: "premium_monthly",
+      success_url: "https://enarm.test/ok",
+      cancel_url: "https://enarm.test/ko",
+      coupon_code: "enarm20"
+    )
+
+    assert_equal "https://checkout.stripe.com/disc", session.url
+  end
+
+  test "raises InvalidCoupon without calling Stripe when coupon_code is invalid or expired" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidCoupon) do
+      StripeService.create_checkout_session(
+        user: @user,
+        plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok",
+        cancel_url: "https://enarm.test/ko",
+        coupon_code: "NOEXISTE"
+      )
     end
   end
 end

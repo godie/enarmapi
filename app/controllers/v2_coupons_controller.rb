@@ -11,6 +11,31 @@ class V2CouponsController < ApplicationController
     }
   end
 
+  def validate
+    code = params[:code].presence || params[:couponCode].presence || params[:coupon_code].presence
+    plan_id = params[:plan_id].presence || params[:planId].presence || CouponRedemptionService::DEFAULT_PLAN_ID
+
+    result = CouponRedemptionService.validate(user: Current.user, code: code, plan_id: plan_id)
+
+    unless result.valid?
+      status = result.reason == :unknown_plan ? :bad_request : :unprocessable_entity
+      return render json: { valid: false, error: result.error, reason: result.reason }, status: status
+    end
+
+    render json: {
+      valid: true,
+      coupon: format_coupon(result.coupon, false),
+      preview: {
+        plan_id: result.plan_id,
+        subtotal_cents: result.subtotal_cents,
+        discount_cents: result.discount_cents,
+        total_cents: result.total_cents,
+        currency: result.currency,
+        interval: result.interval
+      }
+    }, status: :ok
+  end
+
   private
 
   def format_coupon(coupon, used)
@@ -20,6 +45,9 @@ class V2CouponsController < ApplicationController
       description: coupon.description,
       expiration_date: coupon.expiration_date,
       coupon_type: coupon.coupon_type,
+      percent_off: coupon.percent_off&.to_f,
+      amount_off_cents: coupon.amount_off_cents,
+      redeemable: coupon.stripe_redeemable? && !used && !coupon.expired?,
       used: used,
       expired: coupon.expired?
     }

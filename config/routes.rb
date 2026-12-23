@@ -2,6 +2,7 @@ Rails.application.routes.draw do
   # V2 Endpoints
   get "v2/leaderboard/national", to: "v2_leaderboard#national"
   get "v2/coupons/me", to: "v2_coupons#me"
+  post "v2/coupons/validate", to: "v2_coupons#validate"
   get "v2/images/bank", to: "v2_images#bank"
   get "v2/flashcards/review", to: "v2_flashcards#review"
   post "v2/flashcards/review/:id/answer", to: "v2_flashcards#answer"

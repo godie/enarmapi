@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000008) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -114,6 +114,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000008) do
     t.string "coupon_type"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "stripe_promotion_code_id"
+    t.string "stripe_coupon_id"
+    t.decimal "percent_off", precision: 5, scale: 2
+    t.integer "amount_off_cents"
   end
 
   create_table "exam_questions", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|

@@ -441,4 +441,100 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_equal true, subscription.cancel_at_period_end
     assert_equal Time.at(period_end), subscription.current_period_end
   end
+
+  test "webhook marks UserCoupon used_at idempotently on settled checkout.session.completed" do
+    coupon = Coupon.create!(
+      code: "ENARM20",
+      coupon_type: "percentage",
+      expiration_date: 1.week.from_now,
+      percent_off: 20,
+      stripe_promotion_code_id: "promo_enarm20"
+    )
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    checkout_session = stub(
+      subscription: "sub_coupon_paid",
+      customer: "cus_123",
+      payment_status: "paid",
+      metadata: {
+        "user_id" => @user.id.to_s,
+        "plan" => "premium_monthly",
+        "user_coupon_id" => user_coupon.id.to_s
+      }
+    )
+    event = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+    Stripe::Webhook.stubs(:construct_event).returns(event)
+
+    post "/v2/payments/webhook",
+      params: {}.to_json,
+      headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    first_used_at = user_coupon.reload.used_at
+    assert_not_nil first_used_at
+
+    # Replay must be idempotent and keep the original used_at timestamp
+    travel 5.minutes do
+      event_replay = mock(type: "checkout.session.completed", data: mock(object: checkout_session))
+      Stripe::Webhook.stubs(:construct_event).returns(event_replay)
+      post "/v2/payments/webhook",
+        params: {}.to_json,
+        headers: { "Content-Type" => "application/json" }
+      assert_response :success
+    end
+
+    assert_equal first_used_at, user_coupon.reload.used_at
+  end
+
+  test "webhook does not burn UserCoupon on unpaid checkout.session.completed and marks it on async_payment_succeeded" do
+    coupon = Coupon.create!(
+      code: "ASYNC20",
+      coupon_type: "percentage",
+      expiration_date: 1.week.from_now,
+      percent_off: 20,
+      stripe_promotion_code_id: "promo_async20"
+    )
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+
+    unpaid_session = stub(
+      subscription: "sub_coupon_async",
+      customer: "cus_123",
+      payment_status: "unpaid",
+      metadata: {
+        "user_id" => @user.id.to_s,
+        "plan" => "premium_monthly",
+        "user_coupon_id" => user_coupon.id.to_s
+      }
+    )
+    Stripe::Webhook.stubs(:construct_event).returns(
+      mock(type: "checkout.session.completed", data: mock(object: unpaid_session))
+    )
+
+    post "/v2/payments/webhook",
+      params: {}.to_json,
+      headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    assert_nil user_coupon.reload.used_at
+
+    paid_async_session = stub(
+      subscription: "sub_coupon_async",
+      customer: "cus_123",
+      payment_status: "paid",
+      metadata: {
+        "user_id" => @user.id.to_s,
+        "plan" => "premium_monthly",
+        "user_coupon_id" => user_coupon.id.to_s
+      }
+    )
+    Stripe::Webhook.stubs(:construct_event).returns(
+      mock(type: "checkout.session.async_payment_succeeded", data: mock(object: paid_async_session))
+    )
+
+    post "/v2/payments/webhook",
+      params: {}.to_json,
+      headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    assert_not_nil user_coupon.reload.used_at
+  end
 end

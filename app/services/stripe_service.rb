@@ -6,6 +6,7 @@ class StripeService
   class NotConfigured < StandardError; end
   class UnknownPlan < StandardError; end
   class InvalidRedirectUrl < StandardError; end
+  class InvalidCoupon < StandardError; end
 
   DEFAULT_APP_URL = FrontendUrl::DEFAULT_ORIGIN
 
@@ -43,12 +44,21 @@ class StripeService
       secret_key.present?
     end
 
-    def create_checkout_session(user:, plan_id:, success_url:, cancel_url:)
+    def create_checkout_session(user:, plan_id:, success_url:, cancel_url:, coupon_code: nil)
       plan = PLANS.fetch(plan_id) { raise UnknownPlan, "Plan desconocido: #{plan_id}" }
       raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
 
       validated_success_url = validate_redirect_url!(success_url)
       validated_cancel_url = validate_redirect_url!(cancel_url)
+
+      coupon_result = if coupon_code.present?
+        result = CouponRedemptionService.validate(user: user, code: coupon_code, plan_id: plan_id)
+        raise InvalidCoupon, result.error unless result.valid?
+
+        result
+      end
+
+      metadata = metadata_for(user, plan_id, coupon_result: coupon_result)
 
       Stripe.api_key = secret_key
       params = {
@@ -57,10 +67,16 @@ class StripeService
         success_url: validated_success_url,
         cancel_url: validated_cancel_url,
         client_reference_id: user.id.to_s,
-        metadata: metadata_for(user, plan_id),
-        subscription_data: { metadata: metadata_for(user, plan_id) }
+        metadata: metadata,
+        subscription_data: { metadata: metadata }
       }
       params[:customer_email] = user.email if user.email.present?
+
+      if coupon_result
+        params[:discounts] = [ coupon_result.stripe_discount ]
+      else
+        params[:allow_promotion_codes] = true
+      end
 
       Stripe::Checkout::Session.create(params)
     end
@@ -101,8 +117,13 @@ class StripeService
       }
     end
 
-    def metadata_for(user, plan_id)
-      { "user_id" => user.id.to_s, "plan" => plan_id }
+    def metadata_for(user, plan_id, coupon_result: nil)
+      metadata = { "user_id" => user.id.to_s, "plan" => plan_id }
+      if coupon_result
+        metadata["user_coupon_id"] = coupon_result.user_coupon.id.to_s
+        metadata["coupon_code"] = coupon_result.coupon.code
+      end
+      metadata
     end
 
     def validate_redirect_url!(url)
