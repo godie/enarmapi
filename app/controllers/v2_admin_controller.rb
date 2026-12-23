@@ -46,7 +46,11 @@ class V2AdminController < ApplicationController
 
       changed << "api_key"
       settings.api_key = raw_key
-    elsif !settings.api_key_configured? || endpoint_changed
+    elsif endpoint_changed
+      return render json: { error: INVALID_AI_SETTINGS_MESSAGE,
+                            error_code: "ai_api_key_required_on_endpoint_change" },
+                   status: :unprocessable_entity
+    elsif !settings.api_key_configured?
       return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
     end
 

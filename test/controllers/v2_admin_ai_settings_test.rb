@@ -170,6 +170,7 @@ class V2AdminAiSettingsTest < ActionDispatch::IntegrationTest
       put "/v2/admin/ai_settings", params: attrs, headers: @admin_headers, as: :json
       assert_response :unprocessable_entity
       assert_equal V2AdminController::INVALID_AI_SETTINGS_MESSAGE, JSON.parse(response.body)["error"]
+      assert_equal "ai_api_key_required_on_endpoint_change", JSON.parse(response.body)["error_code"]
       assert_no_secret_leak response.body
 
       current = AiSettings.instance
