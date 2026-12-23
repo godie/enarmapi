@@ -23,17 +23,22 @@ class V2AdminController < ApplicationController
     model = params[:model].to_s.strip.presence || settings.model.presence || AiProvider::DEFAULT_MODEL[provider]
     base_url = nil
     unless provider == "google"
-      base_url = (params.key?(:base_url) ? params[:base_url].to_s.strip.presence : settings.base_url.presence) ||
-                 AiProvider.default_base_url_for(provider)
+      raw_base_url = params.key?(:base_url) ? params[:base_url].to_s.strip.presence : settings.base_url.presence
+      base_url = AiSettings.effective_base_url_for(provider, raw_base_url)
     end
 
     raw_key = params[:api_key].to_s.strip
+    clear_api_key = ActiveModel::Type::Boolean.new.cast(params[:clear_api_key])
+    provider_changed = settings.provider != provider
+    base_url_changed = settings.effective_base_url != base_url
+    endpoint_changed = provider_changed || base_url_changed
+
     changed = []
-    changed << "provider" if settings.provider != provider
-    changed << "base_url" if settings.base_url != base_url
+    changed << "provider" if provider_changed
+    changed << "base_url" if base_url_changed
     changed << "model" if settings.model != model
 
-    if ActiveModel::Type::Boolean.new.cast(params[:clear_api_key])
+    if clear_api_key
       changed << "api_key" if settings.api_key_configured?
       settings.api_key = nil
     elsif raw_key.present?
@@ -41,7 +46,7 @@ class V2AdminController < ApplicationController
 
       changed << "api_key"
       settings.api_key = raw_key
-    elsif !settings.api_key_configured?
+    elsif !settings.api_key_configured? || endpoint_changed
       return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
     end
 
