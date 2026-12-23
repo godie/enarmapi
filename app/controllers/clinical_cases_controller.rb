@@ -13,6 +13,12 @@ class ClinicalCasesController < ApplicationController
   rate_limit to: 10, within: 1.hour, only: :create_question_contribution,
     by: -> { Current.user&.id },
     with: -> { render json: { error: "Demasiadas contribuciones. Intenta de nuevo más tarde." }, status: :too_many_requests }
+  rate_limit to: 10, within: 1.hour, only: :create,
+    name: "clinical_case_create",
+    store: RATE_LIMIT_STORE_PROXY,
+    unless: -> { Current.user&.admin? },
+    by: -> { Current.user&.id },
+    with: RATE_LIMIT_RESPONSE
   before_action :set_clinical_case, only: %i[ show update destroy upload_image ]
 
   # before_action :authenticate_request
@@ -127,23 +133,26 @@ class ClinicalCasesController < ApplicationController
   end
 
   def create
-    clinical_case_params[:name] = "clinical_case_#{SecureRandom.hex(10)}" unless clinical_case_params[:name].present?
-    @clinical_case = ClinicalCase.new(clinical_case_params)
-    @clinical_case.user_id = Current.user.id if Current.user.present?
-
-    # Force status to pending if user is not an admin
-    @clinical_case.status = :pending unless Current.user.admin?
-
-    if @clinical_case.save
-      # Ruta relativa a proposito: `location:` con un modelo genera una URL
-      # ABSOLUTA (url_for) que puede fallar tras guardar si el host no se puede
-      # resolver (p.ej. detras de un proxy), devolviendo 500 con el caso ya
-      # creado. La ruta relativa no depende del host.
-      render json: clinical_case_json(@clinical_case), status: :created,
-             location: clinical_case_path(@clinical_case)
-    else
-      render json: @clinical_case.errors, status: :unprocessable_entity
+    if (image_errors = validate_case_image_param)
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
     end
+
+    @clinical_case = ClinicalCase.create_for_user!(
+      user: Current.user,
+      attributes: clinical_case_params,
+      enforce_pending_cap: !Current.user.admin?
+    )
+
+    # Ruta relativa a proposito: `location:` con un modelo genera una URL
+    # ABSOLUTA (url_for) que puede fallar tras guardar si el host no se puede
+    # resolver (p.ej. detras de un proxy), devolviendo 500 con el caso ya
+    # creado. La ruta relativa no depende del host.
+    render json: clinical_case_json(@clinical_case), status: :created,
+           location: clinical_case_path(@clinical_case)
+  rescue ClinicalCase::PendingCapExceeded => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  rescue ActiveRecord::RecordInvalid => e
+    render json: e.record.errors, status: :unprocessable_entity
   end
 
   def destroy
@@ -152,6 +161,10 @@ class ClinicalCasesController < ApplicationController
   end
 
   def update
+    if (image_errors = validate_case_image_param)
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
+    end
+
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
     updated = @clinical_case.with_lock do
       @clinical_case.update(clinical_case_params)
@@ -225,6 +238,17 @@ class ClinicalCasesController < ApplicationController
 
   def can_upload_image?(clinical_case)
     Current.user.admin? || (clinical_case.user_id == Current.user.id && clinical_case.pending?)
+  end
+
+  def validate_case_image_param
+    raw_case = params[:clinical_case]
+    return nil unless raw_case.is_a?(Hash) || raw_case.is_a?(ActionController::Parameters)
+
+    file = raw_case[:image]
+    return nil if file.blank?
+
+    errors = validate_uploaded_image(file)
+    errors.any? ? errors : nil
   end
 
   def validate_uploaded_image(file)
