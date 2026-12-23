@@ -94,7 +94,7 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
     post "/player_answers",
          params: { user_answers: [ { question_id: @question.id, answer_id: @other.id } ] },
          headers: @player_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_no_internal_keys(response.body, "player_answers")
 
     # Confirmada: respuesta 201 sin campos internos.

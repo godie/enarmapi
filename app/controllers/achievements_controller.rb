@@ -16,7 +16,7 @@ class AchievementsController < ApplicationController
     if @achievement.save
       render json: achievement_json(@achievement), status: :created
     else
-      render json: { errors: @achievement.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: @achievement.errors.full_messages }, status: :unprocessable_content
     end
   end
 
@@ -25,7 +25,7 @@ class AchievementsController < ApplicationController
     if @achievement.update(achievement_params)
       render json: achievement_json(@achievement)
     else
-      render json: { errors: @achievement.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: @achievement.errors.full_messages }, status: :unprocessable_content
     end
   end
 
@@ -36,7 +36,7 @@ class AchievementsController < ApplicationController
 
     errors = validate_icon(file)
     if errors.any?
-      return render json: { errors: errors }, status: :unprocessable_entity
+      return render json: { errors: errors }, status: :unprocessable_content
     end
 
     # No se persiste el Content-Type declarado por el cliente: se adjunta el
@@ -49,7 +49,7 @@ class AchievementsController < ApplicationController
     if @achievement.save
       render json: achievement_json(@achievement)
     else
-      render json: { errors: @achievement.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: @achievement.errors.full_messages }, status: :unprocessable_content
     end
   end
 

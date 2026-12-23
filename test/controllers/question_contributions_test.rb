@@ -78,14 +78,14 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     [ nil, 999999999, foreign.id ].each do |bad_id|
       post "/v2/admin/question_contributions/#{question.id}/approve",
            params: { correct_answer_id: bad_id }, headers: @admin_headers, as: :json
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
       assert_equal "pending", question.reload.status
       assert_empty question.answers.where(is_correct: true)
     end
 
     post "/v2/admin/question_contributions/#{question.id}/reject",
          params: { rejection_reason: "   " }, headers: @admin_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     post "/v2/admin/question_contributions/#{question.id}/reject",
          params: { rejection_reason: "Contenido duplicado" }, headers: @admin_headers, as: :json
@@ -137,7 +137,7 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
 
     post "/user_answers", params: { user_answers: [ { question_id: question.id, answer_id: answer.id } ] },
          headers: @player_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "pending questions inside a published case are blocked in practice" do
@@ -148,7 +148,7 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
 
     post "/user_answers", params: { user_answers: [ { question_id: question.id, answer_id: answer.id } ] },
          headers: @player_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "malformed answers_attributes, too many or too long options return 422 not 500" do
@@ -165,7 +165,7 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
         post "/clinical_cases/#{@case.id}/question_contributions",
              params: payload, headers: @player_headers, as: :json
       end
-      assert_response :unprocessable_entity, "payload=#{payload.inspect}"
+      assert_response :unprocessable_content, "payload=#{payload.inspect}"
     end
   end
 
@@ -245,6 +245,6 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
       post "/clinical_cases/#{@case.id}/question_contributions",
            params: bad, headers: @player_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 end

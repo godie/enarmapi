@@ -40,11 +40,11 @@ class UserExamsController < ApplicationController
     # para el admin. Ver enarmapi#164.
     if !@exam.exam_questions.exists? ||
        @exam.questions.not_visible_to_players.exists? || !@exam.key_confirmation_ok?
-      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_content
     end
     # Un jugador no puede arrancar un examen desactivado; el admin si (pruebas).
     if !@exam.active && !@current_user.admin?
-      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_content
     end
 
     @user_exam = @current_user.user_exams.build(exam: @exam, status: "in_progress", started_at: Time.current)
@@ -52,7 +52,7 @@ class UserExamsController < ApplicationController
     if @user_exam.save
       render json: @user_exam, status: :created
     else
-      render json: @user_exam.errors, status: :unprocessable_entity
+      render json: @user_exam.errors, status: :unprocessable_content
     end
   end
 
@@ -98,11 +98,11 @@ class UserExamsController < ApplicationController
     end
 
     if already_completed
-      return render json: { error: "Este examen ya ha sido completado" }, status: :unprocessable_entity
+      return render json: { error: "Este examen ya ha sido completado" }, status: :unprocessable_content
     end
 
     if blocked
-      return render json: { error: "Examen no disponible" }, status: :unprocessable_entity
+      return render json: { error: "Examen no disponible" }, status: :unprocessable_content
     end
 
     # Unlock achievements
@@ -114,12 +114,12 @@ class UserExamsController < ApplicationController
       unlocked_achievements: unlocked_achievements.map { |ach| { id: ach.id, name: ach.name } }
     }
   rescue InvalidAnswersError => e
-    render json: { error: e.message, error_code: "invalid_answers" }, status: :unprocessable_entity
+    render json: { error: e.message, error_code: "invalid_answers" }, status: :unprocessable_content
   rescue ActiveRecord::RecordInvalid => e
     Rails.logger.warn("#{self.class}##{action_name}: #{e.class} - #{e.message}")
-    render json: { error: "No se pudieron guardar las respuestas del examen.", error_code: "validation_failed" }, status: :unprocessable_entity
+    render json: { error: "No se pudieron guardar las respuestas del examen.", error_code: "validation_failed" }, status: :unprocessable_content
   rescue ActiveRecord::RecordNotUnique
-    render json: { error: "Respuesta duplicada para una pregunta de este examen", error_code: "duplicate_answer" }, status: :unprocessable_entity
+    render json: { error: "Respuesta duplicada para una pregunta de este examen", error_code: "duplicate_answer" }, status: :unprocessable_content
   end
 
   private

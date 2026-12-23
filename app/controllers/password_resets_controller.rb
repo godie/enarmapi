@@ -101,7 +101,7 @@ class PasswordResetsController < ApplicationController
     elsif saved
       render json: { message: "Tu contraseña fue actualizada. Ya puedes iniciar sesión." }
     else
-      render json: { errors: user.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: user.errors.full_messages }, status: :unprocessable_content
     end
   end
 

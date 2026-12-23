@@ -49,7 +49,7 @@ class QuestionsController < ApplicationController
       render json: @question, status: :created, location: question_path(@question),
              include: [ :answers, :category, :clinical_case ]
     else
-      render json: @question.errors, status: :unprocessable_entity
+      render json: @question.errors, status: :unprocessable_content
     end
   end
 
@@ -58,7 +58,7 @@ class QuestionsController < ApplicationController
     if @question.update(question_params)
       render json: @question, include: [ :answers, :category, :clinical_case ]
     else
-      render json: @question.errors, status: :unprocessable_entity
+      render json: @question.errors, status: :unprocessable_content
     end
   end
 

@@ -9,7 +9,7 @@ class UserAnswersController < ApplicationController
     if raw_answers.size > MAX_BATCH_SIZE
       return render json: {
         errors: [ "No se pueden enviar más de #{MAX_BATCH_SIZE} respuestas por solicitud." ]
-      }, status: :unprocessable_entity
+      }, status: :unprocessable_content
     end
 
     submitted_answers = permit_user_answers(raw_answers)
@@ -18,7 +18,7 @@ class UserAnswersController < ApplicationController
     if question_ids.size != question_ids.uniq.size
       return render json: {
         errors: [ "No se permiten preguntas duplicadas en la misma solicitud." ]
-      }, status: :unprocessable_entity
+      }, status: :unprocessable_content
     end
 
     successful_saves = true
@@ -78,7 +78,7 @@ class UserAnswersController < ApplicationController
         unlocked_achievements: unlocked_achievements.map { |ach| { id: ach.id, name: ach.name } }
       }, status: :created
     else
-      render json: { errors: @errors || "No se pudieron guardar algunas respuestas." }, status: :unprocessable_entity
+      render json: { errors: @errors || "No se pudieron guardar algunas respuestas." }, status: :unprocessable_content
     end
   end
 

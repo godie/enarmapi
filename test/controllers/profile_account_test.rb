@@ -30,19 +30,19 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
 
   test "change password with a too short password is 422" do
     post me_password_users_url, params: { current_password: "password123", password: "corta", password_confirmation: "corta" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
 
   test "change password with a mismatched confirmation is 422" do
     post me_password_users_url, params: { current_password: "password123", password: "nuevaclave", password_confirmation: "otra" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
 
   test "change password with the same password is 422" do
     post me_password_users_url, params: { current_password: "password123", password: "password123", password_confirmation: "password123" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "change password succeeds and returns a fresh token for the client" do
@@ -81,7 +81,7 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     original_username = @user.username
 
     patch me_username_users_url, params: { username: "otro_nombre" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     body = JSON.parse(response.body)
     assert body["next_change_at"].present?, "debe devolver next_change_at"
@@ -98,20 +98,20 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
 
   test "username change with an invalid format is 422" do
     patch me_username_users_url, params: { username: "a" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     patch me_username_users_url, params: { username: "con espacios" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     patch me_username_users_url, params: { username: "mal@caracter" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "username change to one already taken (different case) is 422" do
     User.create!(email: "tomado-#{SecureRandom.hex(3)}@example.com", username: "Username_Tomado", password: "password123")
 
     patch me_username_users_url, params: { username: "username_tomado" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "user_json exposes username_changed_at and username_changeable_at" do
@@ -195,7 +195,7 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
   test "password rejects non-string values" do
     [ 123456, [ "password123" ], { "password" => "password123" } ].each do |bad|
       post me_password_users_url, params: { current_password: "password123", password: bad, password_confirmation: bad }, headers: @headers, as: :json
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
     end
     assert @user.reload.authenticate("password123")
   end
@@ -203,12 +203,12 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
   test "password over 72 bytes is rejected before hashing" do
     long = "a" * 73
     post me_password_users_url, params: { current_password: "password123", password: long, password_confirmation: long }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
   test "password without confirmation is 422" do
     post me_password_users_url, params: { current_password: "password123", password: "nuevaclave" }, headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
   test "submitting the same username does not consume the 30-day cooldown" do
@@ -248,7 +248,7 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     post me_password_users_url,
          params: { current_password: "password123", password: "abc\0def", password_confirmation: "abc\0def" },
          headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
 
@@ -256,7 +256,7 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     post me_password_users_url,
          params: { current_password: [ "password123" ], password: "nuevaclave", password_confirmation: "nuevaclave" },
          headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
 
@@ -266,7 +266,7 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     post me_password_users_url,
          params: { current_password: "password123", password: long, password_confirmation: long },
          headers: @headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert @user.reload.authenticate("password123")
   end
 end

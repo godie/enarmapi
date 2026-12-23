@@ -80,7 +80,7 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
     post "/v2/flashcards",
       params: { front: "" },
       headers: player_auth_headers(@user)
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "maps specialty_id (what the frontend sends) to category_id" do
@@ -222,7 +222,7 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
       end
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal Flashcard.pending_cap_error_message, JSON.parse(response.body)["error"]
   end
 
@@ -255,7 +255,7 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
       end
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 end
 

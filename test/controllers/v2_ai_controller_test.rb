@@ -90,7 +90,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
       params: { topic: "a" * (V2AiController::MAX_TOPIC_LENGTH + 1), count: 1 },
       headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes json_response["error"], V2AiController::MAX_TOPIC_LENGTH.to_s
   end
 
@@ -101,7 +101,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
       params: { topic: "Diabetes", count: 1, difficulty: "extremo" },
       headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert json_response["error"].present?
   end
 
@@ -140,7 +140,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
         headers: player_auth_headers(@user)
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes json_response["error"], V2AiController::MAX_PENDING_FLASHCARDS_PER_USER.to_s
   end
 
@@ -240,7 +240,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
         headers: player_auth_headers(@user)
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert json_response["error"].present?
   end
 
@@ -255,7 +255,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
         headers: player_auth_headers(@user)
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert json_response["error"].present?
   end
 end

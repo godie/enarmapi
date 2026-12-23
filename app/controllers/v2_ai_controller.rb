@@ -67,18 +67,18 @@ class V2AiController < ApplicationController
     return render json: { error: "El tema es obligatorio" }, status: :bad_request if topic.blank?
 
     if topic.length > MAX_TOPIC_LENGTH
-      return render json: { error: "El tema no puede superar #{MAX_TOPIC_LENGTH} caracteres" }, status: :unprocessable_entity
+      return render json: { error: "El tema no puede superar #{MAX_TOPIC_LENGTH} caracteres" }, status: :unprocessable_content
     end
 
     difficulty = normalized_difficulty
     if difficulty.nil?
-      return render json: { error: "La dificultad debe ser fácil, intermedio o difícil" }, status: :unprocessable_entity
+      return render json: { error: "La dificultad debe ser fácil, intermedio o difícil" }, status: :unprocessable_content
     end
 
     count = (params[:count].presence&.to_i || 5).clamp(1, MAX_FLASHCARDS)
 
     if persist? && pending_flashcard_cap_exceeded?(count)
-      return render json: { error: pending_cap_error_message }, status: :unprocessable_entity
+      return render json: { error: pending_cap_error_message }, status: :unprocessable_content
     end
 
     raw_suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
@@ -86,17 +86,17 @@ class V2AiController < ApplicationController
 
     render json: (persist? ? save_flashcards(suggestions) : suggestions)
   rescue PendingCapExceeded
-    render json: { error: pending_cap_error_message }, status: :unprocessable_entity
+    render json: { error: pending_cap_error_message }, status: :unprocessable_content
   rescue InvalidGeneratedFlashcards => e
     Rails.logger.warn("generate_flashcards: invalid AI output - #{e.message}")
-    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_entity
+    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
   rescue GenerativeAiService::NotConfigured => e
     Rails.logger.info("generate_flashcards: servicio de IA no configurado")
     render json: { error: e.message, available: false }, status: :service_unavailable
   rescue => e
     # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
     Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
-    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_entity
+    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
   end
 
   private
