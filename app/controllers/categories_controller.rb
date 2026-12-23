@@ -69,7 +69,7 @@ class CategoriesController < ApplicationController
       return render json: { error: "La contraseña actual no tiene un formato válido.", error_code: "current_password_invalid" }, status: :bad_request
     end
 
-    return if @current_user&.authenticate(password)
+    return if Current.user&.authenticate(password)
 
     render json: { error: "La contraseña actual es incorrecta.", error_code: "current_password_incorrect" }, status: :forbidden
   end

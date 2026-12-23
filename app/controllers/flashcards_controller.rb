@@ -4,7 +4,7 @@ class FlashcardsController < ApplicationController
 
   # GET /flashcards
   def index
-    @flashcards = Flashcard.visible_to(@current_user)
+    @flashcards = Flashcard.visible_to(Current.user)
     @flashcards = @flashcards.where(category_id: params[:category_id]) if params[:category_id].present?
     render json: @flashcards
   end
@@ -16,17 +16,17 @@ class FlashcardsController < ApplicationController
 
   # GET /flashcards/due
   def due
-    @due_cards = @current_user.user_flashcards
+    @due_cards = Current.user.user_flashcards
                               .due
                               .joins(:flashcard)
-                              .merge(Flashcard.visible_to(@current_user))
+                              .merge(Flashcard.visible_to(Current.user))
                               .includes(:flashcard)
     render json: @due_cards.as_json(include: :flashcard)
   end
 
   # POST /flashcards/:id/review
   def review
-    user_flashcard = @current_user.user_flashcards.find_or_initialize_by(flashcard: @flashcard)
+    user_flashcard = Current.user.user_flashcards.find_or_initialize_by(flashcard: @flashcard)
     quality = params[:quality].to_i
 
     if user_flashcard.review(quality)
@@ -39,7 +39,7 @@ class FlashcardsController < ApplicationController
   private
 
   def set_flashcard
-    @flashcard = Flashcard.visible_to(@current_user).find(params[:id])
+    @flashcard = Flashcard.visible_to(Current.user).find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "No se encontró la flashcard solicitada.", error_code: "record_not_found" }, status: :not_found
   end
