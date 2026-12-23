@@ -9,6 +9,8 @@ class SpecialistsControllerTest < ActionDispatch::IntegrationTest
   ALLOWED_PROFILE_KEYS = %w[bio specialty is_verified enarm_score].freeze
 
   setup do
+    @previous_override = ENV["FEATURE_SPECIALISTS"]
+    ENV["FEATURE_SPECIALISTS"] = "true"
     @admin = users(:admin)
     @admin_headers = admin_auth_headers(@admin)
     @player = users(:user_one)
@@ -32,6 +34,11 @@ class SpecialistsControllerTest < ActionDispatch::IntegrationTest
     )
   end
 
+  teardown do
+    ENV["FEATURE_SPECIALISTS"] = @previous_override
+    FeatureFlags.reset!
+  end
+
   test "should get index when authenticated" do
     get specialists_url, headers: @player_headers, as: :json
     assert_response :success
@@ -39,9 +46,10 @@ class SpecialistsControllerTest < ActionDispatch::IntegrationTest
     assert_kind_of Array, json
   end
 
-  test "should get unauthorized on index without token" do
+  test "should hide index from anonymous callers with a neutral 404" do
     get specialists_url, as: :json
-    assert_response :unauthorized
+    assert_response :not_found
+    assert_equal "record_not_found", JSON.parse(response.body)["error_code"]
   end
 
   test "should get show when authenticated" do

@@ -8,5 +8,7 @@ Rails.application.config.filter_parameters += [
   # Texto libre enviado a los endpoints de IA: puede contener datos clinicos.
   :prompt, :topic,
   # Credencial de proveedor de IA (configuracion en BD / test de conexion).
-  :api_key
+  :api_key,
+  # Credencial de PostHog (feature flags).
+  :posthog_api_key
 ]

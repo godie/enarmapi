@@ -38,6 +38,7 @@ gem "google-id-token"
 
 # Pagos (Stripe MX: tarjetas mexicanas en MXN)
 gem "stripe", "~> 22.0"
+gem "posthog-ruby"
 
 # Facebook API Client
 gem "koala"
