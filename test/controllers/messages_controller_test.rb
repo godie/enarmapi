@@ -205,7 +205,8 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     page1 = JSON.parse(response.body)
     assert_equal 2, page1.length
     page1.each do |entry|
-      assert_equal %w[id name username], entry.keys.sort
+      assert_equal %w[avatar id last_message last_message_time name specialty unread_count username], entry.keys.sort
+      assert_not entry.key?("email")
     end
 
     get messages_url, params: { page: 2, per_page: 2 }, headers: @auth_headers
@@ -213,5 +214,35 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     page2 = JSON.parse(response.body)
     assert_equal 1, page2.length
     assert_empty(page1.map { |u| u["id"] } & page2.map { |u| u["id"] })
+  end
+
+  test "index includes last_message, last_message_time, unread_count, and participant metadata" do
+    @other_user.update!(preferences: { "specialty" => "Pediatría", "avatar" => "face" })
+    older_time = 2.hours.ago.change(usec: 0)
+    latest_time = 10.minutes.ago.change(usec: 0)
+
+    Message.create!(sender: @user, receiver: @other_user, content: "Primer mensaje", created_at: older_time)
+    Message.create!(sender: @other_user, receiver: @user, content: "No leído 1", read_at: nil, created_at: 30.minutes.ago)
+    Message.create!(sender: @other_user, receiver: @user, content: "Último mensaje", read_at: nil, created_at: latest_time)
+
+    get messages_url, headers: @auth_headers
+    assert_response :success
+    json = JSON.parse(response.body)
+    entry = json.find { |u| u["id"] == @other_user.id }
+    assert_not_nil entry
+    assert_equal "Último mensaje", entry["last_message"]
+    assert_equal latest_time.iso8601, Time.zone.parse(entry["last_message_time"]).iso8601
+    assert_equal 2, entry["unread_count"]
+    assert_equal "Pediatría", entry["specialty"]
+    assert_equal "face", entry["avatar"]
+
+    # Reading the conversation clears unread_count
+    get message_url(@other_user), headers: @auth_headers
+    assert_response :success
+
+    get messages_url, headers: @auth_headers
+    assert_response :success
+    refreshed = JSON.parse(response.body).find { |u| u["id"] == @other_user.id }
+    assert_equal 0, refreshed["unread_count"]
   end
 end

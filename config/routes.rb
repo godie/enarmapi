@@ -9,6 +9,7 @@ Rails.application.routes.draw do
   get "v2/knowledge-base", to: "v2_knowledge_base#index"
   get "v2/knowledge-base/articles/:id", to: "v2_knowledge_base#show_article"
   get "v2/errors/summary", to: "v2_errors#summary"
+  get "v2/users/search", to: "v2_users#search"
   get "v2/users/:id/public-profile", to: "v2_users#public_profile"
   get "v2/admin/stats", to: "v2_admin#stats"
   get "v2/admin/ai_settings", to: "v2_admin#ai_settings"

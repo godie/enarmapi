@@ -17,7 +17,41 @@ class MessagesController < ApplicationController
     user_ids = (sent_ids + received_ids).uniq
 
     @users = User.where(id: user_ids).order(:id).paginate(pagination_params(default_per_page: DEFAULT_PER_PAGE))
-    render json: @users.map { |u| { id: u.id, name: u.name, username: u.username } }
+    page_user_ids = @users.map(&:id)
+
+    if page_user_ids.empty?
+      render json: []
+      return
+    end
+
+    unread_counts = Message.where(receiver_id: Current.user.id, sender_id: page_user_ids, read_at: nil)
+                           .group(:sender_id)
+                           .count
+    sent_max = Message.where(sender_id: Current.user.id, receiver_id: page_user_ids)
+                      .group(:receiver_id)
+                      .maximum(:id)
+    received_max = Message.where(receiver_id: Current.user.id, sender_id: page_user_ids)
+                          .group(:sender_id)
+                          .maximum(:id)
+    candidate_ids = (sent_max.values + received_max.values).compact.uniq
+    candidate_messages = Message.where(id: candidate_ids).index_by(&:id)
+
+    render json: @users.map { |u|
+      last_msg = [ candidate_messages[sent_max[u.id]], candidate_messages[received_max[u.id]] ]
+                   .compact
+                   .max_by { |m| [ m.created_at, m.id ] }
+      preferences = u.preferences_hash
+      {
+        id: u.id,
+        name: u.name,
+        username: u.username,
+        specialty: preferences["specialty"],
+        avatar: preferences["avatar"],
+        last_message: last_msg&.content,
+        last_message_time: last_msg&.created_at,
+        unread_count: unread_counts[u.id] || 0
+      }
+    }
   end
 
   # GET /messages/:user_id
