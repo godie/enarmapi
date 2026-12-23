@@ -133,7 +133,7 @@ class ApplicationController < ActionController::API
     header = request.headers["Authorization"]
     header = header.split(" ").last if header
     JsonWebToken.decode(header) || {}
-  rescue
+  rescue StandardError
     {}
   end
 

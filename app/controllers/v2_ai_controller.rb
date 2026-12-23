@@ -69,7 +69,7 @@ class V2AiController < ApplicationController
   rescue GenerativeAiService::NotConfigured => e
     Rails.logger.info("generate_flashcards: servicio de IA no configurado")
     render json: { error: e.message, available: false }, status: :service_unavailable
-  rescue => e
+  rescue StandardError => e
     # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
     Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
     render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
