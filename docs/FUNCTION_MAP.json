@@ -1,0 +1,22 @@
+[
+  {
+    "feature": "Autenticación y límites de solicitudes",
+    "entrypoint": "POST /users/login, POST /players/login, POST /users/password/forgot, POST /users/password/reset, authenticate_user! / authenticate_admin! en ApplicationController",
+    "verification_oracle": "test/controllers/rate_limits_test.rb, test/controllers/password_resets_controller_test.rb: credenciales inválidas devuelven 401 sin filtrar existencia de cuentas; rate_limit se declara tras la autenticación en controladores autenticados y las claves nunca contienen emails ni tokens en claro."
+  },
+  {
+    "feature": "Casos clínicos y contribuciones",
+    "entrypoint": "GET/POST /clinical_cases, POST /clinical_cases/:id/question_contributions, POST /v2/admin/contributions/:id/approve, POST /v2/admin/question_contributions/:id/approve",
+    "verification_oracle": "test/controllers/clinical_cases_controller_test.rb, test/controllers/question_contributions_test.rb: no se publica contenido sin clave de respuesta válida; la moderación concurrente usa bloqueo de fila y las contribuciones no revelan datos de moderación al jugador."
+  },
+  {
+    "feature": "Exámenes y confirmación de clave",
+    "entrypoint": "GET/POST /exams, POST /exams/:id/confirm_answer_keys, GET /exams/:id/review_answer_keys, POST /user_exams, POST /player_answers",
+    "verification_oracle": "test/controllers/exams_controller_test.rb, test/controllers/user_exams_controller_test.rb: cada pregunta publicada tiene exactamente una respuesta correcta confirmada por una persona; la generación de IA jamás asigna is_correct y el puntaje usa únicamente la clave confirmada."
+  },
+  {
+    "feature": "Pagos y administración v2",
+    "entrypoint": "GET /v2/payments/plans, POST /v2/payments/create-checkout-session, GET /v2/payments/subscription, POST /v2/payments/subscription/cancel, POST /v2/payments/webhook, GET/PUT /v2/admin/ai_settings, GET /v2/admin/stats",
+    "verification_oracle": "test/controllers/v2_payments_controller_test.rb, test/controllers/v2_payments_subscription_test.rb, test/controllers/v2_payments_webhook_test.rb, test/controllers/v2_admin_ai_settings_test.rb: el monto y el plan se validan en servidor, el webhook verifica la firma y los endpoints admin exigen rol de administrador."
+  }
+]

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Verificacion reproducible para agentes: solo entorno de test, sin credenciales de produccion.
+# Uso: bin/verify-agent
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+export RAILS_ENV=test
+
+ARTIFACTS=".verification-artifacts"
+mkdir -p "$ARTIFACTS"
+EVIDENCE="$ARTIFACTS/$(date -u +%Y%m%dT%H%M%SZ).log"
+echo "verify-agent $(date -u +%FT%TZ) RAILS_ENV=${RAILS_ENV}" > "$EVIDENCE"
+
+run_step() {
+  echo "==> $*" | tee -a "$EVIDENCE"
+  "$@" >> "$EVIDENCE" 2>&1
+}
+
+run_step bin/brakeman --no-pager --except EOLRuby
+run_step bin/rubocop -f simple
+run_step bundle exec ruby -rjson -e '
+  map = JSON.parse(File.read("docs/FUNCTION_MAP.json"))
+  required = %w[feature entrypoint verification_oracle]
+  abort "FUNCTION_MAP.json incompleto" unless map.is_a?(Array) && map.size >= 4 &&
+    map.all? { |item| required.all? { |key| item[key].is_a?(String) && !item[key].strip.empty? } }
+  puts "FUNCTION_MAP.json: #{map.size} funciones validas"
+'
+run_step bin/rails test
+
+echo "Evidencia: $EVIDENCE"
