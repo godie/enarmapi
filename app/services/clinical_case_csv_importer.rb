@@ -9,18 +9,7 @@ require "csv"
 # publicado. Nunca usa sugerencias de IA: la unica clave es correct_letter.
 class ClinicalCaseCsvImporter
   MAX_BYTES = 10.megabytes
-  SPECIALTIES = [
-    "Medicina General", "Medicina de Urgencias", "Medicina Familiar", "Medicina Interna",
-    "Pediatría", "Ginecología y Obstetricia", "Cirugía General", "Anestesiología",
-    "Oftalmología", "Otorrinolaringología y Cirugía de Cabeza y Cuello", "Cardiología",
-    "Neurología", "Neumología", "Dermatología", "Psiquiatría", "Geriatría",
-    "Genética Médica", "Medicina de Rehabilitación", "Medicina de la Actividad Física y Deportiva",
-    "Medicina Paliativa", "Audiología, Otoneurología y Foniatría",
-    "Imagenología Diagnóstica y Terapéutica", "Anatomía Patológica", "Patología Clínica",
-    "Medicina Nuclear e Imagenología Molecular", "Radio Oncología", "Medicina Legal",
-    "Epidemiología", "Medicina Preventiva", "Medicina del Trabajo y Ambiental",
-    "Calidad de la Atención Clínica"
-  ].freeze
+  SPECIALTIES = MedicalSpecialties::NAMES
 
   REQUIRED_HEADERS = %w[
     case_number proposed_title case_text proposed_specialty question_number

@@ -182,4 +182,29 @@ class ClinicalCaseCsvImporterTest < ActiveSupport::TestCase
     bad_headers = ClinicalCaseCsvImporter.new(csv_file(synthetic_rows, headers: HEADERS - [ "correct_letter" ]).path)
     assert_not bad_headers.dry_run[:ok]
   end
+
+  test "SPECIALTIES stays in sync with MedicalSpecialties::LIST and validate accepts every specialty" do
+    assert_equal MedicalSpecialties::LIST.map { |specialty| specialty[:name] },
+                 ClinicalCaseCsvImporter::SPECIALTIES
+
+    rows = MedicalSpecialties::NAMES.each_with_index.map do |specialty, index|
+      {
+        "case_number" => (index + 1).to_s,
+        "proposed_title" => "Titulo sintetico #{index + 1}",
+        "case_text" => "Caso sintetico de prueba #{index + 1}",
+        "proposed_specialty" => specialty,
+        "question_number" => "1",
+        "question_text" => "Pregunta sintetica #{index + 1}",
+        "option_A" => "A",
+        "option_B" => "B",
+        "option_C" => "C",
+        "option_D" => "D",
+        "correct_letter" => "A",
+        "reviewer_notes" => ""
+      }
+    end
+
+    importer = ClinicalCaseCsvImporter.new(csv_file(rows).path)
+    assert_empty importer.validate
+  end
 end
