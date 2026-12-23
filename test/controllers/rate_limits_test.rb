@@ -108,6 +108,53 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
     assert cache_keys.none? { |k| k.include?("junk-") }, "query junk no debe rotar buckets"
   end
 
+  test "validate returns 429 with Retry-After after the per-IP limit with rotating tokens without blocking other IPs" do
+    60.times do |i|
+      post "/users/password/reset/validate",
+           params: { token: "dummy-token-#{i}" },
+           headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+      assert_response :success
+      assert_equal false, JSON.parse(response.body)["valid"]
+    end
+
+    post "/users/password/reset/validate",
+         params: { token: "dummy-token-60" },
+         headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/users/password/reset/validate",
+         params: { token: "dummy-token-other-ip" },
+         headers: { "REMOTE_ADDR" => "203.0.113.101" }, as: :json
+    assert_response :success
+    assert_equal false, JSON.parse(response.body)["valid"]
+  end
+
+  test "validate still enforces the per-token limit without blocking other tokens from the same IP" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    other_token = PasswordResetToken.issue_for(@u2)
+
+    20.times do
+      post "/users/password/reset/validate",
+           params: { token: raw_token },
+           headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+      assert_response :success
+      assert_equal true, JSON.parse(response.body)["valid"]
+    end
+
+    post "/users/password/reset/validate",
+         params: { token: raw_token },
+         headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/users/password/reset/validate",
+         params: { token: other_token },
+         headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+    assert_response :success
+    assert_equal true, JSON.parse(response.body)["valid"]
+  end
+
   test "social limiter handles nested user params and falls back to per-IP when no token" do
     5.times do |i|
       post "/players/google_login", params: { user: { google_id_token: "nested-google-#{i}" } },
@@ -173,5 +220,76 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
          params: { current_password: "wrong", password: "nuevaclave123", password_confirmation: "nuevaclave123" },
          headers: @h2.merge("REMOTE_ADDR" => "203.0.113.30"), as: :json
     assert_response :forbidden
+  end
+
+  test "registration returns 429 with Retry-After after the per-IP limit across /users and /players" do
+    10.times do |i|
+      endpoint = i.even? ? "/users" : "/players"
+      post endpoint,
+           params: { user: { email: "ip-limit-#{i}@example.com", password: "password123", password_confirmation: "password123" } },
+           headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+      assert_response :created
+    end
+
+    post "/users",
+         params: { user: { email: "ip-limit-11@example.com", password: "password123", password_confirmation: "password123" } },
+         headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/players",
+         params: { user: { email: "ip-limit-12@example.com", password: "password123", password_confirmation: "password123" } },
+         headers: { "REMOTE_ADDR" => "203.0.113.100" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+  end
+
+  test "registration composite limiter throttles repeated attempts for the same email without blocking another email behind one IP" do
+    5.times do
+      post "/users",
+           params: { user: { email: @u1.email, password: "password123", password_confirmation: "password123" } },
+           headers: { "REMOTE_ADDR" => "203.0.113.101" }, as: :json
+      assert_response :conflict
+    end
+
+    post "/users",
+         params: { user: { email: @u1.email.upcase, password: "password123", password_confirmation: "password123" } },
+         headers: { "REMOTE_ADDR" => "203.0.113.101" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/players",
+         params: { user: { email: "other-student@example.com", password: "password123", password_confirmation: "password123" } },
+         headers: { "REMOTE_ADDR" => "203.0.113.101" }, as: :json
+    assert_response :created
+  end
+
+  test "registration cache keys never contain plaintext emails" do
+    email = "privacy-check@example.com"
+    post "/users",
+         params: { user: { email: email, password: "password123", password_confirmation: "password123" } },
+         headers: { "REMOTE_ADDR" => "203.0.113.102" }, as: :json
+    assert_response :created
+
+    keys = cache_keys.join("\n")
+    refute_includes keys, email
+    assert_includes keys, ApplicationController.digest_identifier(email)
+  end
+
+  test "registration limiter does not 500 when user is a string and falls back to per-IP" do
+    post "/users", params: { user: "abc" },
+         headers: { "REMOTE_ADDR" => "203.0.113.103" }, as: :json
+    assert_response :bad_request
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.103") }
+  end
+
+  test "authenticated admin bypasses registration rate limits" do
+    admin_headers = admin_auth_headers(users(:admin)).merge("REMOTE_ADDR" => "203.0.113.104")
+    12.times do |i|
+      post "/users",
+           params: { user: { email: "admin-bulk-#{i}@example.com", password: "password123", password_confirmation: "password123" } },
+           headers: admin_headers, as: :json
+      assert_response :created
+    end
   end
 end
