@@ -43,12 +43,12 @@ class UsersController < ApplicationController
       email.present? ? "#{request.remote_ip}:#{ApplicationController.digest_identifier(email)}" : "ip:#{request.remote_ip}"
     },
     with: RATE_LIMIT_RESPONSE,
-    unless: -> { @current_user&.admin? }
+    unless: -> { Current.user&.admin? }
   rate_limit to: 10, within: 15.minutes, only: :create, name: "users_create_ip",
     store: RATE_LIMIT_STORE_PROXY,
     by: -> { request.remote_ip },
     with: RATE_LIMIT_RESPONSE,
-    unless: -> { @current_user&.admin? }
+    unless: -> { Current.user&.admin? }
   before_action :set_user, only: %i[show update destroy]
 
   # GET /users
