@@ -58,7 +58,7 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
       assert_response :service_unavailable
       unregistered_body = json_response
 
-      assert_equal({ "error" => ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR }, registered_body)
+      assert_equal({ "error" => ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR, "error_code" => "service_unavailable" }, registered_body)
       assert_equal registered_body, unregistered_body
     end
   ensure
