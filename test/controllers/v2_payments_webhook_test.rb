@@ -376,6 +376,29 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_equal Time.at(period_end), subscription.current_period_end
   end
 
+  test "multiple subscription items use the latest period end regardless of order" do
+    StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
+    subscription = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      stripe_subscription_id: "sub_123", stripe_customer_id: "cus_123"
+    )
+    later = Time.utc(2027, 6, 1).to_i
+    earlier = Time.utc(2027, 3, 1).to_i
+    [ [ later, earlier ], [ earlier, later ] ].each do |ends|
+      payload = {
+        id: "evt_synthetic_multi", type: "customer.subscription.updated",
+        data: { object: {
+          id: "sub_123", status: "active",
+          items: { data: ends.each_with_index.map { |e, i| { id: "si_#{i}", current_period_end: e } } }
+        } }
+      }.to_json
+      post "/v2/payments/webhook", params: payload,
+           headers: { "Content-Type" => "application/json" }.merge(signed_header(payload))
+      assert_response :success
+      assert_equal Time.at(later), subscription.reload.current_period_end
+    end
+  end
+
   test "legacy webhook with top-level current_period_end still works" do
     StripeService.stubs(:webhook_secret).returns("whsec_synthetic_test_secret")
     subscription = Subscription.create!(

@@ -203,6 +203,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
   test "malformed answers array elements return 422 without leaking Ruby exception details" do
     player = users(:player_one)
     user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    UserExam.any_instance.expects(:with_lock).never
 
     assert_no_difference("UserExamAnswer.count") do
       patch "/user_exams/#{user_exam.id}",
