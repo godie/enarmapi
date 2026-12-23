@@ -60,7 +60,8 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     get "/flashcards/999999", headers: player_auth_headers(@author), as: :json
     assert_response :not_found
     json = JSON.parse(response.body)
-    assert_equal "Flashcard not found", json["error"]
+    assert_equal "record_not_found", json["error_code"]
+    assert_equal "No se encontró la flashcard solicitada.", json["error"]
   end
 
   test "should review flashcard when authenticated" do

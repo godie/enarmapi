@@ -20,11 +20,11 @@ class SpecialistsController < ApplicationController
   # especialista. Para el resto responde 404 (no revelar que existe).
   def show
     @specialist = User.specialist.includes(:specialist_profile).find(params[:id])
-    return render json: { error: "Specialist not found" }, status: :not_found unless visible_to_current_user?(@specialist)
+    return render json: { error: "No se encontró el especialista solicitado.", error_code: "record_not_found" }, status: :not_found unless visible_to_current_user?(@specialist)
 
     render json: specialist_json(@specialist)
   rescue ActiveRecord::RecordNotFound
-    render json: { error: "Specialist not found" }, status: :not_found
+    render json: { error: "No se encontró el especialista solicitado.", error_code: "record_not_found" }, status: :not_found
   end
 
   private

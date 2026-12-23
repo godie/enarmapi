@@ -93,7 +93,7 @@ class UsersController < ApplicationController
 
     normalized_email = attrs[:email].to_s.strip.downcase
     if normalized_email.present? && User.where("lower(email) = ?", normalized_email).exists?
-      render json: { error: "Ese correo ya está registrado" }, status: :conflict
+      render json: { error: "Ese correo ya está registrado", error_code: "email_taken" }, status: :conflict
       return
     end
 
@@ -144,7 +144,7 @@ class UsersController < ApplicationController
     if user&.authenticate(params[:password])
       render json: user_json(user, include_token: true), status: :ok
     else
-      render json: { error: "Credenciales inválidas" }, status: :unauthorized
+      render json: { error: "Credenciales inválidas", error_code: "invalid_credentials" }, status: :unauthorized
     end
   end
 
@@ -293,17 +293,17 @@ class UsersController < ApplicationController
     google_token = params[:google_id_token] || params[:id_token] || nested[:google_id_token] || nested[:id_token]
 
     if google_token.blank?
-      render json: { error: "google_id_token (o id_token) es requerido para autenticación con Google." }, status: :bad_request
+      render json: { error: "Falta el token de autenticación de Google.", error_code: "google_token_required" }, status: :bad_request
       return
     end
 
     verify_google_token_and_authenticate(google_token)
   rescue Auth::GoogleIdTokenVerificationService::TokenVerificationError => e
     Rails.logger.warn "Google token verification failed: #{e.message}"
-    render json: { error: "Token de Google inválido: #{e.message}" }, status: :unauthorized
+    render json: { error: "El token de Google no es válido.", error_code: "google_token_invalid" }, status: :unauthorized
   rescue StandardError => e
     Rails.logger.error "Google login error: #{e.class} - #{e.message}"
-    render json: { error: "Error en autenticación con Google" }, status: :internal_server_error
+    render json: { error: "Error en autenticación con Google", error_code: "internal_error" }, status: :internal_server_error
   end
 
   # POST /facebook_login
@@ -314,17 +314,17 @@ class UsersController < ApplicationController
     facebook_token = params[:facebook_access_token] || params[:access_token] || nested[:facebook_access_token] || nested[:access_token]
 
     if facebook_token.blank?
-      render json: { error: "facebook_access_token es requerido para autenticación con Facebook." }, status: :bad_request
+      render json: { error: "Falta el token de autenticación de Facebook.", error_code: "facebook_token_required" }, status: :bad_request
       return
     end
 
     verify_facebook_token_and_authenticate(facebook_token)
   rescue Auth::FacebookTokenVerificationService::TokenVerificationError => e
     Rails.logger.warn "Facebook token verification failed: #{e.message}"
-    render json: { error: "Token de Facebook inválido: #{e.message}" }, status: :unauthorized
+    render json: { error: "El token de Facebook no es válido.", error_code: "facebook_token_invalid" }, status: :unauthorized
   rescue StandardError => e
     Rails.logger.error "Facebook login error: #{e.class} - #{e.message}"
-    render json: { error: "Error en autenticación con Facebook" }, status: :internal_server_error
+    render json: { error: "Error en autenticación con Facebook", error_code: "internal_error" }, status: :internal_server_error
   end
 
   private

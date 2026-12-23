@@ -33,7 +33,7 @@ class ApplicationController < ActionController::API
   RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new(self)
   RATE_LIMIT_RESPONSE = -> {
     response.set_header("Retry-After", "60")
-    render json: { error: "Demasiados intentos. Intenta de nuevo más tarde." }, status: :too_many_requests
+    render json: { error: "Demasiados intentos. Intenta de nuevo más tarde.", error_code: "rate_limited" }, status: :too_many_requests
   }
 
   # Nunca poner emails ni tokens en claro en las claves del store de cache.
@@ -46,7 +46,8 @@ class ApplicationController < ActionController::API
   rescue_from StandardError, with: :render_internal_error
 
   rescue_from ActionController::ParameterMissing do |exception|
-    render json: { error: exception.message }, status: :bad_request
+    Rails.logger.warn("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
+    render json: { error: "Faltan datos requeridos en la solicitud.", error_code: "parameter_missing" }, status: :bad_request
   end
 
   FRONTEND_ORIGIN_UNAVAILABLE_ERROR = "Servicio temporalmente no disponible".freeze
@@ -60,16 +61,17 @@ class ApplicationController < ActionController::API
   # Ver enarmapi#141.
   def render_internal_error(exception)
     Rails.logger.error("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
-    render json: { error: "Error interno del servidor" }, status: :internal_server_error
+    render json: { error: "Error interno del servidor", error_code: "internal_error" }, status: :internal_server_error
   end
 
   def render_not_found(exception)
-    render json: { error: exception.message }, status: :not_found
+    Rails.logger.warn("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
+    render json: { error: "No se encontró el recurso solicitado.", error_code: "record_not_found" }, status: :not_found
   end
 
   def render_frontend_origin_unavailable(_exception)
     Rails.logger.error("#{self.class}##{action_name}: Invalid APP_URL configuration")
-    render json: { error: FRONTEND_ORIGIN_UNAVAILABLE_ERROR }, status: :service_unavailable
+    render json: { error: FRONTEND_ORIGIN_UNAVAILABLE_ERROR, error_code: "service_unavailable" }, status: :service_unavailable
   end
 
   def authenticate_user!
@@ -78,7 +80,7 @@ class ApplicationController < ActionController::API
     Current.user = nil
     user = User.find_by(id: user_id) if user_id
     Current.user = user if user && valid_token_version?(token, user)
-    render json: { error: "No autorizado" }, status: :unauthorized unless Current.user
+    render json: { error: "No autorizado", error_code: "unauthorized" }, status: :unauthorized unless Current.user
   end
 
   def authenticate_admin!
@@ -86,7 +88,7 @@ class ApplicationController < ActionController::API
     return if performed?
 
     unless Current.user.admin?
-      render json: { error: "Acceso restringido a administradores" }, status: :forbidden
+      render json: { error: "Acceso restringido a administradores", error_code: "forbidden" }, status: :forbidden
     end
   end
 

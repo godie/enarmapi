@@ -114,11 +114,12 @@ class UserExamsController < ApplicationController
       unlocked_achievements: unlocked_achievements.map { |ach| { id: ach.id, name: ach.name } }
     }
   rescue InvalidAnswersError => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    render json: { error: e.message, error_code: "invalid_answers" }, status: :unprocessable_entity
   rescue ActiveRecord::RecordInvalid => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    Rails.logger.warn("#{self.class}##{action_name}: #{e.class} - #{e.message}")
+    render json: { error: "No se pudieron guardar las respuestas del examen.", error_code: "validation_failed" }, status: :unprocessable_entity
   rescue ActiveRecord::RecordNotUnique
-    render json: { error: "Respuesta duplicada para una pregunta de este examen" }, status: :unprocessable_entity
+    render json: { error: "Respuesta duplicada para una pregunta de este examen", error_code: "duplicate_answer" }, status: :unprocessable_entity
   end
 
   private

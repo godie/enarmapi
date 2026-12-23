@@ -268,7 +268,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
           as: :json
 
     assert_response :internal_server_error
-    assert_equal({ "error" => "Error interno del servidor" }, json_response)
+    assert_equal({ "error" => "Error interno del servidor", "error_code" => "internal_error" }, json_response)
     assert_not_includes response.body, "sensitive internal failure detail"
     assert_not_includes response.body, "Ocurrió un error al procesar el examen"
     assert_equal "in_progress", user_exam.reload.status

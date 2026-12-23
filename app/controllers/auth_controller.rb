@@ -18,7 +18,7 @@ class AuthController < ApplicationController
       token = JsonWebToken.encode(user_id: user.id, ver: user.token_version)
       render json: { token: token }, status: :ok
     else
-      render json: { error: "Credenciales inválidas" }, status: :unauthorized
+      render json: { error: "Credenciales inválidas", error_code: "invalid_credentials" }, status: :unauthorized
     end
   end
 end
