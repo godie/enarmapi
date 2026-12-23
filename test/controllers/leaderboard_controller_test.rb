@@ -11,13 +11,13 @@ class LeaderboardControllerTest < ActionDispatch::IntegrationTest
   test "should reject unauthenticated request to index" do
     get "/leaderboard", as: :json
     assert_response :unauthorized
-    assert_equal({ "error" => "No autorizado" }, JSON.parse(response.body))
+    assert_equal({ "error" => "No autorizado", "error_code" => "unauthorized" }, JSON.parse(response.body))
   end
 
   test "should reject invalid bearer token on index" do
     get "/leaderboard", headers: { "Authorization" => "Bearer invalid.token.value" }, as: :json
     assert_response :unauthorized
-    assert_equal({ "error" => "No autorizado" }, JSON.parse(response.body))
+    assert_equal({ "error" => "No autorizado", "error_code" => "unauthorized" }, JSON.parse(response.body))
   end
 
   test "should get index with minimized fields and display fallbacks" do
