@@ -195,4 +195,21 @@ class StripeServiceTest < ActiveSupport::TestCase
       end
     end
   end
+
+  test "cancel_subscription_at_period_end updates stripe subscription with cancel_at_period_end true" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    stripe_sub = stub(id: "sub_cancel_1", status: "active", cancel_at_period_end: true)
+    Stripe::Subscription.expects(:update).with("sub_cancel_1", { cancel_at_period_end: true }).returns(stripe_sub)
+
+    result = StripeService.cancel_subscription_at_period_end("sub_cancel_1")
+    assert_equal true, result.cancel_at_period_end
+  end
+
+  test "cancel_subscription_at_period_end raises NotConfigured without a secret key" do
+    StripeService.stubs(:secret_key).returns(nil)
+
+    assert_raises(StripeService::NotConfigured) do
+      StripeService.cancel_subscription_at_period_end("sub_cancel_1")
+    end
+  end
 end

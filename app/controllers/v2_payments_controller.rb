@@ -3,6 +3,7 @@ class V2PaymentsController < ApplicationController
   # Un evento de pago fallido rezagado o repetido solo expira suscripciones
   # que sigan pendientes; nunca degrada una activa/prueba/mora. Ver #256.
   PENDING_SUBSCRIPTION_STATUSES = %w[pending incomplete].freeze
+  CANCELLABLE_STATUSES = %w[active trialing].freeze
 
   before_action :authenticate_user!
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
@@ -19,14 +20,50 @@ class V2PaymentsController < ApplicationController
 
     render json: {
       has_subscription: true,
-      subscription: {
-        id: subscription.id,
-        plan: subscription.plan,
-        status: subscription.status,
-        current_period_end: subscription.current_period_end,
-        created_at: subscription.created_at
-      }
+      subscription: serialize_subscription(subscription)
     }
+  end
+
+  # POST /v2/payments/subscription/cancel
+  # Programa la cancelacion al final del periodo actual en Stripe (idempotente).
+  def cancel_subscription
+    # Un historial mas reciente (incomplete/canceled) no debe tapar una
+    # suscripcion activa que todavia se puede cancelar.
+    subscription = Current.user.subscriptions
+                              .where(status: CANCELLABLE_STATUSES)
+                              .where.not(stripe_subscription_id: [ nil, "" ])
+                              .order(created_at: :desc, id: :desc).first
+
+    if subscription.nil?
+      return render json: { error: "No tienes una suscripción activa para cancelar" }, status: :not_found
+    end
+
+    if subscription.cancel_at_period_end?
+      return render json: {
+        has_subscription: true,
+        subscription: serialize_subscription(subscription)
+      }, status: :ok
+    end
+
+    stripe_subscription = StripeService.cancel_subscription_at_period_end(subscription.stripe_subscription_id)
+
+    cancel_flag = field(stripe_subscription, :cancel_at_period_end)
+    subscription.cancel_at_period_end = cancel_flag.nil? ? true : ActiveModel::Type::Boolean.new.cast(cancel_flag)
+    updated_status = field(stripe_subscription, :status)
+    subscription.status = updated_status if updated_status.present? && Subscription::STATUSES.include?(updated_status)
+    period_end = period_end_from(stripe_subscription)
+    subscription.current_period_end = Time.at(period_end) if period_end
+    subscription.save!
+
+    render json: {
+      has_subscription: true,
+      subscription: serialize_subscription(subscription)
+    }, status: :ok
+  rescue StripeService::NotConfigured
+    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
+  rescue Stripe::StripeError => e
+    Rails.logger.error("Stripe cancel error: #{e.message}")
+    render json: { error: "No se pudo cancelar la suscripción" }, status: :bad_gateway
   end
 
   # GET /v2/payments/plans
@@ -155,11 +192,24 @@ class V2PaymentsController < ApplicationController
     SETTLED_PAYMENT_STATUSES.include?(field(checkout_session, :payment_status))
   end
 
+  def serialize_subscription(subscription)
+    {
+      id: subscription.id,
+      plan: subscription.plan,
+      status: subscription.status,
+      cancel_at_period_end: subscription.cancel_at_period_end,
+      current_period_end: subscription.current_period_end,
+      created_at: subscription.created_at
+    }
+  end
+
   def handle_subscription_update(stripe_subscription)
     subscription = Subscription.find_by(stripe_subscription_id: field(stripe_subscription, :id))
     return unless subscription
 
     subscription.status = field(stripe_subscription, :status)
+    cancel_flag = field(stripe_subscription, :cancel_at_period_end)
+    subscription.cancel_at_period_end = ActiveModel::Type::Boolean.new.cast(cancel_flag) unless cancel_flag.nil?
     period_end = period_end_from(stripe_subscription)
     subscription.current_period_end = Time.at(period_end) if period_end
     subscription.save!

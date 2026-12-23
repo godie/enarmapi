@@ -7,6 +7,7 @@ Rails.application.routes.draw do
   post "v2/flashcards/review/:id/answer", to: "v2_flashcards#answer"
   post "v2/flashcards", to: "v2_flashcards#create"
   get "v2/knowledge-base", to: "v2_knowledge_base#index"
+  get "v2/knowledge-base/articles/:id", to: "v2_knowledge_base#show_article"
   get "v2/errors/summary", to: "v2_errors#summary"
   get "v2/users/:id/public-profile", to: "v2_users#public_profile"
   get "v2/admin/stats", to: "v2_admin#stats"
@@ -26,6 +27,7 @@ Rails.application.routes.draw do
   get "v2/payments/plans", to: "v2_payments#plans"
   post "v2/payments/create-checkout-session", to: "v2_payments#create_checkout_session"
   get "v2/payments/subscription", to: "v2_payments#subscription"
+  post "v2/payments/subscription/cancel", to: "v2_payments#cancel_subscription"
   post "v2/payments/webhook", to: "v2_payments#webhook"
 
   # Nuevas rutas unificadas

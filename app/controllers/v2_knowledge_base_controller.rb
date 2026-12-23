@@ -18,9 +18,29 @@ class V2KnowledgeBaseController < ApplicationController
         {
           id: "t#{t.id}",
           title: t.title,
-          articles: t.articles.map { |a| { id: "a#{a.id}", title: a.title } }
+          articles: t.articles.map { |a| { id: "a#{a.id}", title: a.title, has_content: a.content.present? } }
         }
       }
+    }
+  end
+
+  def show_article
+    raw_id = params[:id].to_s.sub(/\Aa/, "")
+    unless raw_id.match?(/\A\d+\z/)
+      return render json: { error: "Artículo no encontrado" }, status: :not_found
+    end
+
+    article = Article.includes(:topic).find_by(id: raw_id)
+    unless article
+      return render json: { error: "Artículo no encontrado" }, status: :not_found
+    end
+
+    render json: {
+      id: "a#{article.id}",
+      title: article.title,
+      content: article.content,
+      topic_title: article.topic&.title,
+      updated_at: article.updated_at
     }
   end
 end
