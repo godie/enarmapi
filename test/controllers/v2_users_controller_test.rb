@@ -126,25 +126,19 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "search supports exact email lookup without exposing email or matching partial email" do
-    peer = User.create!(
+  test "search never matches emails (partial or exact)" do
+    User.create!(
       email: "exact.peer@example.com",
       password: "password123",
       name: "Dr. Roberto Ruiz",
       username: "r_ruiz"
     )
 
-    # Partial email should not match
-    get "/v2/users/search", params: { q: "exact.peer@exam" }, headers: @headers
-    assert_response :success
-    assert_equal [], JSON.parse(response.body)
-
-    # Exact email (case-insensitive) matches without exposing email in response
-    get "/v2/users/search", params: { q: "EXACT.PEER@EXAMPLE.COM" }, headers: @headers
-    assert_response :success
-    json = JSON.parse(response.body)
-    assert_equal [ peer.id ], json.map { |entry| entry["id"] }
-    assert_not json.first.key?("email")
+    [ "exact.peer@exam", "EXACT.PEER@EXAMPLE.COM", "example.com" ].each do |query|
+      get "/v2/users/search", params: { q: query }, headers: @headers
+      assert_response :success, "query #{query}"
+      assert_equal [], JSON.parse(response.body), "query #{query} no debe confirmar correos"
+    end
   end
 
   test "search escapes SQL LIKE wildcards" do
@@ -174,5 +168,39 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     json = JSON.parse(response.body)
     assert_equal 10, json.length
+  end
+
+  test "search is rate limited per user and per IP" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+
+    ip_headers = { "REMOTE_ADDR" => "203.0.113.10" }
+    V2UsersController::SEARCH_RATE_LIMIT_USER.times do
+      get "/v2/users/search", params: { q: "ana" }, headers: @headers.merge(ip_headers)
+      assert_response :success
+    end
+    get "/v2/users/search", params: { q: "ana" }, headers: @headers.merge(ip_headers)
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    # Otro usuario detras de la misma IP conserva su propio bucket de usuario.
+    peer = User.create!(email: "search-peer@example.com", password: "password123", username: "search_peer")
+    peer_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: peer.id)}" }.merge(ip_headers)
+    V2UsersController::SEARCH_RATE_LIMIT_USER.times do
+      get "/v2/users/search", params: { q: "ana" }, headers: peer_headers
+      assert_response :success
+    end
+    # Tope por IP alcanzado: un tercer usuario en la misma IP queda limitado.
+    third = User.create!(email: "search-third@example.com", password: "password123", username: "search_third")
+    third_headers = { "Authorization" => "Bearer #{JsonWebToken.encode(user_id: third.id)}" }.merge(ip_headers)
+    get "/v2/users/search", params: { q: "ana" }, headers: third_headers
+    assert_response :too_many_requests
+
+    # El mismo tercer usuario desde otra IP si puede buscar.
+    get "/v2/users/search", params: { q: "ana" },
+        headers: third_headers.merge("REMOTE_ADDR" => "203.0.113.11")
+    assert_response :success
+  ensure
+    ApplicationController.rate_limit_store = nil
   end
 end

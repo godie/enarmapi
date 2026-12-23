@@ -1,8 +1,17 @@
 class V2UsersController < ApplicationController
   SEARCH_LIMIT = 10
   MIN_SEARCH_LENGTH = 2
+  SEARCH_RATE_LIMIT_USER = 30
+  SEARCH_RATE_LIMIT_IP = 60
 
   before_action :authenticate_user!
+  # Limite por usuario autenticado y tope por IP (store compartido via proxy).
+  rate_limit to: SEARCH_RATE_LIMIT_USER, within: 1.minute, only: :search,
+    name: "v2_users_search_user", store: RATE_LIMIT_STORE_PROXY,
+    by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
+  rate_limit to: SEARCH_RATE_LIMIT_IP, within: 1.minute, only: :search,
+    name: "v2_users_search_ip", store: RATE_LIMIT_STORE_PROXY,
+    by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
 
   # GET /v2/users/search?q=...
   def search
@@ -16,11 +25,7 @@ class V2UsersController < ApplicationController
     pattern = "%#{ActiveRecord::Base.sanitize_sql_like(normalized)}%"
 
     users = User.where.not(id: Current.user.id)
-                .where(
-                  "LOWER(name) LIKE :pattern OR LOWER(username) LIKE :pattern OR LOWER(email) = :exact_email",
-                  pattern: pattern,
-                  exact_email: normalized
-                )
+                .where("LOWER(name) LIKE :pattern OR LOWER(username) LIKE :pattern", pattern: pattern)
                 .order(:name, :id)
                 .limit(SEARCH_LIMIT)
 
