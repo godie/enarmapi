@@ -135,7 +135,7 @@ class ClinicalCasesController < ApplicationController
 
   def create
     if (image_errors = validate_case_image_param)
-      return render json: { errors: image_errors }, status: :unprocessable_entity
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
     end
 
     @clinical_case = ClinicalCase.create_for_user!(
@@ -163,7 +163,7 @@ class ClinicalCasesController < ApplicationController
 
   def update
     if (image_errors = validate_case_image_param)
-      return render json: { errors: image_errors }, status: :unprocessable_entity
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
     end
 
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?

@@ -1049,7 +1049,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :unprocessable_entity
-    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+    assert_equal "Image debe ser PNG o JPG", JSON.parse(response.body)["error"]
   ensure
     file&.close!
   end
@@ -1072,7 +1072,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :unprocessable_entity
-    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+    assert_equal "Image debe ser PNG o JPG", JSON.parse(response.body)["error"]
   end
 
   test "create allows valid png upload" do
@@ -1165,7 +1165,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
         headers: @auth_headers
 
     assert_response :unprocessable_entity
-    assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
+    assert_equal "Image debe ser PNG o JPG", JSON.parse(response.body)["error"]
     cc.reload
     assert_equal "SpoofedOnUpdate", cc.name
     assert cc.image.attached?, "existing valid image must remain attached"
