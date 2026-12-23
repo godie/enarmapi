@@ -17,36 +17,12 @@ class V2AiController < ApplicationController
   PendingCapExceeded = Flashcard::PendingCapExceeded
   class InvalidGeneratedFlashcards < StandardError; end
 
-  class RateLimitStoreProxy
-    def increment(...)
-      current_store.increment(...)
-    end
-
-    def method_missing(method, *args, **kwargs, &block)
-      current_store.public_send(method, *args, **kwargs, &block)
-    end
-
-    def respond_to_missing?(method, include_private = false)
-      current_store.respond_to?(method, include_private) || super
-    end
-
-    private
-
-    def current_store
-      V2AiController.rate_limit_store || Rails.cache
-    end
-  end
-
-  RATE_LIMIT_STORE_PROXY = RateLimitStoreProxy.new
-
-  class_attribute :rate_limit_store, default: nil
-
   before_action :authenticate_user!
 
   rate_limit to: RATE_LIMIT_REQUESTS,
     within: RATE_LIMIT_WINDOW,
     only: :generate_flashcards,
-    store: RATE_LIMIT_STORE_PROXY,
+    store: RateLimitStoreProxy.new(self),
     by: -> { Current.user.id },
     with: -> { render json: { error: "Demasiadas solicitudes de generación. Intenta de nuevo más tarde." }, status: :too_many_requests }
 
