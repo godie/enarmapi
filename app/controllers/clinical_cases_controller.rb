@@ -172,8 +172,21 @@ class ClinicalCasesController < ApplicationController
     end
 
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
+    attrs = clinical_case_params
+    publish_invalid = false
     updated = @clinical_case.with_lock do
-      @clinical_case.update(clinical_case_params)
+      saved = @clinical_case.update(attrs)
+      # Publicar por edicion exige la misma clave unica que la moderacion.
+      if saved && attrs[:status].to_s == "published" && !@clinical_case.publishable?
+        publish_invalid = true
+        raise ActiveRecord::Rollback
+      end
+      saved
+    end
+
+    if publish_invalid
+      return render json: { error: "El caso no tiene una clave de respuesta válida en todas sus preguntas",
+                            error_code: "invalid_key" }, status: :unprocessable_content
     end
 
     if updated

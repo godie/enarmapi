@@ -279,15 +279,10 @@ class V2AdminController < ApplicationController
     end
   end
 
-  # No se publica nada sin claves confirmadas. Una sola query agrupada.
-  # Nunca fija is_correct: solo valida. Ver enarmapi#145.
+  # No se publica nada sin claves confirmadas; la regla vive en ClinicalCase
+  # para compartirla con la edicion de casos. Ver enarmapi#145.
   def publishable_contribution?(clinical_case)
-    question_ids = clinical_case.questions.pluck(:id)
-    return false if question_ids.empty?
-    return false if Question.where(id: question_ids, needs_review: true).exists?
-
-    counts = Answer.where(question_id: question_ids, is_correct: true).group(:question_id).count
-    question_ids.all? { |id| counts[id] == 1 }
+    clinical_case.publishable?
   end
 
   # La tabla subscriptions no guarda importe; se toma del plan en StripeService.
