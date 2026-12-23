@@ -32,6 +32,23 @@ class UsersController < ApplicationController
   # create es publico (registro), pero si viene token de admin lo cargamos para
   # permitir :role. Un jugador o anonimo no puede auto-asignarse rol.
   before_action :set_current_user_if_present, only: :create
+  # Registro publico: compuesto IP + SHA256(email) + tope por IP. Registrado
+  # DESPUES de set_current_user_if_present para eximir creaciones de admin.
+  rate_limit to: 5, within: 15.minutes, only: :create, name: "users_create_composite",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> {
+      nested = nested_user_params
+      raw_email = nested[:email]
+      email = raw_email.is_a?(String) ? raw_email.strip.downcase : ""
+      email.present? ? "#{request.remote_ip}:#{ApplicationController.digest_identifier(email)}" : "ip:#{request.remote_ip}"
+    },
+    with: RATE_LIMIT_RESPONSE,
+    unless: -> { @current_user&.admin? }
+  rate_limit to: 10, within: 15.minutes, only: :create, name: "users_create_ip",
+    store: RATE_LIMIT_STORE_PROXY,
+    by: -> { request.remote_ip },
+    with: RATE_LIMIT_RESPONSE,
+    unless: -> { @current_user&.admin? }
   before_action :set_user, only: %i[show update destroy]
 
   # GET /users
@@ -62,15 +79,21 @@ class UsersController < ApplicationController
 
   # POST /users (Registro)
   def create
-    attrs = user_params
-
-    if User.exists?(email: attrs[:email])
-      render json: { error: "Ese correo ya está registrado" }, status: :conflict
+    unless params[:user].is_a?(ActionController::Parameters)
+      render json: { error: "Parámetros de usuario inválidos" }, status: :bad_request
       return
     end
 
+    attrs = user_params
+
     unless valid_registration_password_input?(params.dig(:user, :password), params.dig(:user, :password_confirmation))
       render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_entity
+      return
+    end
+
+    normalized_email = attrs[:email].to_s.strip.downcase
+    if normalized_email.present? && User.where("lower(email) = ?", normalized_email).exists?
+      render json: { error: "Ese correo ya está registrado" }, status: :conflict
       return
     end
 
