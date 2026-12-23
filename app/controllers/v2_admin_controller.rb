@@ -233,7 +233,7 @@ class V2AdminController < ApplicationController
     when :not_found
       render json: { error: "Contribución no encontrada" }, status: :not_found
     when :invalid_key
-      render json: { error: "La contribución no tiene una clave de respuesta válida" },
+      render json: { error: "La contribución no tiene una clave de respuesta válida", error_code: "invalid_key" },
              status: :unprocessable_content
     when :invalid
       render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
@@ -270,7 +270,7 @@ class V2AdminController < ApplicationController
     when :not_found
       render json: { error: "Contribución no encontrada" }, status: :not_found
     when :invalid_key
-      render json: { error: "La contribución no tiene una clave de respuesta válida" },
+      render json: { error: "La contribución no tiene una clave de respuesta válida", error_code: "invalid_key" },
              status: :unprocessable_content
     when :invalid
       render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content

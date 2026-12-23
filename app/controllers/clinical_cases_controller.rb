@@ -3,6 +3,7 @@ class ClinicalCasesController < ApplicationController
   # jugador se omiten por privacidad (no debe ver quien propuso cada caso ni las
   # notas de moderacion). Ver enarmapi#190.
   MODERATION_FIELDS = [ :moderation_notes, :rejection_reason ].freeze
+  INVALID_PUBLISH_MESSAGE = "El caso no tiene una clave de respuesta válida en todas sus preguntas".freeze
 
   before_action :authenticate_user!, only: [ :index, :show, :create, :upload_image, :create_question_contribution ]
   before_action :authenticate_admin!, except: [ :index, :show, :create, :upload_image, :create_question_contribution ]
@@ -143,11 +144,27 @@ class ClinicalCasesController < ApplicationController
       return render json: { error: image_errors.join(", ") }, status: :unprocessable_content
     end
 
-    @clinical_case = ClinicalCase.create_for_user!(
-      user: Current.user,
-      attributes: clinical_case_params,
-      enforce_pending_cap: !Current.user.admin?
-    )
+    attrs = clinical_case_params
+    created = nil
+    invalid_key = false
+    ClinicalCase.transaction do
+      created = ClinicalCase.create_for_user!(
+        user: Current.user,
+        attributes: attrs,
+        enforce_pending_cap: !Current.user.admin?
+      )
+      if created.published? && !created.publishable?
+        invalid_key = true
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    if invalid_key
+      return render json: { error: INVALID_PUBLISH_MESSAGE, error_code: "invalid_key" },
+                     status: :unprocessable_content
+    end
+
+    @clinical_case = created
 
     # Ruta relativa a proposito: `location:` con un modelo genera una URL
     # ABSOLUTA (url_for) que puede fallar tras guardar si el host no se puede
@@ -176,8 +193,9 @@ class ClinicalCasesController < ApplicationController
     publish_invalid = false
     updated = @clinical_case.with_lock do
       saved = @clinical_case.update(attrs)
-      # Publicar por edicion exige la misma clave unica que la moderacion.
-      if saved && attrs[:status].to_s == "published" && !@clinical_case.publishable?
+      # Toda edicion cuyo resultado quede publicado exige la misma clave unica
+      # que la moderacion, se envie o no status en el payload.
+      if saved && @clinical_case.published? && !@clinical_case.publishable?
         publish_invalid = true
         raise ActiveRecord::Rollback
       end
@@ -185,8 +203,8 @@ class ClinicalCasesController < ApplicationController
     end
 
     if publish_invalid
-      return render json: { error: "El caso no tiene una clave de respuesta válida en todas sus preguntas",
-                            error_code: "invalid_key" }, status: :unprocessable_content
+      return render json: { error: INVALID_PUBLISH_MESSAGE, error_code: "invalid_key" },
+                     status: :unprocessable_content
     end
 
     if updated
