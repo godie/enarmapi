@@ -33,8 +33,25 @@ class V2ImagesControllerTest < ActionDispatch::IntegrationTest
 
     image = JSON.parse(response.body)["images"].find { |i| i["title"] == "ConImagen" }
     assert_not_nil image
+    assert_equal with_image.id, image["clinical_case_id"]
     assert_not_nil image["url"], "url must not be null when the case has an image"
     assert_match %r{\Ahttps?://}, image["url"]
+  end
+
+  test "bank returns clinical_case_id and pagination metadata" do
+    with_image = ClinicalCase.create!(name: "CasoConId", category: @category, status: :published)
+    attach_png(with_image)
+
+    get "/v2/images/bank", headers: @headers
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    image = body["images"].find { |i| i["title"] == "CasoConId" }
+    assert_not_nil image
+    assert_equal "img#{with_image.id}", image["id"]
+    assert_equal with_image.id, image["clinical_case_id"]
+    assert_equal 1, body.dig("pagination", "current")
+    assert_operator body.dig("pagination", "total"), :>=, 1
   end
 
   test "bank requires authentication" do

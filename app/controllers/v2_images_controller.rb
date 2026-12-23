@@ -22,6 +22,7 @@ class V2ImagesController < ApplicationController
       images: cases.map { |c|
         {
           id: "img#{c.id}",
+          clinical_case_id: c.id,
           # El host de la API proviene de API_URL validada (APP_URL es el frontend).
           url: api_blob_url(c.image),
           title: c.name,
