@@ -27,14 +27,15 @@ class V2PaymentsController < ApplicationController
   # POST /v2/payments/subscription/cancel
   # Programa la cancelacion al final del periodo actual en Stripe (idempotente).
   def cancel_subscription
-    subscription = Current.user.subscriptions.order(created_at: :desc).first
+    # Un historial mas reciente (incomplete/canceled) no debe tapar una
+    # suscripcion activa que todavia se puede cancelar.
+    subscription = Current.user.subscriptions
+                              .where(status: CANCELLABLE_STATUSES)
+                              .where.not(stripe_subscription_id: [ nil, "" ])
+                              .order(created_at: :desc, id: :desc).first
 
     if subscription.nil?
       return render json: { error: "No tienes una suscripción activa para cancelar" }, status: :not_found
-    end
-
-    if subscription.stripe_subscription_id.blank? || !CANCELLABLE_STATUSES.include?(subscription.status)
-      return render json: { error: "No tienes una suscripción activa para cancelar" }, status: :unprocessable_entity
     end
 
     if subscription.cancel_at_period_end?

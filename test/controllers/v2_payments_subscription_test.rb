@@ -96,7 +96,7 @@ class V2PaymentsSubscriptionTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
-  test "cancel returns 422 when subscription is not active or lacks stripe_subscription_id" do
+  test "cancel returns 404 when no cancelable subscription or stripe id exists" do
     Subscription.create!(
       user: @user,
       plan: "premium_monthly",
@@ -107,7 +107,50 @@ class V2PaymentsSubscriptionTest < ActionDispatch::IntegrationTest
 
     post "/v2/payments/subscription/cancel", headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :not_found
+    assert_equal "No tienes una suscripción activa para cancelar", json_response["error"]
+  end
+
+  test "cancel selects the active subscription even when a newer historical one exists" do
+    active = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      stripe_subscription_id: "sub_active_older", created_at: 2.days.ago
+    )
+    newer = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "incomplete",
+      stripe_subscription_id: "sub_incomplete_newer", created_at: 1.day.ago
+    )
+    stripe_sub = stub(id: "sub_active_older", status: "active", cancel_at_period_end: true,
+                      current_period_end: nil)
+    StripeService.expects(:cancel_subscription_at_period_end).with("sub_active_older").returns(stripe_sub)
+
+    post "/v2/payments/subscription/cancel", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal active.id, json_response["subscription"]["id"]
+    assert_equal true, active.reload.cancel_at_period_end
+    assert_equal false, newer.reload.cancel_at_period_end
+  end
+
+  test "cancel selects the most recent cancelable subscription" do
+    older = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      stripe_subscription_id: "sub_active_old", created_at: 3.days.ago
+    )
+    newer = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "trialing",
+      stripe_subscription_id: "sub_trialing_new", created_at: 1.day.ago
+    )
+    stripe_sub = stub(id: "sub_trialing_new", status: "trialing", cancel_at_period_end: true,
+                      current_period_end: nil)
+    StripeService.expects(:cancel_subscription_at_period_end).with("sub_trialing_new").returns(stripe_sub)
+
+    post "/v2/payments/subscription/cancel", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal newer.id, json_response["subscription"]["id"]
+    assert_equal false, older.reload.cancel_at_period_end
+    assert_equal true, newer.reload.cancel_at_period_end
   end
 
   test "cancel returns 502 when Stripe raises an error" do
