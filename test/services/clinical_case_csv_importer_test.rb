@@ -12,6 +12,9 @@ class ClinicalCaseCsvImporterTest < ActiveSupport::TestCase
 
   def csv_file(rows, headers: HEADERS, bom: true)
     file = Tempfile.new([ "synthetic", ".csv" ])
+    # Mantener la referencia hasta teardown: si el objeto se recoge antes de
+    # que el importador lea el archivo, Tempfile ya lo elimino del disco.
+    (@csv_files ||= []) << file
     csv = CSV.generate do |out|
       out << headers
       rows.each { |row| out << headers.map { |h| row[h] } }
@@ -35,8 +38,13 @@ class ClinicalCaseCsvImporterTest < ActiveSupport::TestCase
   end
 
   setup do
+    @csv_files = []
     Category.find_or_create_by!(name: "Cardiología")
     Category.find_or_create_by!(name: "Neumología")
+  end
+
+  teardown do
+    @csv_files.each(&:close!)
   end
 
   test "validate accepts a synthetic filled CSV and dry-run has no effects" do
