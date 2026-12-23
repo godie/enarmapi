@@ -30,7 +30,7 @@ class SpecialistsController < ApplicationController
   private
 
   def visible_to_current_user?(specialist)
-    return true if @current_user.admin? || specialist.id == @current_user.id
+    return true if Current.user.admin? || specialist.id == Current.user.id
 
     specialist.specialist_profile&.is_verified? == true
   end

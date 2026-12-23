@@ -53,7 +53,7 @@ class UsersController < ApplicationController
 
   # GET /users/1
   def show
-    if @current_user.admin? || @user.id == @current_user.id
+    if Current.user.admin? || @user.id == Current.user.id
       render json: user_json(@user)
     else
       render json: { error: "No autorizado" }, status: :unauthorized
@@ -77,7 +77,7 @@ class UsersController < ApplicationController
     @user = User.new(attrs)
 
     if @user.save
-      render json: user_json(@user, include_token: @current_user.nil?), status: :created
+      render json: user_json(@user, include_token: Current.user.nil?), status: :created
     else
       render json: @user.errors, status: :unprocessable_entity
     end
@@ -85,11 +85,11 @@ class UsersController < ApplicationController
 
   # PATCH/PUT /users/1
   def update
-    if @current_user.admin? || @user.id == @current_user.id
+    if Current.user.admin? || @user.id == Current.user.id
       # Toda autoedicion (incluso la de un admin) requiere los endpoints dedicados
       # para contrasena/correo/username. El admin solo puede editar a OTROS por
       # aqui. Ver enarmapi#200.
-      if @user.id == @current_user.id
+      if @user.id == Current.user.id
         attempted = user_params.keys.map(&:to_sym) & %i[password password_confirmation email username]
         if attempted.any?
           return render json: {
@@ -127,13 +127,13 @@ class UsersController < ApplicationController
 
   # GET /users/me/stats
   def stats
-    render json: @current_user.stats.merge(total_points: @current_user.total_points)
+    render json: Current.user.stats.merge(total_points: Current.user.total_points)
   end
 
   # GET /users/me/contributions - clinical cases contributed by the current user
   def contributions
-    cases = @current_user.clinical_cases.includes(:category).order(created_at: :desc)
-    questions = Question.where(user_id: @current_user.id).order(created_at: :desc)
+    cases = Current.user.clinical_cases.includes(:category).order(created_at: :desc)
+    questions = Question.where(user_id: Current.user.id).order(created_at: :desc)
     render json: {
       contributions: cases.map { |c|
         {
@@ -189,10 +189,10 @@ class UsersController < ApplicationController
     end
 
     result = nil
-    @current_user.with_lock do
+    Current.user.with_lock do
       # Recargar dentro de la transaccion: otra peticion pudo cambiar la clave.
-      @current_user.reload
-      unless @current_user.authenticate(current_password)
+      Current.user.reload
+      unless Current.user.authenticate(current_password)
         result = { status: :forbidden, body: { error: "La contrasena actual no es correcta" } }
         next
       end
@@ -201,17 +201,17 @@ class UsersController < ApplicationController
         next
       end
 
-      @current_user.password = new_password
-      @current_user.password_confirmation = confirmation
-      if @current_user.save
+      Current.user.password = new_password
+      Current.user.password_confirmation = confirmation
+      if Current.user.save
         # Se conservan las claves anteriores y solo se agrega un JWT nuevo con
         # la version actualizada para que el cliente no quede desautenticado.
         fresh_token = JsonWebToken.encode(
-          user_id: @current_user.id, player_id: @current_user.id, ver: @current_user.token_version
+          user_id: Current.user.id, player_id: Current.user.id, ver: Current.user.token_version
         )
         result = { status: :ok, body: { message: "Contrasena actualizada", token: fresh_token } }
       else
-        result = { status: :unprocessable_entity, body: { errors: @current_user.errors.full_messages } }
+        result = { status: :unprocessable_entity, body: { errors: Current.user.errors.full_messages } }
       end
     end
     render json: result[:body], status: result[:status]
@@ -233,28 +233,28 @@ class UsersController < ApplicationController
     end
 
     result = nil
-    @current_user.with_lock do
+    Current.user.with_lock do
       # Recargar dentro de la transaccion: solo un cambio gana la carrera.
-      @current_user.reload
-      if username.casecmp?(@current_user.username.to_s)
+      Current.user.reload
+      if username.casecmp?(Current.user.username.to_s)
         # No cambio real: no consumir el cooldown.
         result = { status: :ok, body: username_response }
         next
       end
-      unless @current_user.username_changeable?
+      unless Current.user.username_changeable?
         result = {
           status: :unprocessable_entity,
           body: {
             error: "El username solo se puede cambiar cada 30 dias",
-            next_change_at: @current_user.username_changeable_at.iso8601
+            next_change_at: Current.user.username_changeable_at.iso8601
           }
         }
         next
       end
-      @current_user.username = username
-      @current_user.username_changed_at = Time.current
-      result = @current_user.save ? { status: :ok, body: username_response } :
-                                   { status: :unprocessable_entity, body: { errors: @current_user.errors.full_messages } }
+      Current.user.username = username
+      Current.user.username_changed_at = Time.current
+      result = Current.user.save ? { status: :ok, body: username_response } :
+                                   { status: :unprocessable_entity, body: { errors: Current.user.errors.full_messages } }
     end
     render json: result[:body], status: result[:status]
   rescue ActiveRecord::RecordNotUnique
@@ -321,20 +321,21 @@ class UsersController < ApplicationController
 
   def username_response
     {
-      username: @current_user.username,
-      username_changed_at: @current_user.username_changed_at&.iso8601,
-      username_changeable_at: @current_user.username_changeable_at&.iso8601
+      username: Current.user.username,
+      username_changed_at: Current.user.username_changed_at&.iso8601,
+      username_changeable_at: Current.user.username_changeable_at&.iso8601
     }
   end
 
-  # Carga @current_user solo si el token es valido; nunca corta la peticion
+  # Carga Current.user solo si el token es valido; nunca corta la peticion
   # (create es publico). Un token invalido, ausente o de jugador deja
-  # @current_user nil, asi nadie se auto-asigna rol al registrarse.
+  # Current.user nil, asi nadie se auto-asigna rol al registrarse.
   def set_current_user_if_present
+    Current.user = nil
     token = decoded_token
     user_id = token[:user_id] || token[:player_id]
     candidate = User.find_by(id: user_id) if user_id
-    @current_user = candidate if candidate&.admin? && valid_token_version?(token, candidate)
+    Current.user = candidate if candidate&.admin? && valid_token_version?(token, candidate)
   end
 
   def set_user
@@ -352,7 +353,7 @@ class UsersController < ApplicationController
 
   def user_params
     permitted = [ :username, :email, :password, :password_confirmation, :name ]
-    permitted << :role if @current_user&.admin?
+    permitted << :role if Current.user&.admin?
     attrs = params.require(:user).permit(permitted)
 
     if params.dig(:user, :preferences).present?

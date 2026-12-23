@@ -78,14 +78,7 @@ class ApplicationController < ActionController::API
     Current.user = nil
     user = User.find_by(id: user_id) if user_id
     Current.user = user if user && valid_token_version?(token, user)
-    @current_user = Current.user # Compatibilidad con controladores existentes
     render json: { error: "No autorizado" }, status: :unauthorized unless Current.user
-  end
-
-  # Alias para compatibilidad con el frontend si es necesario
-  def authenticate_player!
-    authenticate_user!
-    @current_player = @current_user
   end
 
   def authenticate_admin!
@@ -95,11 +88,6 @@ class ApplicationController < ActionController::API
     unless Current.user.admin?
       render json: { error: "Acceso restringido a administradores" }, status: :forbidden
     end
-  end
-
-  # Ahora este método es redundante pero lo mantenemos por compatibilidad
-  def authenticate_admin_or_player!
-    authenticate_user!
   end
 
   private

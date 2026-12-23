@@ -9,7 +9,7 @@ class ExamsController < ApplicationController
     @exams = Exam.all
     @exams = @exams.where(category_id: params[:category_id]) if params[:category_id].present?
     # El jugador solo ve examenes activos; el admin ve todos.
-    @exams = @exams.where(active: true) unless @current_user.admin?
+    @exams = @exams.where(active: true) unless Current.user.admin?
 
     # Paginacion opt-in: sin ?page sigue siendo un array plano (contrato del
     # front). Con ?page devuelve el objeto paginado del resto del proyecto.
@@ -28,7 +28,7 @@ class ExamsController < ApplicationController
 
   # GET /exams/1
   def show
-    return render json: { error: "Exam not found" }, status: :not_found if !@current_user.admin? && !@exam.active
+    return render json: { error: "Exam not found" }, status: :not_found if !Current.user.admin? && !@exam.active
 
     render json: @exam, include: { exam_questions: { include: :question } }
   end

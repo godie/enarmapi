@@ -67,7 +67,7 @@ class CategoriesController < ApplicationController
       return render json: { error: "current_password invalida" }, status: :bad_request
     end
 
-    return if @current_user&.authenticate(password)
+    return if Current.user&.authenticate(password)
 
     render json: { error: "current_password incorrecta" }, status: :forbidden
   end
