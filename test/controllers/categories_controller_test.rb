@@ -63,7 +63,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
       post categories_url, params: { category: { description: "Invalid category" }, current_password: "password" }, headers: @auth_headers, as: :json
     end
 
-    assert_response :unprocessable_entity # Assert status 422 Unprocessable Entity
+    assert_response :unprocessable_content # Assert status 422 Unprocessable Entity
     json_response = JSON.parse(response.body)
     assert_includes json_response["name"], "can't be blank" # Check for specific error message
   end
@@ -75,7 +75,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("Category.count") do
       post categories_url, params: { category: { name: "", description: "Empty name" }, current_password: "password" }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_includes json_response["name"], "can't be blank"
   end
@@ -118,7 +118,7 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
   test "should not update category with invalid parameters (missing name)" do
     original_name = @category_one.name
     patch category_url(@category_one), params: { category: { name: "" }, current_password: "password" }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity # Assert 422 Unprocessable Entity
+    assert_response :unprocessable_content # Assert 422 Unprocessable Entity
 
     @category_one.reload # Reload to ensure it was NOT updated
     assert_equal original_name, @category_one.name # Name should remain unchanged

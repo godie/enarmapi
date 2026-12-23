@@ -87,7 +87,7 @@ class UsersController < ApplicationController
     attrs = user_params
 
     unless valid_registration_password_input?(params.dig(:user, :password), params.dig(:user, :password_confirmation))
-      render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_entity
+      render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_content
       return
     end
 
@@ -102,7 +102,7 @@ class UsersController < ApplicationController
     if @user.save
       render json: user_json(@user, include_token: Current.user.nil?), status: :created
     else
-      render json: @user.errors, status: :unprocessable_entity
+      render json: @user.errors, status: :unprocessable_content
     end
   end
 
@@ -124,7 +124,7 @@ class UsersController < ApplicationController
       if @user.update(user_params)
         render json: user_json(@user)
       else
-        render json: @user.errors, status: :unprocessable_entity
+        render json: @user.errors, status: :unprocessable_content
       end
     else
       render json: { error: "No autorizado" }, status: :unauthorized
@@ -198,17 +198,17 @@ class UsersController < ApplicationController
     unless current_password.is_a?(String) && new_password.is_a?(String) &&
            (confirmation.nil? || confirmation.is_a?(String)) &&
            inputs.none? { |value| value.include?("\0") }
-      return render json: { error: "Datos de contrasena invalidos" }, status: :unprocessable_entity
+      return render json: { error: "Datos de contrasena invalidos" }, status: :unprocessable_content
     end
     if new_password.blank?
-      return render json: { error: "La nueva contrasena es obligatoria" }, status: :unprocessable_entity
+      return render json: { error: "La nueva contrasena es obligatoria" }, status: :unprocessable_content
     end
     unless confirmation == new_password
-      return render json: { errors: { password_confirmation: [ "no coincide" ] } }, status: :unprocessable_entity
+      return render json: { errors: { password_confirmation: [ "no coincide" ] } }, status: :unprocessable_content
     end
     # bcrypt solo usa los primeros 72 bytes; rechazar entradas mas largas.
     if new_password.bytesize > 72
-      return render json: { error: "La contrasena no puede superar los 72 bytes" }, status: :unprocessable_entity
+      return render json: { error: "La contrasena no puede superar los 72 bytes" }, status: :unprocessable_content
     end
 
     result = nil
@@ -220,7 +220,7 @@ class UsersController < ApplicationController
         next
       end
       if new_password == current_password
-        result = { status: :unprocessable_entity, body: { error: "La nueva contrasena debe ser distinta de la actual" } }
+        result = { status: :unprocessable_content, body: { error: "La nueva contrasena debe ser distinta de la actual" } }
         next
       end
 
@@ -234,7 +234,7 @@ class UsersController < ApplicationController
         )
         result = { status: :ok, body: { message: "Contrasena actualizada", token: fresh_token } }
       else
-        result = { status: :unprocessable_entity, body: { errors: Current.user.errors.full_messages } }
+        result = { status: :unprocessable_content, body: { errors: Current.user.errors.full_messages } }
       end
     end
     render json: result[:body], status: result[:status]
@@ -245,14 +245,14 @@ class UsersController < ApplicationController
   def change_username
     requested = params[:username]
     unless requested.is_a?(String)
-      return render json: { error: "Username invalido" }, status: :unprocessable_entity
+      return render json: { error: "Username invalido" }, status: :unprocessable_content
     end
     username = requested.strip
 
     unless User::USERNAME_REGEX.match?(username)
       return render json: {
         errors: { username: [ "debe tener entre 3 y 30 caracteres (letras, numeros, _ y .)" ] }
-      }, status: :unprocessable_entity
+      }, status: :unprocessable_content
     end
 
     result = nil
@@ -266,7 +266,7 @@ class UsersController < ApplicationController
       end
       unless Current.user.username_changeable?
         result = {
-          status: :unprocessable_entity,
+          status: :unprocessable_content,
           body: {
             error: "El username solo se puede cambiar cada 30 dias",
             next_change_at: Current.user.username_changeable_at.iso8601
@@ -277,11 +277,11 @@ class UsersController < ApplicationController
       Current.user.username = username
       Current.user.username_changed_at = Time.current
       result = Current.user.save ? { status: :ok, body: username_response } :
-                                   { status: :unprocessable_entity, body: { errors: Current.user.errors.full_messages } }
+                                   { status: :unprocessable_content, body: { errors: Current.user.errors.full_messages } }
     end
     render json: result[:body], status: result[:status]
   rescue ActiveRecord::RecordNotUnique
-    render json: { errors: { username: [ "ya esta en uso" ] } }, status: :unprocessable_entity
+    render json: { errors: { username: [ "ya esta en uso" ] } }, status: :unprocessable_content
   end
 
   # POST /google_login
@@ -487,7 +487,7 @@ class UsersController < ApplicationController
     if user.save
       render json: user_json(user, include_token: true), status: :created
     else
-      render json: user.errors, status: :unprocessable_entity
+      render json: user.errors, status: :unprocessable_content
     end
   rescue ActiveRecord::RecordNotUnique
     render json: { error: "Esta cuenta o perfil de proveedor ya está vinculado." }, status: :conflict
@@ -539,7 +539,7 @@ class UsersController < ApplicationController
       render json: {
         error: "No se pudo vincular la cuenta con el proveedor.",
         errors: user.errors.full_messages
-      }, status: :unprocessable_entity
+      }, status: :unprocessable_content
     end
   end
 end

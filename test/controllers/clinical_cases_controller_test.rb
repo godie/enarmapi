@@ -274,7 +274,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
 
     post "/clinical_cases/#{cc.id}/image", params: { image: "not-a-file" }, headers: admin_auth_headers(owner)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes JSON.parse(response.body)["errors"], "Image debe ser PNG o JPG"
     cc.reload
     assert cc.image.attached?, "existing valid image must remain attached"
@@ -341,7 +341,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
 
     post "/clinical_cases/#{cc.id}/image", params: { image: svg }, headers: admin_auth_headers(owner)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     cc.reload
     assert cc.image.attached?, "existing valid image must not be purged on invalid replacement"
     assert_equal original_blob_id, cc.image.blob_id
@@ -363,7 +363,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
 
     post "/clinical_cases/#{cc.id}/image", params: { image: spoofed }, headers: @auth_headers
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     cc.reload
     assert cc.image.attached?, "existing valid image must remain attached"
     assert_equal original_blob_id, cc.image.blob_id
@@ -387,7 +387,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
 
     post "/clinical_cases/#{cc.id}/image", params: { image: big }, headers: @auth_headers
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     cc.reload
     assert cc.image.attached?, "existing valid image must remain attached"
     assert_equal original_blob_id, cc.image.blob_id
@@ -400,7 +400,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     gif = fixture_file_upload("test/fixtures/files/sample.gif", "image/gif")
 
     post "/clinical_cases/#{cc.id}/image", params: { image: gif }, headers: @auth_headers
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not cc.reload.image.attached?
   end
 
@@ -409,7 +409,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     svg = fixture_file_upload("test/fixtures/files/sample.svg", "image/svg+xml")
 
     post "/clinical_cases/#{cc.id}/image", params: { image: svg }, headers: @auth_headers
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not cc.reload.image.attached?
   end
 
@@ -422,7 +422,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     big = Rack::Test::UploadedFile.new(file.path, "image/png", original_filename: "big.png")
 
     post "/clinical_cases/#{cc.id}/image", params: { image: big }, headers: @auth_headers
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not cc.reload.image.attached?
   ensure
     file&.close!
@@ -575,7 +575,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     cc = ClinicalCase.create!(name: "ToReject", category: @category, status: :pending)
 
     put clinical_case_url(cc), params: { clinical_case: { status: "rejected" } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert cc.reload.pending?, "status must not change without a reason"
   end
 
@@ -602,13 +602,13 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("ClinicalCase.count") do
       post clinical_cases_url, params: { clinical_case: @invalid_clinical_case_attrs }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "should not update clinical_case with invalid data" do
     original_name = @existing_clinical_case.name # Changed from title
     put clinical_case_url(@existing_clinical_case), params: { clinical_case: { name: "" } }, headers: @auth_headers, as: :json # Changed from title
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     @existing_clinical_case.reload
     @existing_clinical_case.reload
     assert_equal original_name, @existing_clinical_case.name # Changed from title
@@ -1008,7 +1008,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
            as: :json
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal ClinicalCase.pending_cap_error_message, JSON.parse(response.body)["error"]
   end
 
@@ -1048,7 +1048,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
            headers: player_auth_headers(player)
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Image debe ser PNG o JPG", JSON.parse(response.body)["error"]
   ensure
     file&.close!
@@ -1071,7 +1071,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
            as: :json
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Image debe ser PNG o JPG", JSON.parse(response.body)["error"]
   end
 
@@ -1164,7 +1164,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
         params: { clinical_case: { name: "UpdatedName", image: spoofed } },
         headers: @auth_headers
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Image debe ser PNG o JPG", JSON.parse(response.body)["error"]
     cc.reload
     assert_equal "SpoofedOnUpdate", cc.name

@@ -39,7 +39,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("UserExam.count") do
       post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "player does not see is_correct or description when showing an in_progress user_exam" do
@@ -91,13 +91,13 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference "UserExam.count" do
       post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     # Una sesion iniciada antes de quedar sin preguntas tampoco califica.
     user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
     patch "/user_exams/#{user_exam.id}", params: { answers: [] },
           headers: player_auth_headers(player), as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "in_progress", user_exam.reload.status
   end
 
@@ -166,7 +166,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
             as: :json
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Este examen ya ha sido completado", json_response["error"]
     assert_equal 10, user_exam.reload.score
   end
@@ -193,7 +193,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
             as: :json
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Este examen ya ha sido completado", json_response["error"]
     assert_equal "completed", user_exam.reload.status
   ensure
@@ -211,7 +211,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
             as: :json
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Formato de respuestas inválido", json_response["error"]
     assert_not_includes response.body, "NoMethodError"
     assert_not_includes response.body, "permit"
@@ -227,7 +227,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
           headers: player_auth_headers(player),
           as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Formato de respuestas inválido", json_response["error"]
     assert_not_includes response.body, "NoMethodError"
     assert_equal "in_progress", user_exam.reload.status
@@ -247,7 +247,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
           headers: player_auth_headers(player),
           as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "Respuesta duplicada para una pregunta de este examen", json_response["error"]
     assert_not_includes response.body, "Duplicate entry"
     assert_equal "in_progress", user_exam.reload.status

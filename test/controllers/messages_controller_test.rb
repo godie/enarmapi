@@ -57,7 +57,7 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
         headers: @auth_headers,
         as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "should allow message at maximum content length" do

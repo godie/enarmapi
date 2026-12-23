@@ -127,7 +127,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: mismatched_payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_includes json_response["errors"].join(" "), "does not belong to the specified question"
   end
@@ -144,7 +144,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: oversized_payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_includes json_response["errors"].join(" "), UserAnswersController::MAX_BATCH_SIZE.to_s
   end
@@ -163,7 +163,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: duplicate_payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_not_empty json_response["errors"]
   end
@@ -182,7 +182,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: partial_invalid_payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "should roll back entire batch when a subsequent question has an unconfirmed answer key" do
@@ -206,7 +206,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: mixed_payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_includes json_response["errors"].join(" "), "no tiene una clave de respuestas confirmada"
   end
@@ -234,7 +234,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_not_empty json_response["errors"]
   end
@@ -262,7 +262,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_not_empty json_response["errors"]
   end
@@ -319,7 +319,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: mixed_payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "should enforce MAX_BATCH_SIZE before processing individual entries" do
@@ -332,7 +332,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       post player_answers_url, params: payload, headers: headers_with_auth
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     json_response = JSON.parse(response.body)
     assert_includes json_response["errors"].join(" "), UserAnswersController::MAX_BATCH_SIZE.to_s
   end
@@ -358,7 +358,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
         post player_answers_url, params: payload, headers: headers_with_auth
       end
 
-      assert_response :unprocessable_entity, "Expected 422 for alternate duplicate question_id #{alt_id.inspect}"
+      assert_response :unprocessable_content, "Expected 422 for alternate duplicate question_id #{alt_id.inspect}"
     end
   end
 end

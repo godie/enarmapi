@@ -21,7 +21,7 @@ class CategoriesController < ApplicationController
      # guardar (ver clinical_cases_controller#create).
      render json: @category, status: :created, location: category_path(@category)
     else
-      render json: @category.errors, status: :unprocessable_entity
+      render json: @category.errors, status: :unprocessable_content
     end
   end
 
@@ -35,7 +35,7 @@ class CategoriesController < ApplicationController
      if @category.update(category_params)
       render json: @category, status: :ok, location: category_path(@category)
      else
-      render json: @category.errors, status: :unprocessable_entity
+      render json: @category.errors, status: :unprocessable_content
      end
   end
 

@@ -66,7 +66,7 @@ class ClinicalCasesController < ApplicationController
 
     validation_errors = validate_uploaded_image(file)
     if validation_errors.any?
-      return render json: { errors: validation_errors }, status: :unprocessable_entity
+      return render json: { errors: validation_errors }, status: :unprocessable_content
     end
 
     outcome = nil
@@ -80,7 +80,7 @@ class ClinicalCasesController < ApplicationController
       if @clinical_case.save
         outcome = :ok
       else
-        outcome = :unprocessable_entity
+        outcome = :unprocessable_content
         raise ActiveRecord::Rollback
       end
     end
@@ -91,7 +91,7 @@ class ClinicalCasesController < ApplicationController
     when :ok
       render json: { id: @clinical_case.id, image_url: image_url(@clinical_case) }
     else
-      render json: { errors: @clinical_case.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: @clinical_case.errors.full_messages }, status: :unprocessable_content
     end
   end
 
@@ -107,7 +107,7 @@ class ClinicalCasesController < ApplicationController
 
     raw = params[:question]
     unless raw.is_a?(Hash) || raw.is_a?(ActionController::Parameters)
-      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
+      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_content
     end
 
     text = raw[:text]
@@ -115,7 +115,7 @@ class ClinicalCasesController < ApplicationController
     unless text.is_a?(String) && text.strip.present? && text.strip.length <= 1000 &&
            answer_items && (2..4).cover?(answer_items.size) &&
            answer_items.all? { |value| value.is_a?(String) && value.strip.present? && value.strip.length <= 500 }
-      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_entity
+      return render json: { error: "Datos de pregunta inválidos" }, status: :unprocessable_content
     end
 
     question = @clinical_case.questions.build(
@@ -128,13 +128,13 @@ class ClinicalCasesController < ApplicationController
       render json: { id: question.id, clinical_case_id: @clinical_case.id, status: question.status },
              status: :created
     else
-      render json: { errors: question.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: question.errors.full_messages }, status: :unprocessable_content
     end
   end
 
   def create
     if (image_errors = validate_case_image_param)
-      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_content
     end
 
     @clinical_case = ClinicalCase.create_for_user!(
@@ -150,9 +150,9 @@ class ClinicalCasesController < ApplicationController
     render json: clinical_case_json(@clinical_case), status: :created,
            location: clinical_case_path(@clinical_case)
   rescue ClinicalCase::PendingCapExceeded => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    render json: { error: e.message }, status: :unprocessable_content
   rescue ActiveRecord::RecordInvalid => e
-    render json: e.record.errors, status: :unprocessable_entity
+    render json: e.record.errors, status: :unprocessable_content
   end
 
   def destroy
@@ -162,7 +162,7 @@ class ClinicalCasesController < ApplicationController
 
   def update
     if (image_errors = validate_case_image_param)
-      return render json: { error: image_errors.join(", ") }, status: :unprocessable_entity
+      return render json: { error: image_errors.join(", ") }, status: :unprocessable_content
     end
 
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
@@ -173,7 +173,7 @@ class ClinicalCasesController < ApplicationController
     if updated
       render json: clinical_case_json(@clinical_case)
     else
-      render json: @clinical_case.errors, status: :unprocessable_entity
+      render json: @clinical_case.errors, status: :unprocessable_content
     end
   end
 

@@ -18,7 +18,7 @@ class V2AdminController < ApplicationController
   def update_ai_settings
     settings = AiSettings.instance
     provider = params[:provider].to_s.strip.downcase.presence || settings.provider
-    return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity unless AiProvider::PROVIDERS.include?(provider)
+    return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content unless AiProvider::PROVIDERS.include?(provider)
 
     model = params[:model].to_s.strip.presence || settings.model.presence || AiProvider::DEFAULT_MODEL[provider]
     base_url = nil
@@ -37,12 +37,12 @@ class V2AdminController < ApplicationController
       changed << "api_key" if settings.api_key_configured?
       settings.api_key = nil
     elsif raw_key.present?
-      return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity if !params[:api_key].is_a?(String) || raw_key.length > AiSettings::MAX_API_KEY_LENGTH
+      return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content if !params[:api_key].is_a?(String) || raw_key.length > AiSettings::MAX_API_KEY_LENGTH
 
       changed << "api_key"
       settings.api_key = raw_key
     elsif !settings.api_key_configured?
-      return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
+      return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content
     end
 
     settings.provider = provider
@@ -57,10 +57,10 @@ class V2AdminController < ApplicationController
     if settings.save
       render json: ai_settings_json(settings)
     else
-      render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
+      render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content
     end
   rescue ActiveRecord::RecordNotUnique
-    render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_entity
+    render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content
   end
 
   # POST /v2/admin/ai_settings/test — una completion minima, sin ecos del proveedor.
@@ -127,7 +127,7 @@ class V2AdminController < ApplicationController
     if card.update(flashcard_params)
       render json: flashcard_json(card)
     else
-      render json: { errors: card.errors.full_messages }, status: :unprocessable_entity
+      render json: { errors: card.errors.full_messages }, status: :unprocessable_content
     end
   end
 
@@ -225,9 +225,9 @@ class V2AdminController < ApplicationController
       render json: { error: "Contribución no encontrada" }, status: :not_found
     when :invalid_key
       render json: { error: "La contribución no tiene una clave de respuesta válida" },
-             status: :unprocessable_entity
+             status: :unprocessable_content
     when :invalid
-      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_entity
+      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
     else
       render json: result
     end
@@ -262,9 +262,9 @@ class V2AdminController < ApplicationController
       render json: { error: "Contribución no encontrada" }, status: :not_found
     when :invalid_key
       render json: { error: "La contribución no tiene una clave de respuesta válida" },
-             status: :unprocessable_entity
+             status: :unprocessable_content
     when :invalid
-      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_entity
+      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
     else
       render json: result
     end

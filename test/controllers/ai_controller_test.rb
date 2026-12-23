@@ -209,7 +209,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference "UserExam.count" do
       post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     # La practica tampoco califica preguntas sin clave confirmada.
     assert_no_difference "UserAnswer.count" do
@@ -217,7 +217,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
                                                         answer_id: question.answers.first.id } ] },
            headers: player_auth_headers(player), as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "an empty exam is rejected" do
@@ -229,7 +229,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference "Exam.count" do
       post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "a single-option question is rejected" do
@@ -243,7 +243,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference "Exam.count" do
       post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "a question without key_ref is rejected" do
@@ -258,7 +258,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference "Exam.count" do
       post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "duplicate key_ref is rejected" do
@@ -273,7 +273,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference "Exam.count" do
       post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "provider failure text never reaches logs or the response" do
@@ -286,7 +286,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
 
     post "/ai/bulk_create_exam", params: { file: file, category_id: category.id }, headers: @auth_headers
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     refute_includes @response.body, marker
     refute_includes logged.join, marker
   end
@@ -304,7 +304,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
 
     post "/ai/bulk_create_exam", params: { file: file, category_id: categories(:one).id }, headers: @auth_headers
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     refute_includes @response.body, marker
     assert_includes logged.join, "PDF parse failed"
     refute_includes logged.join, marker
@@ -346,7 +346,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
       end
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes json_response["error"], "PDF"
   end
 
@@ -359,7 +359,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
         headers: @auth_headers
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes json_response["error"], "PDF"
   end
 
@@ -377,7 +377,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
       end
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes json_response["error"], "vacío"
   end
 
@@ -398,7 +398,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
       end
     end
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_includes json_response["error"], "15 MB"
   end
 

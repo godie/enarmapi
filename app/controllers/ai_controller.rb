@@ -31,14 +31,14 @@ class AiController < ApplicationController
         end
 
         if (file_error = validate_uploaded_pdf(file))
-            return render json: { error: file_error }, status: :unprocessable_entity
+            return render json: { error: file_error }, status: :unprocessable_content
         end
 
         parsed_data = GenerativeAiService.parse_pdf_to_exam(file)
         questions_data = import_questions(parsed_data)
         # La salida del modelo NUNCA fija is_correct: sin evidencia verificable
         # del documento, toda pregunta queda pendiente de revision humana.
-        return render json: { error: "No se pudo importar el examen" }, status: :unprocessable_entity unless questions_data
+        return render json: { error: "No se pudo importar el examen" }, status: :unprocessable_content unless questions_data
 
         ActiveRecord::Base.transaction do
             @exam = Exam.create!(name: parsed_data["exam_name"], category_id: category_id, active: false)
@@ -64,16 +64,16 @@ class AiController < ApplicationController
             }
         }).merge("warnings" => { "needs_review_questions" => questions_data.size }), status: :created
     rescue GenerativeAiService::InvalidFile => e
-        render json: { error: e.message }, status: :unprocessable_entity
+        render json: { error: e.message }, status: :unprocessable_content
     rescue GenerativeAiService::NotConfigured => e
         # Por si la configuracion desaparece durante la peticion (#137/#223).
         render json: { error: e.message, available: false }, status: :service_unavailable
     rescue GenerativeAiService::ParseFailed
-        render json: { error: GenerativeAiService::PARSE_ERROR_MESSAGE }, status: :unprocessable_entity
+        render json: { error: GenerativeAiService::PARSE_ERROR_MESSAGE }, status: :unprocessable_content
     rescue StandardError => e
         # Nunca e.message: puede contener fragmentos del documento.
         Rails.logger.error "bulk_create_exam failed (#{e.class})"
-        render json: { error: "No se pudo importar el examen" }, status: :unprocessable_entity
+        render json: { error: "No se pudo importar el examen" }, status: :unprocessable_content
     end
 
     private

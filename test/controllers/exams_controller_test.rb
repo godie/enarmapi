@@ -295,13 +295,13 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("Exam.count") do
       post exams_url, params: { exam: @invalid_exam_attrs }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "should not update exam with invalid data" do
     original_name = @existing_exam.name
     put exam_url(@existing_exam), params: { exam: { name: "" } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     @existing_exam.reload
     assert_equal original_name, @existing_exam.name
   end
@@ -314,7 +314,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference([ "Exam.count", "ExamQuestion.count" ]) do
       post exams_url, params: { exam: invalid_eq_attrs }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity # Or :bad_request depending on how model handles this
+    assert_response :unprocessable_content # Or :bad_request depending on how model handles this
   end
 
   # --- Nested exam_questions: agregar / quitar / reordenar ---
@@ -347,7 +347,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     @question1.update!(needs_review: true)
 
     patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not exam.reload.active
   end
 
@@ -358,7 +358,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
 
     # Aun sin respuesta correcta no se puede resolver la bandera.
     post "/exams/#{exam.id}/confirm_answer_keys", headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert question.reload.needs_review
 
     # El admin elige la opcion (puede corregir la sugerencia) y confirma.
@@ -391,7 +391,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
       exam.exam_questions.create!(question: question, position: 1)
 
       patch exam_url(exam), params: { exam: { active: cast } }, headers: @auth_headers, as: :json
-      assert_response :unprocessable_entity, "active=#{cast.inspect} no debe publicar"
+      assert_response :unprocessable_content, "active=#{cast.inspect} no debe publicar"
       assert_not exam.reload.active
     end
   end
@@ -404,7 +404,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
                                         exam_questions_attributes: [ { question_id: question.id, position: 1 } ] } },
            headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 
   test "attaching a pending question to an already active exam without sending active is rejected" do
@@ -416,7 +416,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
         { question_id: question.id, position: 1 }
       ] } }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert exam.reload.active
   end
 
@@ -444,7 +444,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
           params: { answers: [ { exam_question_id: exam_question.id, answer_id: question.answers.first.id } ] },
           headers: player_auth_headers(player), as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "in_progress", user_exam.reload.status
   end
 
@@ -504,7 +504,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
       [] ].each do |confirmations|
       post "/exams/#{exam.id}/confirm_answer_keys",
            params: { confirmations: confirmations }, headers: @auth_headers, as: :json
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
       assert question.reload.needs_review
       assert_equal 0, question.answers.where(is_correct: true).count
     end
@@ -574,7 +574,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     patch "/questions/#{question.id}",
           params: { question: { answers_attributes: [ { id: answer.id, is_correct: true } ] } },
           headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not answer.reload.is_correct
     assert question.reload.needs_review
   end
@@ -590,7 +590,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
           params: { clinical_case: { questions_attributes: [
             { id: question.id, answers_attributes: [ { id: answer.id, is_correct: true } ] }
           ] } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not answer.reload.is_correct
   end
 
@@ -601,14 +601,14 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     patch "/questions/#{question.id}",
           params: { question: { answers_attributes: [ { id: second.id, is_correct: true } ] } },
           headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not second.reload.is_correct
     assert_equal 1, question.answers.where(is_correct: true).count
 
     patch "/questions/#{question.id}",
           params: { question: { answers_attributes: [ { id: answer.id, is_correct: false } ] } },
           headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert answer.reload.is_correct
     assert exam.reload.active
   end
@@ -630,7 +630,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
       [] ].each do |confirmations|
       post "/exams/#{exam.id}/confirm_answer_keys",
            params: { confirmations: confirmations }, headers: @auth_headers, as: :json
-      assert_response :unprocessable_entity, "confirmaciones=#{confirmations.inspect}"
+      assert_response :unprocessable_content, "confirmaciones=#{confirmations.inspect}"
       assert question.reload.needs_review
       assert_equal 0, question.answers.where(is_correct: true).count
     end
@@ -668,18 +668,18 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     assert_not exam.reload.active
 
     patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not exam.reload.active
 
     assert_no_difference "UserExam.count" do
       post "/user_exams", params: { exam_id: exam.id }, headers: player_auth_headers(player), as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
 
     user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
     patch "/user_exams/#{user_exam.id}", params: { answers: [] },
           headers: player_auth_headers(player), as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "in_progress", user_exam.reload.status
   end
 
@@ -705,7 +705,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     exam.exam_questions.create!(question: question, position: 1)
 
     patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not exam.reload.active
   end
 
@@ -726,7 +726,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     [ [ valid, invalid ], [ invalid, valid ] ].each do |confirmations|
       post "/exams/#{exam.id}/confirm_answer_keys",
            params: { confirmations: confirmations }, headers: @auth_headers, as: :json
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
       assert q1.reload.needs_review, "no debe confirmarse parcialmente"
       assert q2.reload.needs_review
       assert_equal 0, Answer.where(question_id: [ q1.id, q2.id ], is_correct: true).count
@@ -768,7 +768,7 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     exam = Exam.create!(name: "Vacio a activar", category: @category, active: false)
 
     patch exam_url(exam), params: { exam: { active: true } }, headers: @auth_headers, as: :json
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_not exam.reload.active
   end
 
@@ -781,6 +781,6 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
         { question_id: @question1.id, position: 2 }
       ] } }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
   end
 end

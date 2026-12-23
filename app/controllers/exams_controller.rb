@@ -43,7 +43,7 @@ class ExamsController < ApplicationController
       render json: @exam, status: :created, location: exam_path(@exam),
              include: { exam_questions: { include: :question } }
     else
-      render json: @exam.errors, status: :unprocessable_entity
+      render json: @exam.errors, status: :unprocessable_content
     end
   end
 
@@ -70,7 +70,7 @@ class ExamsController < ApplicationController
   # La publicacion (active) sigue siendo un paso separado. Ver #164 y #232.
   def confirm_answer_keys
     choices = confirmations_by_question
-    return render json: { error: "Confirmaciones inválidas" }, status: :unprocessable_entity if choices.nil?
+    return render json: { error: "Confirmaciones inválidas" }, status: :unprocessable_content if choices.nil?
 
     invalid = []
     confirmed = 0
@@ -115,7 +115,7 @@ class ExamsController < ApplicationController
       return render json: {
         error: "Cada pregunta pendiente requiere exactamente una opción válida",
         question_ids: invalid
-      }, status: :unprocessable_entity
+      }, status: :unprocessable_content
     end
     render json: { confirmed: confirmed, active: @exam.active }
   end
@@ -125,7 +125,7 @@ class ExamsController < ApplicationController
     if @exam.update(exam_params)
       render json: @exam, include: { exam_questions: { include: :question } }
     else
-      render json: @exam.errors, status: :unprocessable_entity
+      render json: @exam.errors, status: :unprocessable_content
     end
   end
 

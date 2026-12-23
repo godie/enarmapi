@@ -32,7 +32,7 @@ class FlashcardsController < ApplicationController
     if user_flashcard.review(quality)
       render json: user_flashcard
     else
-      render json: user_flashcard.errors, status: :unprocessable_entity
+      render json: user_flashcard.errors, status: :unprocessable_content
     end
   end
 

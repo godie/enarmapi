@@ -115,7 +115,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
         assert_no_difference("User.count") do
           post endpoint, params: { user: payload }, as: :json
         end
-        assert_response :unprocessable_entity
+        assert_response :unprocessable_content
       end
     end
   end
@@ -385,7 +385,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference("User.count") do
       post users_url, params: { user: @invalid_user_attrs }, headers: @auth_headers, as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     # Optionally, check the error messages in the response body
     # response_json = JSON.parse(response.body)
     # assert_not_nil response_json["errors"]["email"]
@@ -405,7 +405,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       assert_no_difference("User.count") do
         post users_url, params: { user: payload }, as: :json
       end
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
       response_json = JSON.parse(response.body)
       assert_not response_json.key?("token"), "POST /users must not issue a JWT when password is invalid (#{payload[:email]})"
       assert_nil User.find_by(email: payload[:email])
@@ -425,7 +425,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       assert_no_difference("User.count") do
         post players_url, params: { user: payload }, as: :json
       end
-      assert_response :unprocessable_entity
+      assert_response :unprocessable_content
       response_json = JSON.parse(response.body)
       assert_not response_json.key?("token"), "POST /players must not issue a JWT when password is invalid (#{payload[:email]})"
       assert_nil User.find_by(email: payload[:email])
@@ -448,7 +448,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     user_to_update = User.create!(username: "validupdate", email: "validupdate@example.com", password: "password")
     original_email = user_to_update.email
     put user_url(user_to_update), params: { user: { email: "" } }, headers: @auth_headers, as: :json # Invalid: blank email
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     user_to_update.reload
     assert_equal original_email, user_to_update.email # Ensure email was not changed
   end
@@ -553,7 +553,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
          params: { facebook_access_token: "fb_token_fail" },
          as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     response_json = JSON.parse(response.body)
     assert response_json["error"].present?
     assert_not response_json.key?("token"), "Response must not issue a token when facebook_id persistence fails"
@@ -759,7 +759,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
          params: { google_id_token: "google_token_fail" },
          as: :json
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     response_json = JSON.parse(response.body)
     assert response_json["error"].present?
     assert_not response_json.key?("token"), "Response must not issue a token when google_id persistence fails"
@@ -912,7 +912,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
                              password: too_long, password_confirmation: too_long } },
            as: :json
     end
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_nil User.find_by(email: "bytes75@example.com")
   end
 
