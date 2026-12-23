@@ -1290,4 +1290,20 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal false, a1.reload.is_correct
     assert_equal true, a2.reload.is_correct
   end
+
+  test "admin questions_count includes all case questions while players see only published ones" do
+    cc = ClinicalCase.create!(name: "ConteoRevision", description: "Desc", category: @category, status: :published)
+    Question.create!(text: "Visible", clinical_case: cc)
+    Question.create!(text: "Pendiente", clinical_case: cc, status: :pending, needs_review: true)
+
+    get "/clinical_cases?status=published", headers: @auth_headers
+    assert_response :success
+    admin_entry = JSON.parse(response.body)["clinical_cases"].find { |item| item["id"] == cc.id }
+    assert_equal 2, admin_entry["questions_count"]
+
+    get "/clinical_cases", headers: player_auth_headers(users(:player_one))
+    assert_response :success
+    player_entry = JSON.parse(response.body)["clinical_cases"].find { |item| item["id"] == cc.id }
+    assert_equal 1, player_entry["questions_count"]
+  end
 end

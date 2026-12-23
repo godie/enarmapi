@@ -36,8 +36,10 @@ class ClinicalCasesController < ApplicationController
       query = "%#{params[:q].to_s.strip.downcase}%"
       @cases = @cases.where("LOWER(name) LIKE ?", query)
     end
-    # Conteo de preguntas en una sola consulta agregada (evita N+1 en el admin).
-    counts = Question.visible_to_players.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
+    # Conteo de preguntas en una sola consulta agregada: el admin ve todas las
+    # del caso (incluidas las pendientes de revision), el jugador solo publicadas.
+    questions_scope = Current.user.admin? ? Question.all : Question.visible_to_players
+    counts = questions_scope.where(clinical_case_id: @cases.map(&:id)).group(:clinical_case_id).count
     cases_json = @cases.map do |c|
       c.as_json(except: MODERATION_FIELDS)
        .merge("questions_count" => counts[c.id] || 0)
