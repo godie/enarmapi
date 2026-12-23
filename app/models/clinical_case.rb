@@ -56,6 +56,17 @@ class ClinicalCase < ApplicationRecord
     tags&.split(",")&.map(&:strip) || []
   end
 
+  # Condicion comun de publicacion: al menos una pregunta, ninguna pendiente
+  # de revision y exactamente una respuesta correcta por pregunta.
+  def publishable?
+    question_ids = questions.pluck(:id)
+    return false if question_ids.empty?
+    return false if Question.where(id: question_ids, needs_review: true).exists?
+
+    counts = Answer.where(question_id: question_ids, is_correct: true).group(:question_id).count
+    question_ids.all? { |id| counts[id] == 1 }
+  end
+
   private
 
   def image_must_be_valid

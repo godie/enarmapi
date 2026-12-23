@@ -235,6 +235,8 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
   test "rejects owner upload when case is published concurrently before locked save" do
     owner = users(:user_one)
     cc = ClinicalCase.create!(name: "ModeradoConcurrente", category: @category, status: :pending, user_id: owner.id)
+    question = Question.create!(text: "Q?", clinical_case: cc)
+    question.answers.create!(text: "A", is_correct: true)
     cc.image.attach(
       io: StringIO.new(File.binread(Rails.root.join("test/fixtures/files/sample.png"))),
       filename: "original.png",
@@ -1172,5 +1174,120 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal original_blob_id, cc.image.blob_id
   ensure
     file&.close!
+  end
+
+  def case_with_questions(status: :pending, needs_review: false)
+    cc = ClinicalCase.create!(name: "Revision", description: "Desc", category: @category, status: status)
+    question = Question.create!(text: "Q?", clinical_case: cc, needs_review: needs_review)
+    a1 = question.answers.create!(text: "A", is_correct: false)
+    a2 = question.answers.create!(text: "B", is_correct: false)
+    [ cc, question, a1, a2 ]
+  end
+
+  test "admin cannot publish through PUT without exactly one correct answer per question" do
+    cc, _q, a1, a2 = case_with_questions
+    a1.update!(is_correct: true)
+    a2.update!(is_correct: true)
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { name: "Otro nombre", status: "published" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "invalid_key", JSON.parse(response.body)["error_code"]
+    assert_equal "pending", cc.reload.status
+    assert_equal "Revision", cc.name
+  end
+
+  test "admin cannot publish through PUT when a question needs review" do
+    cc, = case_with_questions(needs_review: true)
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { status: "published" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "pending", cc.reload.status
+  end
+
+  test "admin can publish through PUT with nested answers setting one correct" do
+    cc, question, a1, a2 = case_with_questions
+
+    put clinical_case_url(cc),
+        params: { clinical_case: {
+          status: "published",
+          questions_attributes: [ {
+            id: question.id,
+            answers_attributes: [
+              { id: a1.id, is_correct: true },
+              { id: a2.id, is_correct: false }
+            ]
+          } ]
+        } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert_equal "published", cc.reload.status
+    assert_equal true, a1.reload.is_correct
+    assert_equal false, a2.reload.is_correct
+  end
+
+  test "admin cannot create a published case without exactly one correct answer per question" do
+    attrs = @valid_clinical_case_attrs.merge(
+      status: "published",
+      questions_attributes: [ {
+        text: "Pregunta sin clave",
+        answers_attributes: [ { text: "A", is_correct: false }, { text: "B", is_correct: false } ]
+      } ]
+    )
+
+    assert_no_difference([ "ClinicalCase.count", "Question.count", "Answer.count" ]) do
+      post clinical_cases_url, params: { clinical_case: attrs }, headers: @auth_headers, as: :json
+    end
+
+    assert_response :unprocessable_content
+    assert_equal "invalid_key", JSON.parse(response.body)["error_code"]
+  end
+
+  test "admin cannot leave a published case without a valid key by omitting status in PUT" do
+    cc, question, a1, a2 = case_with_questions(status: :published)
+    a1.update!(is_correct: true)
+
+    put clinical_case_url(cc),
+        params: { clinical_case: {
+          name: "Cambio rechazado",
+          questions_attributes: [ {
+            id: question.id,
+            answers_attributes: [ { id: a1.id, is_correct: true }, { id: a2.id, is_correct: true } ]
+          } ]
+        } },
+        headers: @auth_headers, as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "invalid_key", JSON.parse(response.body)["error_code"]
+    assert cc.reload.published?
+    assert_equal "Revision", cc.name
+    assert_equal true, a1.reload.is_correct
+    assert_equal false, a2.reload.is_correct
+  end
+
+  test "admin can update nested answers on a published case without status when key stays valid" do
+    cc, question, a1, a2 = case_with_questions(status: :published)
+    a1.update!(is_correct: true)
+
+    put clinical_case_url(cc),
+        params: { clinical_case: {
+          name: "Cambio permitido",
+          questions_attributes: [ {
+            id: question.id,
+            answers_attributes: [ { id: a1.id, is_correct: false }, { id: a2.id, is_correct: true } ]
+          } ]
+        } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert_equal "Cambio permitido", cc.reload.name
+    assert_equal false, a1.reload.is_correct
+    assert_equal true, a2.reload.is_correct
   end
 end
