@@ -15,6 +15,7 @@ class AiSettings < ApplicationRecord
   validates :base_url, length: { maximum: MAX_FIELD_LENGTH }, allow_blank: true
   validate :valid_base_url_for_save
   validate :valid_api_key_length
+  validate :require_api_key_change_on_endpoint_change
 
   def self.instance
     find_or_initialize_by(singleton: SINGLETON)
@@ -52,10 +53,34 @@ class AiSettings < ApplicationRecord
     AiProvider.validated_origin_addresses(candidate).present?
   end
 
-  def effective_base_url
+  def self.normalize_base_url(value)
+    raw = value.to_s.strip
+    return nil if raw.empty?
+
+    uri = URI.parse(raw)
+    if uri.scheme.blank? || uri.host.blank? || uri.userinfo.present? || uri.query.present? || uri.fragment.present?
+      return raw.sub(%r{/+\z}, "")
+    end
+
+    scheme = uri.scheme.downcase
+    host = uri.host.downcase
+    port = uri.port
+    default_port = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+    port_part = default_port || port.nil? ? "" : ":#{port}"
+    path = uri.path.to_s.sub(%r{/+\z}, "")
+    "#{scheme}://#{host}#{port_part}#{path}"
+  rescue URI::InvalidURIError
+    raw.sub(%r{/+\z}, "")
+  end
+
+  def self.effective_base_url_for(provider, base_url)
     return nil if provider == "google"
 
-    base_url.presence || AiProvider.default_base_url_for(provider)
+    normalize_base_url(base_url.presence || AiProvider.default_base_url_for(provider))
+  end
+
+  def effective_base_url
+    self.class.effective_base_url_for(provider, base_url)
   end
 
   # Nunca serializar ni el cifrado ni el audit trail en respuestas accidentales.
@@ -106,6 +131,17 @@ class AiSettings < ApplicationRecord
 
   def valid_api_key_length
     return if api_key.to_s.length <= MAX_API_KEY_LENGTH
+
+    errors.add(:api_key, "invalida")
+  end
+
+  def require_api_key_change_on_endpoint_change
+    return unless persisted? && attribute_in_database(:api_key).present?
+    return if will_save_change_to_attribute?(:api_key)
+
+    previous_provider = attribute_in_database(:provider)
+    previous_base_url = self.class.effective_base_url_for(previous_provider, attribute_in_database(:base_url))
+    return if previous_provider == provider && previous_base_url == effective_base_url
 
     errors.add(:api_key, "invalida")
   end

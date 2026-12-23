@@ -156,6 +156,117 @@ class V2AdminAiSettingsTest < ActionDispatch::IntegrationTest
     assert_equal "none", JSON.parse(response.body)["source"]
   end
 
+  test "changing base_url or provider without api_key or clear_api_key returns 422 and leaves settings unchanged" do
+    save_settings
+    assert_response :success
+    original = AiSettings.instance.attributes.slice("provider", "base_url", "model", "updated_by_id", "last_changed_fields")
+
+    [
+      { base_url: "https://attacker.example/api/v1" },
+      { base_url: "https://attacker.example/api/v1", api_key: "   " },
+      { provider: "google" },
+      { provider: "anthropic_compatible", base_url: "https://api.anthropic.com" }
+    ].each do |attrs|
+      put "/v2/admin/ai_settings", params: attrs, headers: @admin_headers, as: :json
+      assert_response :unprocessable_entity
+      assert_equal V2AdminController::INVALID_AI_SETTINGS_MESSAGE, JSON.parse(response.body)["error"]
+      assert_equal "ai_api_key_required_on_endpoint_change", JSON.parse(response.body)["error_code"]
+      assert_no_secret_leak response.body
+
+      current = AiSettings.instance
+      assert_equal original, current.attributes.slice("provider", "base_url", "model", "updated_by_id", "last_changed_fields")
+      assert_equal SYNTHETIC_KEY, current.api_key
+    end
+  end
+
+  test "changing base_url or provider succeeds with a new api_key or clear_api_key" do
+    save_settings
+    assert_response :success
+
+    put "/v2/admin/ai_settings",
+        params: { base_url: "https://api.other-provider.example/v1", api_key: "synthetic-rotated-key" },
+        headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "https://api.other-provider.example/v1", AiSettings.instance.base_url
+    assert_equal "synthetic-rotated-key", AiSettings.instance.api_key
+
+    put "/v2/admin/ai_settings",
+        params: { provider: "google", api_key: "synthetic-google-key" },
+        headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "google", AiSettings.instance.provider
+    assert_nil AiSettings.instance.base_url
+    assert_equal "synthetic-google-key", AiSettings.instance.api_key
+
+    put "/v2/admin/ai_settings",
+        params: { provider: "anthropic_compatible", base_url: "https://api.anthropic.com", clear_api_key: true },
+        headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "anthropic_compatible", AiSettings.instance.provider
+    assert_equal "https://api.anthropic.com", AiSettings.instance.base_url
+    assert_nil AiSettings.instance.api_key
+    assert_equal false, JSON.parse(response.body)["api_key_configured"]
+  end
+
+  test "benign base_url formatting differences preserve the stored key and no-op audit fields" do
+    save_settings
+    assert_response :success
+    before = AiSettings.instance
+    original = { updated_by_id: before.updated_by_id, updated_at: before.updated_at,
+                 last_changed_fields: before.last_changed_fields }
+
+    put "/v2/admin/ai_settings",
+        params: { provider: "openai_compatible", base_url: "HTTPS://OpenRouter.AI:443/api/v1/",
+                  model: "synthetic/free-model" },
+        headers: @admin_headers, as: :json
+    assert_response :success
+    after_noop = AiSettings.instance
+    assert_equal original, { updated_by_id: after_noop.updated_by_id, updated_at: after_noop.updated_at,
+                             last_changed_fields: after_noop.last_changed_fields }
+    assert_equal SYNTHETIC_KEY, after_noop.api_key
+
+    put "/v2/admin/ai_settings",
+        params: { base_url: "#{VALID_URL}/", model: "synthetic/formatted-model" },
+        headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "synthetic/formatted-model", AiSettings.instance.model
+    assert_equal SYNTHETIC_KEY, AiSettings.instance.api_key
+  end
+
+  test "AiSettings model rejects direct provider or base_url changes without changing or clearing api_key" do
+    save_settings
+    assert_response :success
+
+    settings = AiSettings.instance
+    assert_not settings.update(base_url: "https://attacker.example/v1")
+    assert_includes settings.errors[:api_key], "invalida"
+    assert_equal VALID_URL, AiSettings.instance.base_url
+    assert_equal SYNTHETIC_KEY, AiSettings.instance.api_key
+
+    settings = AiSettings.instance
+    assert_not settings.update(provider: "google", base_url: nil)
+    assert_includes settings.errors[:api_key], "invalida"
+    assert_equal "openai_compatible", AiSettings.instance.provider
+    assert_equal SYNTHETIC_KEY, AiSettings.instance.api_key
+
+    settings = AiSettings.instance
+    assert settings.update(model: "synthetic/direct-model")
+    assert_equal SYNTHETIC_KEY, AiSettings.instance.api_key
+
+    settings = AiSettings.instance
+    assert settings.update(base_url: "#{VALID_URL}/")
+    assert_equal SYNTHETIC_KEY, AiSettings.instance.api_key
+
+    settings = AiSettings.instance
+    assert settings.update(base_url: "https://api.other-provider.example/v1", api_key: "synthetic-direct-key")
+    assert_equal "synthetic-direct-key", AiSettings.instance.api_key
+
+    settings = AiSettings.instance
+    assert settings.update(provider: "google", base_url: nil, api_key: nil)
+    assert_equal "google", AiSettings.instance.provider
+    assert_nil AiSettings.instance.api_key
+  end
+
   test "audit trail records who, when and field names only, never values" do
     save_settings
     assert_response :success
