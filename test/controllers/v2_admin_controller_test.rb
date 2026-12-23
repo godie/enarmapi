@@ -35,6 +35,30 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal before + 1, JSON.parse(response.body)["activeUsersToday"]
   end
 
+  test "clinical cases review summary returns counts by status for admins only" do
+    get "/v2/admin/clinical_cases/review_summary", headers: @admin_headers
+    assert_response :success
+    before = JSON.parse(response.body)
+    assert_equal %w[pending published rejected], before.keys.sort
+
+    ClinicalCase.create!(name: "Pendiente", description: "d", category: categories(:one), status: :pending)
+    ClinicalCase.create!(name: "Publicado", description: "d", category: categories(:one), status: :published)
+    ClinicalCase.create!(name: "Rechazado", description: "d", category: categories(:one),
+                         status: :rejected, rejection_reason: "Motivo")
+
+    get "/v2/admin/clinical_cases/review_summary", headers: @admin_headers
+    assert_response :success
+    after = JSON.parse(response.body)
+    assert_equal before["pending"] + 1, after["pending"]
+    assert_equal before["published"] + 1, after["published"]
+    assert_equal before["rejected"] + 1, after["rejected"]
+
+    get "/v2/admin/clinical_cases/review_summary", headers: @player_headers
+    assert_response :forbidden
+    get "/v2/admin/clinical_cases/review_summary"
+    assert_response :unauthorized
+  end
+
   test "admin can update a flashcard" do
     card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
 

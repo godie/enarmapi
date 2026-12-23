@@ -12,6 +12,7 @@ Rails.application.routes.draw do
   get "v2/users/search", to: "v2_users#search"
   get "v2/users/:id/public-profile", to: "v2_users#public_profile"
   get "v2/admin/stats", to: "v2_admin#stats"
+  get "v2/admin/clinical_cases/review_summary", to: "v2_admin#clinical_cases_review_summary"
   get "v2/admin/ai_settings", to: "v2_admin#ai_settings"
   put "v2/admin/ai_settings", to: "v2_admin#update_ai_settings"
   post "v2/admin/ai_settings/test", to: "v2_admin#test_ai_settings"

@@ -9,6 +9,17 @@ class V2AdminController < ApplicationController
   INVALID_AI_SETTINGS_MESSAGE = "Configuración de IA inválida".freeze
   AI_TEST_PROMPT = 'Responde solo {"ok":true}'.freeze
 
+  # GET /v2/admin/clinical_cases/review_summary
+  def clinical_cases_review_summary
+    counts = ClinicalCase.group(:status).count
+                         .transform_keys { |key| key.is_a?(Integer) ? ClinicalCase.statuses.key(key) : key.to_s }
+    render json: {
+      pending: counts["pending"] || 0,
+      published: counts["published"] || 0,
+      rejected: counts["rejected"] || 0
+    }
+  end
+
   # GET /v2/admin/ai_settings
   def ai_settings
     render json: ai_settings_json(AiSettings.instance)
