@@ -203,6 +203,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
   test "malformed answers array elements return 422 without leaking Ruby exception details" do
     player = users(:player_one)
     user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    UserExam.any_instance.expects(:with_lock).never
 
     assert_no_difference("UserExamAnswer.count") do
       patch "/user_exams/#{user_exam.id}",
@@ -215,6 +216,36 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Formato de respuestas inválido", json_response["error"]
     assert_not_includes response.body, "NoMethodError"
     assert_not_includes response.body, "permit"
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "malformed answers payload is validated before the completed exam check" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "completed",
+                                 started_at: Time.current, completed_at: Time.current)
+    UserExam.any_instance.expects(:with_lock).never
+
+    patch "/user_exams/#{user_exam.id}",
+          params: { answers: [ "not-a-hash" ] },
+          headers: player_auth_headers(player), as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "Formato de respuestas inválido", json_response["error"]
+  end
+
+  test "malformed answers payload is validated before the unavailable exam check" do
+    player = users(:player_one)
+    empty_exam = Exam.create!(name: "Vacio", category: categories(:one), active: true)
+    user_exam = UserExam.create!(user: player, exam: empty_exam, status: "in_progress",
+                                 started_at: Time.current)
+    UserExam.any_instance.expects(:with_lock).never
+
+    patch "/user_exams/#{user_exam.id}",
+          params: { answers: [ "not-a-hash" ] },
+          headers: player_auth_headers(player), as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "Formato de respuestas inválido", json_response["error"]
     assert_equal "in_progress", user_exam.reload.status
   end
 

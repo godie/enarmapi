@@ -217,10 +217,12 @@ class V2PaymentsController < ApplicationController
 
   # Desde la API Basil (2025-03-31) el periodo vive en items.data, no en la
   # suscripcion. Se conserva el respaldo para eventos antiguos. Ver #227.
+  # Con varios items se toma el fin de periodo mas tardio, sin depender del
+  # orden en que Stripe devuelva los items.
   def period_end_from(stripe_subscription)
     items = field(stripe_subscription, :items)
     data = field(items, :data)
-    from_items = Array(data).filter_map { |item| field(item, :current_period_end) }.first
+    from_items = Array(data).filter_map { |item| field(item, :current_period_end) }.max
     from_items || field(stripe_subscription, :current_period_end)
   rescue NoMethodError, TypeError
     nil

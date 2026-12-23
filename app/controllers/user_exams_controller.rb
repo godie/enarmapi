@@ -58,6 +58,11 @@ class UserExamsController < ApplicationController
 
   # PATCH/PUT /user_exams/1
   def update
+    # Validar antes de adquirir el bloqueo de fila: un payload invalido no
+    # debe mantener bloqueada la fila del examen y se reporta primero aunque el
+    # examen ya este completado o no este disponible. Si falta :answers se
+    # conserva el orden previo de validaciones dentro del bloqueo.
+    answers = answers_params if params[:answers].present?
     already_completed = false
     blocked = false
 
@@ -76,7 +81,7 @@ class UserExamsController < ApplicationController
         raise ActiveRecord::Rollback
       end
 
-      answers_params.each do |answer_param|
+      (answers || answers_params).each do |answer_param|
         exam_question = @user_exam.exam_questions.find(answer_param[:exam_question_id])
         answer = exam_question.question.answers.find(answer_param[:answer_id])
 
