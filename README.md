@@ -2,81 +2,78 @@
 
 ## 1. Overview
 
-Enarm API is a backend application designed to support a medical quiz and training platform. It provides functionalities for managing users, medical categories, clinical cases, questions, exams, and player progress.
+Backend Rails de la plataforma de entrenamiento médico: usuarios, especialidades, casos clínicos, preguntas, exámenes y progreso.
 
-## 2. Prerequisites
+## 2. Requisitos y versiones
 
-To run this project, you will need the following software installed:
+- **Ruby 3.3.14** (`.ruby-version`; misma versión en CI y en `Dockerfile`).
+- **Rails 8.1.4.1** (`Gemfile.lock`).
+- **MySQL 8.0** o compatible (MySQL 8.0 en CI; gema `mysql2`).
+- **Bundler**; para desarrollo local basta Ruby + MySQL (no se requiere Docker Compose).
 
--   Docker
--   Docker Compose (Recommended for local development, optional if you manage services like PostgreSQL separately)
+## 3. Configuración de entorno
 
-## 3. Getting Started
+Copiar `.env.example` a `.env` y completar los valores. `.env` está en `.gitignore`: **nunca subir claves al repositorio**.
 
-### 3.1. Clone the Repository
+| Variable | Uso |
+|---|---|
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` | Conexión MySQL (`config/database.yml`; bases `enarmapi_development` y `enarmapi_test`). |
+| `APP_URL` | Origen HTTPS del frontend (Stripe Checkout, recuperación de contraseña, CORS). |
+| `API_URL` | Origen HTTPS de la API para URLs canónicas de Active Storage. |
+| `ALLOWED_HOSTS`, `CORS_ORIGINS` | Listas opcionales de hosts y orígenes permitidos. |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PREMIUM_MONTHLY` | Pagos y webhook. |
+| `SMTP_*`, `MAILER_FROM` | Correo de recuperación de contraseña. |
+| `R2_*` | Almacenamiento en Cloudflare R2 (opcional; sin estas variables se usa disco local). |
+
+La aplicación usa credenciales cifradas de Rails (`config/credentials.yml.enc`); en producción `RAILS_MASTER_KEY` se entrega por entorno, no en el repo. Referencia completa en `.env.example` y `docs/deploy.md`.
+
+## 4. Puesta en marcha local
 
 ```bash
 git clone https://github.com/godie/enarmapi.git enarmapi
 cd enarmapi
+bundle install
+bin/rails db:prepare
+bin/rails server
 ```
 
-### 3.2. Configuration
+La API queda disponible en `http://localhost:3000`; health check en `GET /up`.
 
--   **Database:** Database connection details are defined in `config/database.yml`. These settings can be overridden using environment variables (e.g., `DATABASE_HOST`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_PORT`, `DATABASE_DB`).
--   **Rails Master Key:** The application uses Rails encrypted credentials (`config/credentials.yml.enc`).
-    -   The `RAILS_MASTER_KEY` environment variable must be available to the application when it runs.
+## 5. Pruebas y linter
 
-### 3.3. Building and Running with Docker Compose (Development)
-
-1.  **Prepare services:**
-    ```bash
-    docker-compose up -d database admin
-    ```
-2.  **Wait for the database** to initialize.
-3.  **Prepare the database:**
-    ```bash
-    docker-compose run --rm app bundle exec rails db:prepare
-    ```
-4.  **Start the application:**
-    ```bash
-    docker-compose up -d app
-    ```
-5.  Access the application at `http://localhost:3000`.
-
-## 4. Running Tests
-
-Tests should be run against the test database.
+Con MySQL de test configurado (`DATABASE_*` apuntando a `enarmapi_test`):
 
 ```bash
-docker-compose run --rm app bundle exec rails test
+bin/rails db:test:prepare
+bin/rails test
+bin/rubocop
+bin/brakeman --no-pager --except EOLRuby
 ```
 
-## 5. Pre-commit (ejecutar el CI antes de cada commit)
-
-El repo incluye configuración para ejecutar los mismos pasos que el CI (Brakeman, RuboCop y tests) antes de cada commit.
-
-**Opción A – Hook nativo de Git (recomendado, sin dependencias extra):**
+El pipeline completo del CI se ejecuta con `bin/run-ci` (Brakeman, RuboCop y tests; cobertura mínima 80% con SimpleCov). Para ejecutarlo antes de cada commit:
 
 ```bash
 git config core.hooksPath .githooks
+# o con el framework Python: pip install pre-commit && pre-commit install
 ```
 
-A partir de ahí, cada `git commit` ejecutará `bin/run-ci`. Si no tienes MySQL para tests, puedes omitirlos: `SKIP_TESTS=1 git commit ...` o usar `git commit --no-verify` para saltarte el hook puntualmente.
+Sin MySQL para tests, `SKIP_TESTS=1 bin/run-ci` omite únicamente los tests.
 
-**Opción B – Framework pre-commit (Python):**
+## 6. Despliegue y migraciones (Render)
 
-```bash
-pip install pre-commit   # o: brew install pre-commit
-pre-commit install
-```
+El despliegue corre en Render con Docker + MySQL. La guía completa está en `docs/deploy.md`. Ritual para todo deploy que incluya una migración:
 
-Ejecutar manualmente el mismo pipeline (sin commit):
+1. Aplicar la migración a mano antes del deploy, con las variables de producción en la consola (sin escribirlas en el repo ni en logs): `RAILS_ENV=production bin/rails db:migrate`.
+2. **Reiniciar el servicio** justo después: el proceso anterior conserva la cache de esquema vieja y puede responder 500.
+3. Verificar `bin/rails db:migrate:status` y el endpoint afectado.
 
-```bash
-bin/run-ci
-```
+En el plan free de Render no hay Pre-Deploy Command: el entrypoint solo corre `db:prepare` si el Docker Command del servicio empieza con `./bin/rails server`. Verificar ese valor antes de cada deploy con migración.
 
-## 6. API Documentation
+## 7. Configuración de IA
+
+El proveedor de IA se configura desde el **panel de administración (Admin → IA)**, no por variables de entorno. Los endpoints `/v2/admin/ai_settings` (consulta y actualización) y `/v2/admin/ai_settings/test` permiten elegir proveedor, URL base y modelo, probar la conexión y actualizar la credencial (solo escritura). La configuración se guarda en la base de datos; si no hay configuración completa, los endpoints de IA devuelven `503` con un mensaje genérico. Las variables `AI_*` y `GOOGLE_API_KEY` quedan solo como fallback opcional (detalle en `docs/deploy.md`).
+
+## 8. API Documentation
 
 This document outlines the available API endpoints for the Enarm API application.
 
@@ -128,8 +125,8 @@ Deployment (Render): guía de migraciones y reinicios en `docs/deploy.md`.
 ### Leaderboard
 
 *   **GET /leaderboard**
-    *   **Description:** Retrieves the top 10 users ranked by achievement points.
-    *   **Authentication:** Not required.
+    *   **Description:** Retrieves the leaderboard ranked by achievement points.
+    *   **Authentication:** Required.
 
 ### Categories
 
@@ -268,6 +265,8 @@ Deployment (Render): guía de migraciones y reinicios en `docs/deploy.md`.
     *   **Authentication:** Required.
 
 ### AI Integration
+
+El proveedor activo se configura desde Admin → IA (`/v2/admin/ai_settings`); ver sección 7.
 
 *   **POST /ai/generate_question**
     *   **Description:** Generates a new medical question using AI based on a prompt. Includes explanations for answers.
