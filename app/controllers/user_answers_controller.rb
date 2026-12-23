@@ -27,8 +27,8 @@ class UserAnswersController < ApplicationController
 
     ActiveRecord::Base.transaction do
       submitted_answers.each do |answer_data|
-        user_answer = @current_user.user_answers.build(answer_data)
-        if !@current_user.admin? && user_answer.question && !user_answer.question.published_for_practice?
+        user_answer = Current.user.user_answers.build(answer_data)
+        if !Current.user.admin? && user_answer.question && !user_answer.question.published_for_practice?
           successful_saves = false
           @errors = [ "La pregunta no está disponible para práctica." ]
           @user_answers_records.clear
@@ -48,7 +48,7 @@ class UserAnswersController < ApplicationController
 
     if successful_saves
       # Alias para service si aún existe con nombre viejo
-      player_for_service = @current_user
+      player_for_service = Current.user
       unlocked_achievements = Achievements::UnlockService.new(player_for_service).call
 
       # Optimización para evitar N+1
@@ -83,7 +83,7 @@ class UserAnswersController < ApplicationController
   end
 
   def index
-    @user_answers = @current_user.user_answers
+    @user_answers = Current.user.user_answers
     render json: @user_answers
   end
 

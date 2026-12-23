@@ -6,13 +6,13 @@ class UserExamsController < ApplicationController
 
   # GET /user_exams
   def index
-    @user_exams = @current_user.user_exams.includes(:exam)
+    @user_exams = Current.user.user_exams.includes(:exam)
     render json: @user_exams, include: :exam
   end
 
   # GET /user_exams/1
   def show
-    reveal_solution = @current_user.admin? || @user_exam.status == "completed"
+    reveal_solution = Current.user.admin? || @user_exam.status == "completed"
     json = @user_exam.as_json(include: {
       exam: {
         include: {
@@ -43,11 +43,11 @@ class UserExamsController < ApplicationController
       return render json: { error: "Examen no disponible" }, status: :unprocessable_content
     end
     # Un jugador no puede arrancar un examen desactivado; el admin si (pruebas).
-    if !@exam.active && !@current_user.admin?
+    if !@exam.active && !Current.user.admin?
       return render json: { error: "Examen no disponible" }, status: :unprocessable_content
     end
 
-    @user_exam = @current_user.user_exams.build(exam: @exam, status: "in_progress", started_at: Time.current)
+    @user_exam = Current.user.user_exams.build(exam: @exam, status: "in_progress", started_at: Time.current)
 
     if @user_exam.save
       render json: @user_exam, status: :created
@@ -106,7 +106,7 @@ class UserExamsController < ApplicationController
     end
 
     # Unlock achievements
-    unlocked_achievements = Achievements::UnlockService.new(@current_user).call
+    unlocked_achievements = Achievements::UnlockService.new(Current.user).call
 
     render json: {
       user_exam: @user_exam,
@@ -125,7 +125,7 @@ class UserExamsController < ApplicationController
   private
 
   def set_user_exam
-    @user_exam = @current_user.user_exams.find(params[:id])
+    @user_exam = Current.user.user_exams.find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "Examen de usuario no encontrado" }, status: :not_found
   end
