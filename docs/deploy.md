@@ -117,6 +117,19 @@ responde un error genérico sin exponer el contenido. **La IA nunca marca
 `is_correct`**: solo propone sugerencias en los campos de revisión; la clave
 confirmada la fija el admin (#232).
 
+## Límites de tasa
+
+Los contadores de `rate_limit` usan `Rails.cache` (`:memory_store`), que es por
+proceso. Con `WEB_CONCURRENCY=2` cada proceso mantiene su propio contador, así
+que los topes configurados son aproximados: el efecto máximo puede llegar a ~2×
+el límite por identificador o por IP cuando las peticiones se reparten entre
+ambos procesos.
+
+Esto es suficiente para el piloto. Cuando aumente el tráfico o antes del
+lanzamiento público, la ruta de mejora prevista es guardar los contadores en la
+base MySQL existente mediante una tabla con actualizaciones atómicas, sin
+añadir infraestructura nueva.
+
 Este documento no lista las claves de los servicios; ver:
 
 - `.env.example` (plantilla general).
