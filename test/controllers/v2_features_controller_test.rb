@@ -5,8 +5,9 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
   fixtures :users
 
   setup do
-    @saved_env = %w[FEATURE_SPECIALISTS POSTHOG_API_KEY POSTHOG_HOST].to_h { |k| [ k, ENV[k] ] }
-    %w[FEATURE_SPECIALISTS POSTHOG_API_KEY POSTHOG_HOST].each { |k| ENV.delete(k) }
+    saved_keys = %w[FEATURE_SPECIALISTS FEATURE_STRIPE POSTHOG_API_KEY POSTHOG_HOST]
+    @saved_env = saved_keys.to_h { |k| [ k, ENV[k] ] }
+    saved_keys.each { |k| ENV.delete(k) }
     @store = ActiveSupport::Cache::MemoryStore.new
     Rails.stubs(:cache).returns(@store)
     FeatureFlags.reset!
@@ -65,6 +66,16 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
     assert_not_requested :post, %r{posthog\.synthetic\.example/batch}
   end
 
+  test "stripe flag is evaluated server-side with only the numeric user id" do
+    ENV["POSTHOG_API_KEY"] = "synthetic-project-key"
+    ENV["POSTHOG_HOST"] = "https://posthog.synthetic.example"
+    client = mock("posthog_client")
+    client.expects(:evaluate_flags).with(@user.id.to_s, flag_keys: [ FeatureFlags::STRIPE ]).once.returns(stub(get_flag: true))
+    PostHog::Client.stubs(:new).returns(client)
+
+    assert_equal true, FeatureFlags.enabled?(FeatureFlags::STRIPE, user: @user)
+  end
+
   test "PostHog client bounds remote evaluation with the SDK timeout and no retries" do
     ENV["POSTHOG_API_KEY"] = "synthetic-project-key"
     ENV["POSTHOG_HOST"] = "https://posthog.synthetic.example"
@@ -89,18 +100,38 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
   test "GET /v2/features returns false without a valid session" do
     get "/v2/features"
     assert_response :success
-    assert_equal({ "specialistsEnabled" => false }, JSON.parse(response.body))
+    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false }, JSON.parse(response.body))
   end
 
-  test "GET /v2/features reflects the flag for the authenticated user" do
+  test "GET /v2/features reflects each flag independently for the authenticated user" do
     get "/v2/features", headers: @headers
     assert_response :success
-    assert_equal false, JSON.parse(response.body)["specialistsEnabled"]
+    body = JSON.parse(response.body)
+    assert_equal false, body["specialistsEnabled"]
+    assert_equal false, body["stripeEnabled"]
 
     ENV["FEATURE_SPECIALISTS"] = "true"
     get "/v2/features", headers: @headers
     assert_response :success
-    assert_equal true, JSON.parse(response.body)["specialistsEnabled"]
+    body = JSON.parse(response.body)
+    assert_equal true, body["specialistsEnabled"]
+    assert_equal false, body["stripeEnabled"]
+
+    ENV["FEATURE_SPECIALISTS"] = "false"
+    ENV["FEATURE_STRIPE"] = "true"
+    get "/v2/features", headers: @headers
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal false, body["specialistsEnabled"]
+    assert_equal true, body["stripeEnabled"]
+  end
+
+  test "stripe flag is OFF for anonymous users and in production even with a local override" do
+    ENV["FEATURE_STRIPE"] = "true"
+    assert_equal false, FeatureFlags.enabled?(FeatureFlags::STRIPE, user: nil)
+
+    Rails.stubs(:env).returns(ActiveSupport::StringInquirer.new("production"))
+    assert_equal false, FeatureFlags.enabled?(FeatureFlags::STRIPE, user: @user)
   end
 
   test "specialist endpoints respond as missing when the flag is OFF" do
@@ -144,7 +175,7 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
     ENV["FEATURE_SPECIALISTS"] = "true"
 
     get "/v2/features"
-    assert_equal({ "specialistsEnabled" => false }, JSON.parse(response.body))
+    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false }, JSON.parse(response.body))
 
     [ "/specialists", "/specialists/1" ].each do |path|
       get path

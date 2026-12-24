@@ -6,6 +6,8 @@ require "posthog"
 # timeout o error devuelve false y nunca bloquea ni rompe un request.
 class FeatureFlags
   SPECIALISTS = "specialists".freeze
+  STRIPE = "stripe".freeze
+  SUPPORTED_FLAGS = [ SPECIALISTS, STRIPE ].freeze
   CACHE_TTL = 30.seconds
   # Sin secret_key la evaluacion es remota: el SDK acota el request a <= 0.2s
   # sin reintentos. No se usa un Timeout externo porque bajo carga puede
@@ -19,10 +21,10 @@ class FeatureFlags
   # El distinct_id es siempre el id numerico del usuario: nunca email, nombre
   # ni datos personales. Sin usuario autenticado el flag queda OFF.
   def enabled?(flag, user: nil)
-    return false unless flag == SPECIALISTS
+    return false unless SUPPORTED_FLAGS.include?(flag)
     return false unless user&.id.is_a?(Integer)
 
-    override = ENV["FEATURE_SPECIALISTS"]
+    override = ENV["FEATURE_#{flag.upcase}"]
     if !Rails.env.production? && override.present?
       return ActiveModel::Type::Boolean.new.cast(override.strip) == true
     end
