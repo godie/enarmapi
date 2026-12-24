@@ -155,6 +155,35 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Plan desconocido", json_response["error"]
   end
 
+  test "forwards couponCode to StripeService" do
+    session = mock(url: "https://checkout.stripe.com/c/pay/cs_coupon", id: "cs_coupon")
+    StripeService.expects(:create_checkout_session).with(
+      user: @user,
+      plan_id: "premium_monthly",
+      success_url: "#{FrontendUrl::DEFAULT_ORIGIN}/dashboard?payment=success",
+      cancel_url: "#{FrontendUrl::DEFAULT_ORIGIN}/checkout?payment=cancelled",
+      coupon_code: "ENARM20"
+    ).returns(session)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly", couponCode: "ENARM20" },
+      headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal "cs_coupon", json_response["session_id"]
+  end
+
+  test "returns 422 when StripeService raises InvalidCoupon" do
+    StripeService.stubs(:create_checkout_session).raises(StripeService::InvalidCoupon, "Este cupón ha expirado")
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly", couponCode: "OLD20" },
+      headers: player_auth_headers(@user)
+
+    assert_response :unprocessable_content
+    assert_equal "Este cupón ha expirado", json_response["error"]
+  end
+
   test "returns 503 when stripe is not configured" do
     StripeService.stubs(:create_checkout_session).raises(StripeService::NotConfigured)
 

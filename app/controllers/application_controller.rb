@@ -100,6 +100,14 @@ class ApplicationController < ActionController::API
     end
   end
 
+  # Gate de la funcionalidad de pagos (flag 'stripe', default OFF). Compartido
+  # por creacion de checkout y validacion de cupones; no aplica al webhook.
+  def require_stripe_enabled!
+    return if FeatureFlags.enabled?(FeatureFlags::STRIPE, user: Current.user)
+
+    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
+  end
+
   private
 
   # Tokens emitidos antes del deploy no traen 'ver': se aceptan mientras la
