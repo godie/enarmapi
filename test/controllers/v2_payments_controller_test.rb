@@ -155,6 +155,48 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Plan desconocido", json_response["error"]
   end
 
+  test "rejects couponCode while the coupons flag is OFF without calling Stripe" do
+    StripeService.expects(:create_checkout_session).never
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly", couponCode: "ENARM20" },
+      headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal false, json_response["available"]
+  end
+
+  test "checkout with couponCode creates no discount or reservation while the coupons flag is OFF" do
+    coupon = Coupon.create!(code: "DARK20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_dark20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidCoupon) do
+      StripeService.create_checkout_session(
+        user: @user, plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko", coupon_code: "DARK20"
+      )
+    end
+    user_coupon.reload
+    assert_nil user_coupon.reserved_at
+    assert_nil user_coupon.used_at
+  end
+
+  test "normal checkout works with the stripe flag ON and no couponCode" do
+    session = mock(url: "https://checkout.stripe.com/c/pay/cs_normal", id: "cs_normal")
+    StripeService.expects(:create_checkout_session).returns(session)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal "cs_normal", json_response["session_id"]
+  end
+
   test "returns 503 when stripe is not configured" do
     StripeService.stubs(:create_checkout_session).raises(StripeService::NotConfigured)
 
