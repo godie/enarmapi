@@ -10,6 +10,7 @@ class V2PaymentsController < ApplicationController
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
   skip_before_action :authenticate_user!, only: [ :webhook ]
   before_action :require_stripe_enabled!, only: [ :create_checkout_session ]
+  before_action :reject_coupons_when_disabled!, only: [ :create_checkout_session ]
 
   # GET /v2/payments/subscription
   # Suscripcion priorizada del usuario (active/trialing primero, luego mora/pausa,
@@ -89,18 +90,24 @@ class V2PaymentsController < ApplicationController
   # POST /v2/payments/create-checkout-session
   # Crea la sesion de checkout en Stripe. El frontend recibe { url } y redirige.
   def create_checkout_session
-    session = StripeService.create_checkout_session(
+    coupon_code = params[:couponCode].presence || params[:coupon_code].presence
+    session_args = {
       user: Current.user,
       plan_id: params[:planId] || params[:plan_id],
       success_url: success_url,
       cancel_url: cancel_url
-    )
+    }
+    session_args[:coupon_code] = coupon_code if coupon_code.present?
+
+    session = StripeService.create_checkout_session(**session_args)
 
     render json: { url: session.url, session_id: session.id }
   rescue StripeService::UnknownPlan
     render json: { error: "Plan desconocido" }, status: :bad_request
   rescue StripeService::InvalidRedirectUrl
     render json: { error: "URL de redirección inválida" }, status: :bad_request
+  rescue StripeService::InvalidCoupon => e
+    render json: { error: e.message }, status: :unprocessable_content
   rescue StripeService::NotConfigured
     render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
@@ -143,6 +150,15 @@ class V2PaymentsController < ApplicationController
     render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   end
 
+  # Con la bandera 'coupons' OFF no se crea descuento ni reserva: se rechaza
+  # cualquier couponCode antes de llamar a Stripe.
+  def reject_coupons_when_disabled!
+    return if params[:couponCode].blank? && params[:coupon_code].blank?
+    return if FeatureFlags.enabled?("coupons", user: Current.user)
+
+    render json: { error: "Los cupones todavía no están disponibles", available: false }, status: :service_unavailable
+  end
+
   def handle_completed(checkout_session)
     stripe_subscription_id = field(checkout_session, :subscription)
     return if stripe_subscription_id.blank?
@@ -164,6 +180,8 @@ class V2PaymentsController < ApplicationController
       end
       subscription.save!
     end
+
+    mark_user_coupon_used(metadata, user) if settled_payment?(checkout_session)
   end
 
   def handle_async_payment_succeeded(checkout_session)
@@ -182,6 +200,8 @@ class V2PaymentsController < ApplicationController
     subscription.stripe_customer_id = customer if customer.present?
     subscription.status = "active"
     subscription.save!
+
+    mark_user_coupon_used(metadata, user || subscription.user)
   end
 
   def handle_async_payment_failed(checkout_session)
@@ -206,6 +226,17 @@ class V2PaymentsController < ApplicationController
     scope.where(status: CANCELLABLE_STATUSES).first ||
       scope.where(status: ATTENTION_SUBSCRIPTION_STATUSES).first ||
       scope.first
+  end
+
+  def mark_user_coupon_used(metadata, user)
+    user_coupon_id = metadata&.[]("user_coupon_id")
+    return if user_coupon_id.blank?
+
+    scope = user ? user.user_coupons : UserCoupon
+    user_coupon = scope.find_by(id: user_coupon_id)
+    return unless user_coupon
+
+    UserCoupon.where(id: user_coupon.id, used_at: nil).update_all(used_at: Time.current)
   end
 
   def serialize_subscription(subscription)
