@@ -60,7 +60,7 @@ class V2AdminController < ApplicationController
     elsif endpoint_changed
       return render json: { error: INVALID_AI_SETTINGS_MESSAGE,
                             error_code: "ai_api_key_required_on_endpoint_change" },
-                   status: :unprocessable_entity
+                   status: :unprocessable_content
     elsif !settings.api_key_configured?
       return render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content
     end
@@ -207,40 +207,12 @@ class V2AdminController < ApplicationController
   end
 
   def moderate_question_contribution(status)
-    result = nil
-    chosen_id = params[:correct_answer_id].to_s
+    result = QuestionContributionModerator.call(
+      question_id: params[:id], status: status,
+      correct_answer_id: params[:correct_answer_id], rejection_reason: params[:rejection_reason]
+    )
 
-    Question.transaction do
-      question = Question.lock.find_by(id: params[:id], status: :pending)
-      if question.nil?
-        result = :not_found
-        next
-      end
-
-      if status == "published"
-        unless chosen_id.match?(/\A[1-9]\d*\z/) && question.answers.exists?(id: chosen_id.to_i)
-          result = :invalid_key
-          raise ActiveRecord::Rollback
-        end
-      end
-
-      attrs = { status: status }
-      attrs[:rejection_reason] = params[:rejection_reason].to_s.strip if status == "rejected"
-      if status == "published"
-        question.confirming_key = true
-        question.answers.where.not(id: chosen_id.to_i).update_all(is_correct: false)
-        question.answers.find(chosen_id.to_i).update!(is_correct: true)
-        attrs[:needs_review] = false
-      end
-
-      if question.update(attrs)
-        result = { id: question.id, status: question.status }
-      else
-        result = :invalid
-      end
-    end
-
-    case result
+    case result.outcome
     when :not_found
       render json: { error: "Contribución no encontrada" }, status: :not_found
     when :invalid_key
@@ -249,7 +221,7 @@ class V2AdminController < ApplicationController
     when :invalid
       render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
     else
-      render json: result
+      render json: { id: result.question.id, status: result.question.status }
     end
   end
 

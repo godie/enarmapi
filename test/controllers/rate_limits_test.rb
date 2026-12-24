@@ -203,6 +203,53 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
            "no debe compartir el bucket de digest vacío"
   end
 
+  test "reset enforces the per-token limit on body tokens and ignores query variations" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    other_token = PasswordResetToken.issue_for(@u2)
+
+    10.times do |i|
+      post "/users/password/reset?token=junk-#{i}",
+           params: { token: raw_token, password: "corta", password_confirmation: "corta" },
+           headers: { "REMOTE_ADDR" => "203.0.113.110" }, as: :json
+      assert_response :unprocessable_content
+    end
+
+    post "/users/password/reset?token=junk-final",
+         params: { token: raw_token, password: "corta", password_confirmation: "corta" },
+         headers: { "REMOTE_ADDR" => "203.0.113.110" }, as: :json
+    assert_response :too_many_requests
+    assert_equal "60", response.headers["Retry-After"]
+
+    post "/users/password/reset",
+         params: { token: other_token, password: "corta", password_confirmation: "corta" },
+         headers: { "REMOTE_ADDR" => "203.0.113.110" }, as: :json
+    assert_response :unprocessable_content
+
+    assert cache_keys.none? { |k| k.include?("junk-") }, "query junk no debe rotar buckets"
+    assert cache_keys.none? { |k| k.include?(raw_token) }
+  end
+
+  test "reset rejects query-only and non-string body tokens and falls back to per-IP bucket" do
+    raw_token = PasswordResetToken.issue_for(@u1)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+
+    post "/users/password/reset?token=#{CGI.escape(raw_token)}",
+         params: { password: "nueva123", password_confirmation: "nueva123" },
+         headers: { "REMOTE_ADDR" => "203.0.113.111" }, as: :json
+    assert_response :bad_request
+    assert_nil token_record.reload.used_at
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.111") }
+
+    post "/users/password/reset?token=#{CGI.escape(raw_token)}",
+         params: { token: [ raw_token ], password: "nueva123", password_confirmation: "nueva123" },
+         headers: { "REMOTE_ADDR" => "203.0.113.112" }, as: :json
+    assert_response :bad_request
+    assert_nil token_record.reload.used_at
+    assert cache_keys.any? { |k| k.include?("ip:203.0.113.112") }
+
+    assert cache_keys.none? { |k| k.include?(raw_token) }
+  end
+
   test "the change password limiter is keyed by authenticated user, not IP" do
     5.times do
       post "/users/me/password",

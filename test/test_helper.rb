@@ -44,21 +44,7 @@ module ActiveSupport
       SimpleCov.result
     end
 
-    # IMPORTANTE: DatabaseCleaner y use_transactional_tests no deben usarse juntos
-    # Si usas DatabaseCleaner, desactiva las transacciones
-    # Si usas transacciones, no necesitas DatabaseCleaner
-    # Opción 1: Usar transacciones (más rápido, recomendado para la mayoría de casos)
     self.use_transactional_tests = true
-
-    # Opción 2: Usar DatabaseCleaner (necesario solo si usas múltiples conexiones de DB o threads)
-    # self.use_transactional_tests = false
-    # DatabaseCleaner.strategy = :transaction
-    # setup do
-    #   DatabaseCleaner.start
-    # end
-    # teardown do
-    #   DatabaseCleaner.clean
-    # end
 
     # Setup all fixtures in test/fixtures/*.yml for all tests in alphabetical order.
     # Descomenta si necesitas cargar fixtures automáticamente:

@@ -64,7 +64,7 @@ class V2CouponsControllerTest < ActionDispatch::IntegrationTest
       params: { code: "FREE" },
       headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal false, json_response["valid"]
     assert_equal "already_used", json_response["reason"]
     assert_equal "Este cupón ya fue utilizado", json_response["error"]
@@ -85,7 +85,7 @@ class V2CouponsControllerTest < ActionDispatch::IntegrationTest
       params: { code: "OLD20" },
       headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal false, json_response["valid"]
     assert_equal "expired", json_response["reason"]
     assert_equal "Este cupón ha expirado", json_response["error"]
@@ -105,7 +105,7 @@ class V2CouponsControllerTest < ActionDispatch::IntegrationTest
       params: { code: "OTHER20" },
       headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "not_found", json_response["reason"]
   end
 
@@ -122,7 +122,7 @@ class V2CouponsControllerTest < ActionDispatch::IntegrationTest
       params: { code: "LOCALONLY" },
       headers: player_auth_headers(@user)
 
-    assert_response :unprocessable_entity
+    assert_response :unprocessable_content
     assert_equal "not_redeemable", json_response["reason"]
   end
 

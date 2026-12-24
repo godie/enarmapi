@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -197,6 +197,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_000001) do
     t.index ["clinical_case_id", "source_question_number"], name: "index_questions_on_clinical_case_id_and_source_question_number", unique: true
     t.index ["clinical_case_id"], name: "index_questions_on_clinical_case_id"
     t.index ["user_id"], name: "index_questions_on_user_id"
+  end
+
+  create_table "specialist_applications", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "invitation_id"
+    t.integer "status", default: 0, null: false
+    t.text "rejection_reason"
+    t.bigint "reviewed_by_id"
+    t.datetime "reviewed_at"
+    t.text "ciphertext_cedula", null: false
+    t.virtual "pending_user_id", type: :integer, as: "if((`status` = 0),`user_id`,NULL)", stored: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["invitation_id"], name: "index_specialist_applications_on_invitation_id"
+    t.index ["pending_user_id"], name: "index_specialist_applications_on_pending_user_id", unique: true
+    t.index ["status"], name: "index_specialist_applications_on_status"
+    t.index ["user_id"], name: "index_specialist_applications_on_user_id"
+  end
+
+  create_table "specialist_invitations", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "token_digest", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "used_at"
+    t.bigint "created_by_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id", "created_at"], name: "index_specialist_invitations_on_created_by_id_and_created_at"
+    t.index ["token_digest"], name: "index_specialist_invitations_on_token_digest", unique: true
   end
 
   create_table "specialist_profiles", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|

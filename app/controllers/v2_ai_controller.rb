@@ -27,7 +27,7 @@ class V2AiController < ApplicationController
     with: -> { render json: { error: "Demasiadas solicitudes de generación. Intenta de nuevo más tarde." }, status: :too_many_requests }
 
   # POST /v2/ai/generate-flashcards
-  # Genera flashcards con IA a partir de { topic, count, difficulty, save }.
+  # Genera flashcards con IA a partir de { topic, count, difficulty, save, specialty_id / specialtyId }.
   #
   # Contrato (b) de enarmapi#128: el frontend ya NO vuelve a guardar con
   # POST /v2/flashcards lo que este endpoint devuelve.
@@ -51,6 +51,12 @@ class V2AiController < ApplicationController
       return render json: { error: "La dificultad debe ser fácil, intermedio o difícil" }, status: :unprocessable_content
     end
 
+    raw_specialty_id = params[:specialty_id].presence || params[:specialtyId].presence
+    category = resolve_category(raw_specialty_id)
+    if raw_specialty_id.present? && category.nil?
+      return render json: { error: "La especialidad seleccionada no es válida" }, status: :unprocessable_content
+    end
+
     count = (params[:count].presence&.to_i || 5).clamp(1, MAX_FLASHCARDS)
 
     if persist? && pending_flashcard_cap_exceeded?(count)
@@ -60,7 +66,7 @@ class V2AiController < ApplicationController
     raw_suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
     suggestions = validate_and_bound_suggestions(raw_suggestions, count)
 
-    render json: (persist? ? save_flashcards(suggestions) : suggestions)
+    render json: (persist? ? save_flashcards(suggestions, category_id: category&.id) : suggestions)
   rescue PendingCapExceeded
     render json: { error: pending_cap_error_message }, status: :unprocessable_content
   rescue InvalidGeneratedFlashcards => e
@@ -69,7 +75,7 @@ class V2AiController < ApplicationController
   rescue GenerativeAiService::NotConfigured => e
     Rails.logger.info("generate_flashcards: servicio de IA no configurado")
     render json: { error: e.message, available: false }, status: :service_unavailable
-  rescue => e
+  rescue StandardError => e
     # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
     Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
     render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
@@ -118,15 +124,27 @@ class V2AiController < ApplicationController
     end
   end
 
+  def resolve_category(raw_specialty_id)
+    return nil if raw_specialty_id.blank?
+
+    category_id = Integer(raw_specialty_id.to_s, 10)
+    return nil unless category_id.positive?
+
+    Category.find_by(id: category_id)
+  rescue ArgumentError, TypeError
+    nil
+  end
+
   def persist?
     params[:save].to_s != "false"
   end
 
-  def save_flashcards(suggestions)
+  def save_flashcards(suggestions, category_id: nil)
     attributes_list = suggestions.map do |s|
       {
         front: s["front"],
         back: s["back"],
+        category_id: category_id,
         status: "waiting_approval"
       }
     end

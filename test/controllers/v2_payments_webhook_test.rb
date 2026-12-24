@@ -26,6 +26,18 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  test "webhook remains available when the stripe flag is OFF" do
+    ENV.delete("FEATURE_STRIPE")
+    Stripe::Webhook.stubs(:construct_event).returns(stub(type: "unhandled.event"))
+
+    post "/v2/payments/webhook",
+      params: {}.to_json,
+      headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    assert_equal true, JSON.parse(response.body)["received"]
+  end
+
   test "webhook activates the subscription on checkout.session.completed when paid" do
     checkout_session = stub(
       subscription: "sub_123",

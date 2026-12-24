@@ -8,6 +8,7 @@ class V2PaymentsController < ApplicationController
   before_action :authenticate_user!
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
   skip_before_action :authenticate_user!, only: [ :webhook ]
+  before_action :require_stripe_enabled!, only: [ :create_checkout_session ]
 
   # GET /v2/payments/subscription
   # Suscripcion activa del usuario (la crea el webhook de Stripe).
@@ -103,7 +104,7 @@ class V2PaymentsController < ApplicationController
   rescue StripeService::InvalidRedirectUrl
     render json: { error: "URL de redirección inválida" }, status: :bad_request
   rescue StripeService::InvalidCoupon => e
-    render json: { error: e.message }, status: :unprocessable_entity
+    render json: { error: e.message }, status: :unprocessable_content
   rescue StripeService::NotConfigured
     render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
@@ -139,6 +140,12 @@ class V2PaymentsController < ApplicationController
   end
 
   private
+
+  def require_stripe_enabled!
+    return if FeatureFlags.enabled?(FeatureFlags::STRIPE, user: Current.user)
+
+    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
+  end
 
   def handle_completed(checkout_session)
     stripe_subscription_id = field(checkout_session, :subscription)

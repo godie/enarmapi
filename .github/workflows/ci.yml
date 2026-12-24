@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 env:
   MYSQL_DATABASE: enarmapi_test
   MYSQL_USER: root
@@ -60,7 +63,7 @@ jobs:
 
     steps:
       - name: Install packages
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y google-chrome-stable curl libjemalloc2 libvips sqlite3 default-libmysqlclient-dev default-mysql-client pkg-config
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y curl libjemalloc2 default-libmysqlclient-dev default-mysql-client pkg-config
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -109,11 +112,3 @@ jobs:
           cp config/database.ci.yml config/database.yml
           bin/rails db:test:prepare
           bin/rails test
-
-      - name: Keep screenshots from failed system tests
-        uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: screenshots
-          path: ${{ github.workspace }}/tmp/screenshots
-          if-no-files-found: ignore

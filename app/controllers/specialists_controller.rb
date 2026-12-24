@@ -1,4 +1,5 @@
 class SpecialistsController < ApplicationController
+  before_action :require_specialists_enabled!
   before_action :authenticate_user!
 
   # Lista blanca explicita: no serializar el modelo completo; cualquier campo
@@ -28,6 +29,14 @@ class SpecialistsController < ApplicationController
   end
 
   private
+
+  def require_specialists_enabled!
+    resolve_current_user!
+    return if FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user)
+
+    render json: { error: "No se encontró el especialista solicitado.", error_code: "record_not_found" },
+           status: :not_found
+  end
 
   def visible_to_current_user?(specialist)
     return true if Current.user.admin? || specialist.id == Current.user.id

@@ -18,7 +18,7 @@ class V2CouponsController < ApplicationController
     result = CouponRedemptionService.validate(user: Current.user, code: code, plan_id: plan_id)
 
     unless result.valid?
-      status = result.reason == :unknown_plan ? :bad_request : :unprocessable_entity
+      status = result.reason == :unknown_plan ? :bad_request : :unprocessable_content
       return render json: { valid: false, error: result.error, reason: result.reason }, status: status
     end
 

@@ -1,5 +1,6 @@
 Rails.application.routes.draw do
   # V2 Endpoints
+  get "v2/features", to: "v2_features#index"
   get "v2/leaderboard/national", to: "v2_leaderboard#national"
   get "v2/coupons/me", to: "v2_coupons#me"
   post "v2/coupons/validate", to: "v2_coupons#validate"
