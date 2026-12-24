@@ -13,19 +13,13 @@ class PasswordResetsController < ApplicationController
   # reutiliza PasswordResetToken.digest (SHA256), nunca texto plano.
   rate_limit to: 10, within: 15.minutes, only: :update, name: "reset_token",
     store: RATE_LIMIT_STORE_PROXY,
-    by: -> {
-      raw = request.request_parameters["token"]
-      raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
-    },
+    by: -> { reset_token_rate_limit_key },
     with: RATE_LIMIT_RESPONSE
   rate_limit to: 60, within: 15.minutes, only: :update, name: "reset_ip",
     store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
   rate_limit to: 20, within: 15.minutes, only: :validate, name: "validate_token",
     store: RATE_LIMIT_STORE_PROXY,
-    by: -> {
-      raw = request.request_parameters["token"]
-      raw.is_a?(String) && raw.present? ? "tok:#{PasswordResetToken.digest(raw)}" : "ip:#{request.remote_ip}"
-    },
+    by: -> { reset_token_rate_limit_key },
     with: RATE_LIMIT_RESPONSE
   rate_limit to: 60, within: 15.minutes, only: :validate, name: "validate_ip",
     store: RATE_LIMIT_STORE_PROXY, by: -> { request.remote_ip }, with: RATE_LIMIT_RESPONSE
@@ -54,7 +48,14 @@ class PasswordResetsController < ApplicationController
 
   # POST /users/password/reset
   # Body: { token, password, password_confirmation }
+  # Solo acepta el token en el cuerpo del POST (nunca en la query string).
   def update
+    raw_token = body_reset_token
+    unless raw_token
+      render json: { error: "El enlace es inválido o ya expiró" }, status: :bad_request
+      return
+    end
+
     user = nil
     saved = false
 
@@ -63,7 +64,7 @@ class PasswordResetsController < ApplicationController
       # guardado de la clave y marcado del token como usado. Cualquier fallo
       # revierte TODO (incluido el consumo). Ver enarmapi#204 / #215.
       record = PasswordResetToken.usable.lock.find_by(
-        token_digest: PasswordResetToken.digest(params[:token])
+        token_digest: PasswordResetToken.digest(raw_token)
       )
       break if record.nil?
 
@@ -110,15 +111,23 @@ class PasswordResetsController < ApplicationController
   # Permite al frontend saber si el link sigue siendo valido.
   # Solo acepta el token en el cuerpo del POST (nunca en la query string).
   def validate
-    raw_token = request.request_parameters["token"]
-    if raw_token.is_a?(String) && raw_token.present?
-      token = PasswordResetToken.find_usable_for_current_email(raw_token)
-    end
+    raw_token = body_reset_token
+    token = PasswordResetToken.find_usable_for_current_email(raw_token) if raw_token
 
     render json: { valid: token.present? }
   end
 
   private
+
+  def body_reset_token
+    raw_token = request.request_parameters["token"]
+    raw_token if raw_token.is_a?(String) && raw_token.present?
+  end
+
+  def reset_token_rate_limit_key
+    token = body_reset_token
+    token ? "tok:#{PasswordResetToken.digest(token)}" : "ip:#{request.remote_ip}"
+  end
 
   # Sin SMTP configurado el envio falla. No se rompe el endpoint (el usuario
   # ya recibio un 200 generico), pero queda registrado en el log.
