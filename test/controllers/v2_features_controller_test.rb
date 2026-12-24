@@ -65,6 +65,17 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
     assert_not_requested :post, %r{posthog\.synthetic\.example/batch}
   end
 
+  test "PostHog client bounds remote evaluation with the SDK timeout and no retries" do
+    ENV["POSTHOG_API_KEY"] = "synthetic-project-key"
+    ENV["POSTHOG_HOST"] = "https://posthog.synthetic.example"
+    PostHog::Client.expects(:new).with(
+      has_entries(feature_flag_request_timeout_seconds: FeatureFlags::REQUEST_TIMEOUT,
+                  feature_flag_request_max_retries: 0)
+    ).returns(stub(evaluate_flags: stub(get_flag: true)))
+
+    assert_equal true, FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: @user)
+  end
+
   test "PostHog errors or timeouts fail closed to OFF" do
     ENV["POSTHOG_API_KEY"] = "synthetic-project-key"
     ENV["POSTHOG_HOST"] = "https://posthog.synthetic.example"
