@@ -5,7 +5,8 @@ class V2FeaturesController < ApplicationController
     user = current_user_if_any
     render json: {
       specialistsEnabled: FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: user),
-      stripeEnabled: FeatureFlags.enabled?(FeatureFlags::STRIPE, user: user)
+      stripeEnabled: FeatureFlags.enabled?(FeatureFlags::STRIPE, user: user),
+      couponsEnabled: FeatureFlags.enabled?(FeatureFlags::COUPONS, user: user)
     }
   end
 

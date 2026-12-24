@@ -44,7 +44,7 @@ class V2CouponsController < ApplicationController
   # Cupones quedan ocultos tras su propia bandera ('coupons', default OFF),
   # independiente de la bandera de pagos ('stripe').
   def require_coupons_enabled!
-    return if FeatureFlags.enabled?("coupons", user: Current.user)
+    return if FeatureFlags.enabled?(FeatureFlags::COUPONS, user: Current.user)
 
     render json: { error: "Los cupones todavía no están disponibles", available: false }, status: :service_unavailable
   end

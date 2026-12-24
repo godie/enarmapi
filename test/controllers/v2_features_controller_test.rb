@@ -5,7 +5,7 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
   fixtures :users
 
   setup do
-    saved_keys = %w[FEATURE_SPECIALISTS FEATURE_STRIPE POSTHOG_API_KEY POSTHOG_HOST]
+    saved_keys = %w[FEATURE_SPECIALISTS FEATURE_STRIPE FEATURE_COUPONS POSTHOG_API_KEY POSTHOG_HOST]
     @saved_env = saved_keys.to_h { |k| [ k, ENV[k] ] }
     saved_keys.each { |k| ENV.delete(k) }
     @store = ActiveSupport::Cache::MemoryStore.new
@@ -66,6 +66,20 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
     assert_not_requested :post, %r{posthog\.synthetic\.example/batch}
   end
 
+  test "couponsEnabled follows the coupons flag independently of stripe" do
+    ENV["FEATURE_STRIPE"] = "false"
+    ENV["FEATURE_COUPONS"] = "true"
+
+    get "/v2/features", headers: @headers
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal false, body["stripeEnabled"]
+    assert_equal true, body["couponsEnabled"]
+
+    get "/v2/features"
+    assert_equal false, JSON.parse(response.body)["couponsEnabled"]
+  end
+
   test "stripe flag is evaluated server-side with only the numeric user id" do
     ENV["POSTHOG_API_KEY"] = "synthetic-project-key"
     ENV["POSTHOG_HOST"] = "https://posthog.synthetic.example"
@@ -100,7 +114,7 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
   test "GET /v2/features returns false without a valid session" do
     get "/v2/features"
     assert_response :success
-    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false }, JSON.parse(response.body))
+    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false, "couponsEnabled" => false }, JSON.parse(response.body))
   end
 
   test "GET /v2/features reflects each flag independently for the authenticated user" do
@@ -175,7 +189,7 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
     ENV["FEATURE_SPECIALISTS"] = "true"
 
     get "/v2/features"
-    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false }, JSON.parse(response.body))
+    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false, "couponsEnabled" => false }, JSON.parse(response.body))
 
     [ "/specialists", "/specialists/1" ].each do |path|
       get path

@@ -7,7 +7,8 @@ require "posthog"
 class FeatureFlags
   SPECIALISTS = "specialists".freeze
   STRIPE = "stripe".freeze
-  SUPPORTED_FLAGS = [ SPECIALISTS, STRIPE ].freeze
+  COUPONS = "coupons".freeze
+  SUPPORTED_FLAGS = [ SPECIALISTS, STRIPE, COUPONS ].freeze
   CACHE_TTL = 30.seconds
   # Sin secret_key la evaluacion es remota: el SDK acota el request a <= 0.2s
   # sin reintentos. No se usa un Timeout externo porque bajo carga puede
