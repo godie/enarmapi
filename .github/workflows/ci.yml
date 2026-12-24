@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 env:
   MYSQL_DATABASE: enarmapi_test
   MYSQL_USER: root
