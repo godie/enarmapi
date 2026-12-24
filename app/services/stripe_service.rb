@@ -110,11 +110,6 @@ class StripeService
       Stripe::Subscription.update(stripe_subscription_id, { cancel_at_period_end: true })
     end
 
-    def plan_price(plan_id)
-      plan = PLANS[plan_id]
-      plan && { amount_cents: plan[:amount_cents], currency: plan[:currency] }
-    end
-
     # Monto en la unidad mayor (para mostrar). 0 si el plan no existe.
     def plan_amount(plan_id)
       (PLANS.dig(plan_id, :amount_cents) || 0) / 100.0

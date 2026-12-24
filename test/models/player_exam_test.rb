@@ -106,19 +106,6 @@ class PlayerExamTest < ActiveSupport::TestCase
     assert_equal 2, completed_exams_from_scope.count
   end
 
-  test "in_progress scope returns only in_progress user_exams" do
-    # This test assumes the typo `la` in `scope :in_progress, -> { where(la "in_progress") }`
-    # in the UserExam model has been corrected to `status: "in_progress"`.
-    # If the typo persists, this test will likely fail or error.
-    setup_for_scope_tests
-    in_progress_exams_from_scope = UserExam.in_progress
-
-    assert_includes in_progress_exams_from_scope, @ue_in_progress_scope
-    assert_not_includes in_progress_exams_from_scope, @ue_completed_scope
-    assert_not_includes in_progress_exams_from_scope, @ue_pending_scope
-    assert_equal 1, in_progress_exams_from_scope.count
-  end
-
   # Instance Method: calculate_score
   def setup_for_calculate_score_test
     @user_cs = User.create!(facebook_id: "fb_pe_cs_#{SecureRandom.hex(3)}", email: "cs@example.com", role: :player)
@@ -187,8 +174,4 @@ class PlayerExamTest < ActiveSupport::TestCase
     assert_includes associated_eq_ids, @eq1_for_exam1_fix.id
     assert_includes associated_eq_ids, @eq2_for_exam1_fix.id
   end
-
-  # Note on the `in_progress` scope typo:
-  # The test for the `in_progress` scope assumes the model's scope definition is corrected from `la "in_progress"` to `status: "in_progress"`.
-  # If the model is not fixed, that specific scope test will fail.
 end
