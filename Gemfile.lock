@@ -113,10 +113,6 @@ GEM
       bigdecimal
       rexml
     crass (1.0.9)
-    database_cleaner-active_record (2.2.1)
-      activerecord (>= 5.a)
-      database_cleaner-core (~> 2.0.0)
-    database_cleaner-core (2.0.1)
     date (3.7.0)
     debug (1.13.3)
       irb (~> 1.17)
@@ -384,7 +380,6 @@ DEPENDENCIES
   bcrypt (~> 3.1.22)
   bootsnap
   brakeman (~> 8.1)
-  database_cleaner-active_record
   debug
   gemini-ai
   google-id-token
