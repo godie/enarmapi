@@ -1,11 +1,12 @@
 require "test_helper"
 
 class V2AiControllerTest < ActionDispatch::IntegrationTest
-  fixtures :users
+  fixtures :users, :categories
   setup do
     @admin = users(:admin)
     @user = users(:player_one)
     @other_user = users(:player_two)
+    @category = categories(:one)
     V2AiController.rate_limit_store = ActiveSupport::Cache::MemoryStore.new
     @prev_key = ENV["GOOGLE_API_KEY"]
     ENV["GOOGLE_API_KEY"] = "synthetic-test-key"
@@ -48,6 +49,68 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal @user.id, UserFlashcard.order(:id).last.user_id
+  end
+
+  test "saves category_id when specialty_id is provided and exposes card in flashcards and due endpoints" do
+    GenerativeAiService.stubs(:generate_flashcards).returns([
+      { "front" => "Cardio Q1", "back" => "Cardio A1" },
+      { "front" => "Cardio Q2", "back" => "Cardio A2" }
+    ])
+
+    assert_difference("Flashcard.count", 2) do
+      post "/v2/ai/generate-flashcards",
+        params: { topic: "IAMCEST", count: 2, specialty_id: @category.id },
+        headers: player_auth_headers(@user)
+    end
+
+    assert_response :success
+    data = json_response
+    assert_equal 2, data.size
+    assert_equal [ @category.id, @category.id ], data.map { |card| card["category_id"] }
+    assert_equal [ "waiting_approval", "waiting_approval" ], data.map { |card| card["status"] }
+
+    created_ids = data.map { |card| card["id"] }
+
+    get "/flashcards", params: { category_id: @category.id }, headers: player_auth_headers(@user)
+    assert_response :success
+    listed_ids = json_response.map { |card| card["id"] }
+    created_ids.each { |id| assert_includes listed_ids, id }
+
+    get "/flashcards/due", headers: player_auth_headers(@user)
+    assert_response :success
+    due_flashcard_ids = json_response.map { |uf| uf["flashcard_id"] }
+    created_ids.each { |id| assert_includes due_flashcard_ids, id }
+  end
+
+  test "saves category_id when camelCase specialtyId is provided" do
+    GenerativeAiService.stubs(:generate_flashcards).returns([
+      { "front" => "CamelCase Q", "back" => "CamelCase A" }
+    ])
+
+    assert_difference("Flashcard.count", 1) do
+      post "/v2/ai/generate-flashcards",
+        params: { topic: "Arritmias", count: 1, specialtyId: @category.id },
+        headers: player_auth_headers(@user)
+    end
+
+    assert_response :success
+    assert_equal @category.id, json_response.first["category_id"]
+    assert_equal @category.id, Flashcard.order(:id).last.category_id
+  end
+
+  test "rejects invalid or nonexistent specialty_id without calling AI service" do
+    GenerativeAiService.expects(:generate_flashcards).never
+
+    [ 999_999, "abc", 0, -5 ].each do |invalid_id|
+      assert_no_difference("Flashcard.count") do
+        post "/v2/ai/generate-flashcards",
+          params: { topic: "Diabetes", count: 1, specialty_id: invalid_id },
+          headers: player_auth_headers(@user)
+      end
+
+      assert_response :unprocessable_content
+      assert json_response["error"].present?
+    end
   end
 
   test "returns suggestions without persisting when save=false" do
