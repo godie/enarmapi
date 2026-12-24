@@ -249,6 +249,56 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal false, json_response["valid"]
   end
 
+  test "reset rejects a token passed only in the query string without consuming it" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    original_password_digest = @user.password_digest
+
+    PasswordResetToken.expects(:transaction).never
+
+    post "/users/password/reset?token=#{CGI.escape(raw_token)}",
+         params: { password: "nueva123", password_confirmation: "nueva123" }, as: :json
+    assert_response :bad_request
+    assert_equal "El enlace es inválido o ya expiró", json_response["error"]
+
+    @user.reload
+    assert_equal original_password_digest, @user.password_digest
+    assert_not @user.authenticate("nueva123")
+    assert_nil token_record.reload.used_at
+  end
+
+  test "reset rejects non-string and blank body tokens even when query string has a valid token" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    original_password_digest = @user.password_digest
+
+    PasswordResetToken.expects(:transaction).never
+
+    [ "", "   ", [ raw_token ], { value: raw_token } ].each do |bad_token|
+      post "/users/password/reset?token=#{CGI.escape(raw_token)}",
+           params: { token: bad_token, password: "nueva123", password_confirmation: "nueva123" }, as: :json
+      assert_response :bad_request
+      assert_equal "El enlace es inválido o ya expiró", json_response["error"]
+    end
+
+    @user.reload
+    assert_equal original_password_digest, @user.password_digest
+    assert_not @user.authenticate("nueva123")
+    assert_nil token_record.reload.used_at
+  end
+
+  test "reset prioritizes body token over query string" do
+    raw_token = PasswordResetToken.issue_for(@user)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+
+    post "/users/password/reset?token=basura",
+         params: { token: raw_token, password: "nueva123", password_confirmation: "nueva123" }, as: :json
+    assert_response :success
+
+    assert @user.reload.authenticate("nueva123")
+    assert token_record.reload.used_at.present?
+  end
+
   test "validate reports an expired token as invalid" do
     raw_token = PasswordResetToken.issue_for(@user)
     token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
