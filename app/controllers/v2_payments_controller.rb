@@ -4,6 +4,7 @@ class V2PaymentsController < ApplicationController
   # que sigan pendientes; nunca degrada una activa/prueba/mora. Ver #256.
   PENDING_SUBSCRIPTION_STATUSES = %w[pending incomplete].freeze
   CANCELLABLE_STATUSES = %w[active trialing].freeze
+  ATTENTION_SUBSCRIPTION_STATUSES = %w[past_due unpaid paused].freeze
 
   before_action :authenticate_user!
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
@@ -12,16 +13,17 @@ class V2PaymentsController < ApplicationController
   before_action :reject_coupons_when_disabled!, only: [ :create_checkout_session ]
 
   # GET /v2/payments/subscription
-  # Suscripcion activa del usuario (la crea el webhook de Stripe).
+  # Suscripcion priorizada del usuario (active/trialing primero, luego mora/pausa,
+  # y por ultimo el registro mas reciente finalizado o incompleto).
   def subscription
-    subscription = Current.user.subscriptions.order(created_at: :desc).first
+    subscription = prioritized_subscription_for(Current.user)
 
     if subscription.nil?
       return render json: { subscription: nil, has_subscription: false }
     end
 
     render json: {
-      has_subscription: true,
+      has_subscription: CANCELLABLE_STATUSES.include?(subscription.status),
       subscription: serialize_subscription(subscription)
     }
   end
@@ -31,10 +33,7 @@ class V2PaymentsController < ApplicationController
   def cancel_subscription
     # Un historial mas reciente (incomplete/canceled) no debe tapar una
     # suscripcion activa que todavia se puede cancelar.
-    subscription = Current.user.subscriptions
-                              .where(status: CANCELLABLE_STATUSES)
-                              .where.not(stripe_subscription_id: [ nil, "" ])
-                              .order(created_at: :desc, id: :desc).first
+    subscription = manageable_subscription_for(Current.user)
 
     if subscription.nil?
       return render json: { error: "No tienes una suscripción activa para cancelar" }, status: :not_found
@@ -220,6 +219,22 @@ class V2PaymentsController < ApplicationController
     SETTLED_PAYMENT_STATUSES.include?(field(checkout_session, :payment_status))
   end
 
+  # Unica fuente de la suscripcion gestionable: GET y POST eligen la misma fila
+  # (active/trialing con vinculo de Stripe), incluso si hay filas sin ID o
+  # historial mas reciente.
+  def manageable_subscription_for(user)
+    user.subscriptions.where(status: CANCELLABLE_STATUSES)
+        .where.not(stripe_subscription_id: [ nil, "" ])
+        .order(created_at: :desc, id: :desc).first
+  end
+
+  def prioritized_subscription_for(user)
+    manageable_subscription_for(user) ||
+      user.subscriptions.where(status: ATTENTION_SUBSCRIPTION_STATUSES)
+          .order(created_at: :desc, id: :desc).first ||
+      user.subscriptions.order(created_at: :desc, id: :desc).first
+  end
+
   def mark_user_coupon_used(metadata)
     user_coupon_id = metadata&.[]("user_coupon_id")
     token = metadata&.[]("reservation_token")
@@ -243,6 +258,7 @@ class V2PaymentsController < ApplicationController
     {
       id: subscription.id,
       plan: subscription.plan,
+      plan_name: StripeService::PLANS.dig(subscription.plan, :name) || subscription.plan,
       status: subscription.status,
       cancel_at_period_end: subscription.cancel_at_period_end,
       current_period_end: subscription.current_period_end,
