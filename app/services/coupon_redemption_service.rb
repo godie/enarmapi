@@ -23,23 +23,59 @@ class CouponRedemptionService
   end
 
   # Reserva atomica por asignacion: solo una sesion viva a la vez. Condiciona
-  # la escritura a used_at nulo y a reserva ausente o expirada.
+  # la escritura a used_at nulo, sin pago asincrono pendiente y a reserva ausente
+  # o expirada.
   def self.reserve!(user_coupon:, token:, now: Time.current)
-    UserCoupon.where(id: user_coupon.id, used_at: nil)
+    UserCoupon.where(id: user_coupon.id, used_at: nil, payment_pending_at: nil)
               .where("reserved_at IS NULL OR reserved_at < ?", now - RESERVATION_TTL)
               .update_all(reserved_at: now, reservation_token: token) == 1
   end
 
-  def self.release!(user_coupon:, token:)
+  def self.record_checkout_session!(user_coupon:, token:, session_id:)
     UserCoupon.where(id: user_coupon.id, reservation_token: token, used_at: nil)
-              .update_all(reserved_at: nil, reservation_token: nil)
+              .update_all(stripe_checkout_session_id: session_id) == 1
   end
 
-  # Consume la asignacion solo si la sesion que liquido corresponde a la reserva
-  # activa; el cambio condicional hace idempotentes los reintentos del webhook.
-  def self.consume!(user_coupon_id:, token:)
-    UserCoupon.where(id: user_coupon_id, reservation_token: token, used_at: nil)
-              .update_all(used_at: Time.current, reserved_at: nil, reservation_token: nil) == 1
+  # Bloquea nuevas reservas mientras una sesion completada espera liquidacion
+  # asincrona (payment_status != paid) hasta que liquide o falle.
+  def self.mark_payment_pending!(user_coupon_id:, token: nil, session_id: nil, now: Time.current)
+    updates = { payment_pending_at: now }
+    updates[:reservation_token] = token if token.present?
+    updates[:stripe_checkout_session_id] = session_id if session_id.present?
+
+    UserCoupon.where(id: user_coupon_id, used_at: nil)
+              .update_all(updates) == 1
+  end
+
+  def self.release!(user_coupon:, token: nil, session_id: nil, clear_session_id: true)
+    scope = UserCoupon.where(id: user_coupon.id, used_at: nil)
+    if token.present? && session_id.present?
+      scope = scope.where("reservation_token = ? OR stripe_checkout_session_id = ?", token, session_id)
+    elsif token.present?
+      scope = scope.where(reservation_token: token)
+    elsif session_id.present?
+      scope = scope.where(stripe_checkout_session_id: session_id)
+    else
+      return 0
+    end
+
+    updates = { reserved_at: nil, reservation_token: nil, payment_pending_at: nil }
+    updates[:stripe_checkout_session_id] = nil if clear_session_id
+    scope.update_all(updates)
+  end
+
+  # Consume la asignacion de forma incondicional ante una liquidacion verificada
+  # de Stripe; used_at nulo mantiene idempotentes los reintentos del webhook.
+  def self.consume!(user_coupon_id:, token: nil)
+    _ = token
+    UserCoupon.where(id: user_coupon_id, used_at: nil)
+              .update_all(
+                used_at: Time.current,
+                reserved_at: nil,
+                reservation_token: nil,
+                stripe_checkout_session_id: nil,
+                payment_pending_at: nil
+              ) == 1
   end
 
   def initialize(user:, code:, plan_id: DEFAULT_PLAN_ID)
