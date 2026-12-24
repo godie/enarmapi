@@ -212,4 +212,93 @@ class StripeServiceTest < ActiveSupport::TestCase
       StripeService.cancel_subscription_at_period_end("sub_cancel_1")
     end
   end
+
+  test "applies Stripe discounts and user_coupon_id metadata without allow_promotion_codes when valid coupon_code is provided" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(
+      code: "ENARM20",
+      coupon_type: "percentage",
+      expiration_date: 1.week.from_now,
+      percent_off: 20,
+      stripe_promotion_code_id: "promo_enarm20"
+    )
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+
+    Stripe::Checkout::Session.expects(:create).with { |params, opts|
+      params[:discounts] == [ { promotion_code: "promo_enarm20" } ] &&
+        !params.key?(:allow_promotion_codes) &&
+        params[:expires_at].present? &&
+        params[:metadata]["user_coupon_id"] == user_coupon.id.to_s &&
+        params[:metadata]["coupon_code"] == "ENARM20" &&
+        params[:metadata]["reservation_token"].present? &&
+        params[:subscription_data][:metadata]["reservation_token"] == params[:metadata]["reservation_token"] &&
+        opts[:idempotency_key] == "coupon-#{user_coupon.id}-#{params[:metadata]["reservation_token"]}"
+    }.returns(stub(url: "https://checkout.stripe.com/disc", id: "cs_disc"))
+
+    session = StripeService.create_checkout_session(
+      user: @user,
+      plan_id: "premium_monthly",
+      success_url: "https://enarm.test/ok",
+      cancel_url: "https://enarm.test/ko",
+      coupon_code: "enarm20"
+    )
+
+    assert_equal "https://checkout.stripe.com/disc", session.url
+    assert_not_nil user_coupon.reload.reservation_token
+  end
+
+  test "does not create a second live checkout for a reserved coupon" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "ENARM20B", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_promotion_code_id: "promo_enarm20b")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_other")
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidCoupon) do
+      StripeService.create_checkout_session(
+        user: @user, plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+        coupon_code: "ENARM20B"
+      )
+    end
+  end
+
+  test "releases the coupon reservation when Stripe checkout creation fails" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "ENARM20C", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_promotion_code_id: "promo_enarm20c")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    Stripe::Checkout::Session.expects(:create).raises(Stripe::StripeError.new("provider error"))
+
+    assert_raises(Stripe::StripeError) do
+      StripeService.create_checkout_session(
+        user: @user, plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+        coupon_code: "ENARM20C"
+      )
+    end
+    user_coupon.reload
+    assert_nil user_coupon.reserved_at
+    assert_nil user_coupon.reservation_token
+  end
+
+  test "raises InvalidCoupon without calling Stripe when coupon_code is invalid or expired" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidCoupon) do
+      StripeService.create_checkout_session(
+        user: @user,
+        plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok",
+        cancel_url: "https://enarm.test/ko",
+        coupon_code: "NOEXISTE"
+      )
+    end
+  end
 end

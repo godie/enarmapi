@@ -163,7 +163,7 @@ class V2PaymentsController < ApplicationController
       subscription.save!
     end
 
-    mark_user_coupon_used(metadata, user) if settled_payment?(checkout_session)
+    mark_user_coupon_used(metadata) if settled_payment?(checkout_session)
   end
 
   def handle_async_payment_succeeded(checkout_session)
@@ -183,10 +183,11 @@ class V2PaymentsController < ApplicationController
     subscription.status = "active"
     subscription.save!
 
-    mark_user_coupon_used(metadata, user || subscription.user)
+    mark_user_coupon_used(metadata)
   end
 
   def handle_async_payment_failed(checkout_session)
+    release_coupon_reservation(field(checkout_session, :metadata))
     stripe_subscription_id = field(checkout_session, :subscription)
     return if stripe_subscription_id.blank?
 
@@ -203,15 +204,23 @@ class V2PaymentsController < ApplicationController
     SETTLED_PAYMENT_STATUSES.include?(field(checkout_session, :payment_status))
   end
 
-  def mark_user_coupon_used(metadata, user)
+  def mark_user_coupon_used(metadata)
     user_coupon_id = metadata&.[]("user_coupon_id")
-    return if user_coupon_id.blank?
+    token = metadata&.[]("reservation_token")
+    return if user_coupon_id.blank? || token.blank?
 
-    scope = user ? user.user_coupons : UserCoupon
-    user_coupon = scope.find_by(id: user_coupon_id)
+    CouponRedemptionService.consume!(user_coupon_id: user_coupon_id, token: token)
+  end
+
+  def release_coupon_reservation(metadata)
+    user_coupon_id = metadata&.[]("user_coupon_id")
+    token = metadata&.[]("reservation_token")
+    return if user_coupon_id.blank? || token.blank?
+
+    user_coupon = UserCoupon.find_by(id: user_coupon_id)
     return unless user_coupon
 
-    UserCoupon.where(id: user_coupon.id, used_at: nil).update_all(used_at: Time.current)
+    CouponRedemptionService.release!(user_coupon: user_coupon, token: token)
   end
 
   def serialize_subscription(subscription)
