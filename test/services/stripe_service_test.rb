@@ -251,7 +251,94 @@ class StripeServiceTest < ActiveSupport::TestCase
     )
 
     assert_equal "https://checkout.stripe.com/disc", session.url
-    assert_not_nil user_coupon.reload.reservation_token
+    user_coupon.reload
+    assert_not_nil user_coupon.reservation_token
+    assert_equal "cs_disc", user_coupon.stripe_checkout_session_id
+  end
+
+  test "expires previous open checkout session before re-reserving after TTL" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "ENARM20EX", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_promotion_code_id: "promo_enarm20ex")
+    user_coupon = @user.user_coupons.create!(
+      coupon: coupon,
+      reserved_at: 45.minutes.ago,
+      reservation_token: "tok_old",
+      stripe_checkout_session_id: "cs_old_open"
+    )
+
+    Stripe::Checkout::Session.expects(:expire).with("cs_old_open").returns(stub(id: "cs_old_open", status: "expired"))
+    Stripe::Checkout::Session.expects(:create).returns(stub(url: "https://checkout.stripe.com/new", id: "cs_new"))
+
+    session = StripeService.create_checkout_session(
+      user: @user, plan_id: "premium_monthly",
+      success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+      coupon_code: "ENARM20EX"
+    )
+
+    assert_equal "cs_new", session.id
+    user_coupon.reload
+    assert_equal "cs_new", user_coupon.stripe_checkout_session_id
+    assert_not_equal "tok_old", user_coupon.reservation_token
+  end
+
+  test "proceeds when expiring previous checkout session reports already expired" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "ENARM20AE", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_promotion_code_id: "promo_enarm20ae")
+    user_coupon = @user.user_coupons.create!(
+      coupon: coupon,
+      reserved_at: 45.minutes.ago,
+      reservation_token: "tok_old",
+      stripe_checkout_session_id: "cs_already_expired"
+    )
+
+    Stripe::Checkout::Session.expects(:expire).with("cs_already_expired").raises(
+      Stripe::InvalidRequestError.new("This Checkout Session is already expired.", nil)
+    )
+    Stripe::Checkout::Session.expects(:create).returns(stub(url: "https://checkout.stripe.com/new2", id: "cs_new2"))
+
+    session = StripeService.create_checkout_session(
+      user: @user, plan_id: "premium_monthly",
+      success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+      coupon_code: "ENARM20AE"
+    )
+
+    assert_equal "cs_new2", session.id
+    assert_equal "cs_new2", user_coupon.reload.stripe_checkout_session_id
+  end
+
+  test "aborts new checkout session when previous session is already complete" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "ENARM20CP", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_promotion_code_id: "promo_enarm20cp")
+    user_coupon = @user.user_coupons.create!(
+      coupon: coupon,
+      reserved_at: 45.minutes.ago,
+      reservation_token: "tok_old",
+      stripe_checkout_session_id: "cs_already_complete"
+    )
+
+    Stripe::Checkout::Session.expects(:expire).with("cs_already_complete").raises(
+      Stripe::InvalidRequestError.new("This Checkout Session is already complete.", nil)
+    )
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidCoupon) do
+      StripeService.create_checkout_session(
+        user: @user, plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+        coupon_code: "ENARM20CP"
+      )
+    end
+
+    user_coupon.reload
+    assert_not_nil user_coupon.payment_pending_at
+    assert_equal "tok_old", user_coupon.reservation_token
+    assert_equal "cs_already_complete", user_coupon.stripe_checkout_session_id
   end
 
   test "does not create a second live checkout for a reserved coupon" do
@@ -337,14 +424,34 @@ class CouponRedemptionServiceTest < ActiveSupport::TestCase
     assert_equal "tok_new", @user_coupon.reload.reservation_token
   end
 
-  test "consume! requires the active reservation and is idempotent" do
-    assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_1")
-    assert_not CouponRedemptionService.consume!(user_coupon_id: @user_coupon.id, token: "tok_wrong")
-    assert_nil @user_coupon.reload.used_at
+  test "reserve! refuses new reservations past TTL when payment_pending_at is set" do
+    t0 = Time.current
+    assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_1", now: t0)
+    assert CouponRedemptionService.mark_payment_pending!(
+      user_coupon_id: @user_coupon.id, token: "tok_1", session_id: "cs_1", now: t0
+    )
 
-    assert CouponRedemptionService.consume!(user_coupon_id: @user_coupon.id, token: "tok_1")
-    first_used_at = @user_coupon.reload.used_at
+    assert_not CouponRedemptionService.reserve!(
+      user_coupon: @user_coupon.reload, token: "tok_2", now: t0 + 2.hours
+    )
+    assert_equal "tok_1", @user_coupon.reload.reservation_token
+  end
+
+  test "consume! marks used_at unconditionally and is idempotent" do
+    assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_1")
+    assert CouponRedemptionService.mark_payment_pending!(
+      user_coupon_id: @user_coupon.id, token: "tok_1", session_id: "cs_1"
+    )
+
+    assert CouponRedemptionService.consume!(user_coupon_id: @user_coupon.id, token: "tok_other")
+    @user_coupon.reload
+    first_used_at = @user_coupon.used_at
     assert_not_nil first_used_at
+    assert_nil @user_coupon.reserved_at
+    assert_nil @user_coupon.reservation_token
+    assert_nil @user_coupon.stripe_checkout_session_id
+    assert_nil @user_coupon.payment_pending_at
+
     assert_not CouponRedemptionService.consume!(user_coupon_id: @user_coupon.id, token: "tok_1")
     assert_equal first_used_at, @user_coupon.reload.used_at
   end

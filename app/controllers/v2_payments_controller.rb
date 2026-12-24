@@ -126,6 +126,8 @@ class V2PaymentsController < ApplicationController
       handle_async_payment_succeeded(event.data.object)
     when "checkout.session.async_payment_failed"
       handle_async_payment_failed(event.data.object)
+    when "checkout.session.expired"
+      handle_checkout_expired(event.data.object)
     when "customer.subscription.updated", "customer.subscription.deleted"
       handle_subscription_update(event.data.object)
     end
@@ -164,21 +166,25 @@ class V2PaymentsController < ApplicationController
     user = User.find_by(id: metadata&.[]("user_id"))
     return unless user
 
-    Subscription.find_or_initialize_by(stripe_subscription_id: stripe_subscription_id).tap do |subscription|
-      subscription.user = user
-      subscription.plan = metadata["plan"]
-      subscription.stripe_customer_id = field(checkout_session, :customer)
-      subscription.status = if settled_payment?(checkout_session)
+    subscription = Subscription.find_or_initialize_by(stripe_subscription_id: stripe_subscription_id).tap do |sub|
+      sub.user = user
+      sub.plan = metadata["plan"]
+      sub.stripe_customer_id = field(checkout_session, :customer)
+      sub.status = if settled_payment?(checkout_session)
         "active"
-      elsif subscription.persisted? && subscription.status == "active"
-        subscription.status
+      elsif sub.persisted? && sub.status == "active"
+        sub.status
       else
         "incomplete"
       end
-      subscription.save!
+      sub.save!
     end
 
-    mark_user_coupon_used(metadata) if settled_payment?(checkout_session)
+    if settled_payment?(checkout_session)
+      mark_user_coupon_used(metadata)
+    elsif subscription.status != "active"
+      mark_user_coupon_payment_pending(checkout_session, metadata)
+    end
   end
 
   def handle_async_payment_succeeded(checkout_session)
@@ -202,7 +208,7 @@ class V2PaymentsController < ApplicationController
   end
 
   def handle_async_payment_failed(checkout_session)
-    release_coupon_reservation(field(checkout_session, :metadata))
+    release_coupon_reservation(field(checkout_session, :metadata), session_id: field(checkout_session, :id))
     stripe_subscription_id = field(checkout_session, :subscription)
     return if stripe_subscription_id.blank?
 
@@ -213,6 +219,10 @@ class V2PaymentsController < ApplicationController
       subscription.status = "incomplete_expired"
       subscription.save!
     end
+  end
+
+  def handle_checkout_expired(checkout_session)
+    release_coupon_reservation(field(checkout_session, :metadata), session_id: field(checkout_session, :id))
   end
 
   def settled_payment?(checkout_session)
@@ -237,21 +247,31 @@ class V2PaymentsController < ApplicationController
 
   def mark_user_coupon_used(metadata)
     user_coupon_id = metadata&.[]("user_coupon_id")
-    token = metadata&.[]("reservation_token")
-    return if user_coupon_id.blank? || token.blank?
+    return if user_coupon_id.blank?
 
-    CouponRedemptionService.consume!(user_coupon_id: user_coupon_id, token: token)
+    CouponRedemptionService.consume!(user_coupon_id: user_coupon_id, token: metadata&.[]("reservation_token"))
   end
 
-  def release_coupon_reservation(metadata)
+  def mark_user_coupon_payment_pending(checkout_session, metadata)
+    user_coupon_id = metadata&.[]("user_coupon_id")
+    return if user_coupon_id.blank?
+
+    CouponRedemptionService.mark_payment_pending!(
+      user_coupon_id: user_coupon_id,
+      token: metadata&.[]("reservation_token"),
+      session_id: field(checkout_session, :id)
+    )
+  end
+
+  def release_coupon_reservation(metadata, session_id: nil)
     user_coupon_id = metadata&.[]("user_coupon_id")
     token = metadata&.[]("reservation_token")
-    return if user_coupon_id.blank? || token.blank?
+    return if user_coupon_id.blank? || (token.blank? && session_id.blank?)
 
     user_coupon = UserCoupon.find_by(id: user_coupon_id)
     return unless user_coupon
 
-    CouponRedemptionService.release!(user_coupon: user_coupon, token: token)
+    CouponRedemptionService.release!(user_coupon: user_coupon, token: token, session_id: session_id)
   end
 
   def serialize_subscription(subscription)

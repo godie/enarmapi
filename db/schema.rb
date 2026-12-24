@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_000002) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -294,6 +294,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
     t.datetime "updated_at", null: false
     t.datetime "reserved_at"
     t.string "reservation_token"
+    t.string "stripe_checkout_session_id"
+    t.datetime "payment_pending_at"
     t.index ["coupon_id"], name: "index_user_coupons_on_coupon_id"
     t.index ["user_id", "coupon_id"], name: "index_user_coupons_on_user_and_coupon_unique", unique: true
     t.index ["user_id"], name: "index_user_coupons_on_user_id"
