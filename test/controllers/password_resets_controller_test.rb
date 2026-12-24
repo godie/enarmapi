@@ -190,7 +190,8 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
 
   test "validate reports a consumed token as invalid" do
     raw_token = PasswordResetToken.issue_for(@user)
-    PasswordResetToken.consume(raw_token)
+    token_record = PasswordResetToken.find_by!(token_digest: PasswordResetToken.digest(raw_token))
+    token_record.update!(used_at: Time.current)
 
     post "/users/password/reset/validate", params: { token: raw_token }, as: :json
     assert_response :success
