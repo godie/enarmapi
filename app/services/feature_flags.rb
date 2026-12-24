@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "timeout"
 require "posthog"
 
 # Evaluacion server-side de flags con PostHog. Fail-safe OFF: sin credenciales,
@@ -8,8 +7,9 @@ require "posthog"
 class FeatureFlags
   SPECIALISTS = "specialists".freeze
   CACHE_TTL = 30.seconds
-  # Sin secret_key la evaluacion es remota: en cache miss el request queda
-  # acotado a <= 0.2s (timeout del SDK + Timeout del wrapper, sin reintentos).
+  # Sin secret_key la evaluacion es remota: el SDK acota el request a <= 0.2s
+  # sin reintentos. No se usa un Timeout externo porque bajo carga puede
+  # dispararse durante la inicializacion del cliente antes del request HTTP.
   REQUEST_TIMEOUT = 0.2
 
   def self.enabled?(flag, user: nil)
@@ -62,9 +62,7 @@ class FeatureFlags
   end
 
   def evaluate(flag, distinct_id)
-    Timeout.timeout(REQUEST_TIMEOUT) do
-      self.class.client.evaluate_flags(distinct_id, flag_keys: [ flag ]).get_flag(flag) == true
-    end
+    self.class.client.evaluate_flags(distinct_id, flag_keys: [ flag ]).get_flag(flag) == true
   rescue StandardError => e
     Rails.logger.warn("FeatureFlags evaluation failed (#{e.class})")
     false
