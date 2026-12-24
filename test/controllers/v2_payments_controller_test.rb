@@ -4,7 +4,24 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
   fixtures :users
 
   setup do
+    @previous_stripe_flag = ENV["FEATURE_STRIPE"]
+    ENV["FEATURE_STRIPE"] = "true"
     @user = users(:player_one)
+  end
+
+  teardown do
+    ENV["FEATURE_STRIPE"] = @previous_stripe_flag
+  end
+
+  test "rejects checkout session creation when the stripe flag is OFF" do
+    ENV.delete("FEATURE_STRIPE")
+    StripeService.expects(:create_checkout_session).never
+
+    post "/v2/payments/create-checkout-session", params: { planId: "premium_monthly" },
+         headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal false, json_response["available"]
   end
 
   test "creates a checkout session and returns the url" do
@@ -110,6 +127,7 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     original_app_url = ENV["APP_URL"]
     ENV["APP_URL"] = "http://localhost:5173"
     Rails.stubs(:env).returns(ActiveSupport::StringInquirer.new("production"))
+    FeatureFlags.stubs(:enabled?).with(FeatureFlags::STRIPE, user: anything).returns(true)
     StripeService.expects(:create_checkout_session).never
 
     post "/v2/payments/create-checkout-session",
