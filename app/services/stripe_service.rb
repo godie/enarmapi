@@ -52,7 +52,7 @@ class StripeService
       validated_cancel_url = validate_redirect_url!(cancel_url)
 
       coupon_result = if coupon_code.present?
-        raise InvalidCoupon, "Los cupones todavía no están disponibles" unless FeatureFlags.enabled?("coupons", user: user)
+        raise InvalidCoupon, "Los cupones todavía no están disponibles" unless FeatureFlags.enabled?(FeatureFlags::COUPONS, user: user)
 
         result = CouponRedemptionService.validate(user: user, code: coupon_code, plan_id: plan_id)
         raise InvalidCoupon, result.error unless result.valid?
@@ -76,9 +76,31 @@ class StripeService
 
       # No se habilita la entrada libre de codigos promocionales: solo
       # descuentos vinculados a una asignacion local verificada.
-      params[:discounts] = [ coupon_result.stripe_discount ] if coupon_result
+      reservation_token = nil
+      if coupon_result
+        reservation_token = SecureRandom.hex(16)
+        unless CouponRedemptionService.reserve!(user_coupon: coupon_result.user_coupon, token: reservation_token)
+          raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+        end
 
-      Stripe::Checkout::Session.create(params)
+        expires_at = (Time.current + CouponRedemptionService::RESERVATION_TTL).to_i
+        metadata["reservation_token"] = reservation_token
+        params[:subscription_data][:metadata] = metadata
+        params[:discounts] = [ coupon_result.stripe_discount ]
+        params[:expires_at] = expires_at
+      end
+
+      begin
+        if reservation_token
+          idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
+          Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+        else
+          Stripe::Checkout::Session.create(params)
+        end
+      rescue StandardError
+        CouponRedemptionService.release!(user_coupon: coupon_result.user_coupon, token: reservation_token) if coupon_result
+        raise
+      end
     end
 
     def cancel_subscription_at_period_end(stripe_subscription_id)

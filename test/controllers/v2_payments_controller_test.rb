@@ -5,12 +5,15 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
 
   setup do
     @previous_stripe_flag = ENV["FEATURE_STRIPE"]
+    @previous_coupons_flag = ENV["FEATURE_COUPONS"]
     ENV["FEATURE_STRIPE"] = "true"
+    ENV["FEATURE_COUPONS"] = "true"
     @user = users(:player_one)
   end
 
   teardown do
     ENV["FEATURE_STRIPE"] = @previous_stripe_flag
+    ENV["FEATURE_COUPONS"] = @previous_coupons_flag
   end
 
   test "rejects checkout session creation when the stripe flag is OFF" do
@@ -156,6 +159,7 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "rejects couponCode while the coupons flag is OFF without calling Stripe" do
+    ENV.delete("FEATURE_COUPONS")
     StripeService.expects(:create_checkout_session).never
 
     post "/v2/payments/create-checkout-session",
@@ -166,7 +170,37 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal false, json_response["available"]
   end
 
+  test "forwards couponCode to StripeService when both flags are ON" do
+    session = mock(url: "https://checkout.stripe.com/c/pay/cs_coupon", id: "cs_coupon")
+    StripeService.expects(:create_checkout_session).with(
+      user: @user,
+      plan_id: "premium_monthly",
+      success_url: "#{FrontendUrl::DEFAULT_ORIGIN}/dashboard?payment=success",
+      cancel_url: "#{FrontendUrl::DEFAULT_ORIGIN}/checkout?payment=cancelled",
+      coupon_code: "ENARM20"
+    ).returns(session)
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly", couponCode: "ENARM20" },
+      headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal "cs_coupon", json_response["session_id"]
+  end
+
+  test "returns 422 when StripeService raises InvalidCoupon" do
+    StripeService.stubs(:create_checkout_session).raises(StripeService::InvalidCoupon, "Este cupón ha expirado")
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly", couponCode: "OLD20" },
+      headers: player_auth_headers(@user)
+
+    assert_response :unprocessable_content
+    assert_equal "Este cupón ha expirado", json_response["error"]
+  end
+
   test "checkout with couponCode creates no discount or reservation while the coupons flag is OFF" do
+    ENV.delete("FEATURE_COUPONS")
     coupon = Coupon.create!(code: "DARK20", coupon_type: "percentage", expiration_date: 1.week.from_now,
                             percent_off: 20, stripe_coupon_id: "coupon_dark20")
     user_coupon = @user.user_coupons.create!(coupon: coupon)
