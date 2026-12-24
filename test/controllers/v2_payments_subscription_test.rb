@@ -28,9 +28,106 @@ class V2PaymentsSubscriptionTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal true, json_response["has_subscription"]
     assert_equal "premium_monthly", json_response["subscription"]["plan"]
+    assert_equal "ENARM Premium Mensual", json_response["subscription"]["plan_name"]
     assert_equal "active", json_response["subscription"]["status"]
     assert_equal false, json_response["subscription"]["cancel_at_period_end"]
     assert_equal subscription.id, json_response["subscription"]["id"]
+  end
+
+  test "prioritizes active subscription ahead of newer incomplete or canceled records" do
+    active = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      stripe_subscription_id: "sub_get_active", created_at: 3.days.ago
+    )
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "canceled",
+      stripe_subscription_id: "sub_get_canceled", created_at: 2.days.ago
+    )
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "incomplete",
+      stripe_subscription_id: "sub_get_incomplete", created_at: 1.day.ago
+    )
+
+    get "/v2/payments/subscription", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal true, json_response["has_subscription"]
+    assert_equal active.id, json_response["subscription"]["id"]
+    assert_equal "active", json_response["subscription"]["status"]
+    assert_equal "ENARM Premium Mensual", json_response["subscription"]["plan_name"]
+  end
+
+  test "prioritizes trialing subscription ahead of newer past_due or incomplete records" do
+    trialing = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "trialing",
+      stripe_subscription_id: "sub_get_trialing", created_at: 3.days.ago
+    )
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_get_past_due", created_at: 2.days.ago
+    )
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "incomplete",
+      stripe_subscription_id: "sub_get_incomplete_2", created_at: 1.day.ago
+    )
+
+    get "/v2/payments/subscription", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal true, json_response["has_subscription"]
+    assert_equal trialing.id, json_response["subscription"]["id"]
+    assert_equal "trialing", json_response["subscription"]["status"]
+  end
+
+  test "prioritizes past_due, unpaid, and paused ahead of newer canceled or incomplete records with has_subscription false" do
+    past_due = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_tier2_past_due", created_at: 2.days.ago
+    )
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "canceled",
+      stripe_subscription_id: "sub_tier3_canceled", created_at: 1.day.ago
+    )
+
+    get "/v2/payments/subscription", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal false, json_response["has_subscription"]
+    assert_equal past_due.id, json_response["subscription"]["id"]
+    assert_equal "past_due", json_response["subscription"]["status"]
+    assert_equal "ENARM Premium Mensual", json_response["subscription"]["plan_name"]
+  end
+
+  test "returns newest ended or incomplete subscription with has_subscription false when no active or attention row exists" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "incomplete_expired",
+      stripe_subscription_id: "sub_old_expired", created_at: 3.days.ago
+    )
+    canceled = Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "canceled",
+      stripe_subscription_id: "sub_new_canceled", created_at: 1.day.ago
+    )
+
+    get "/v2/payments/subscription", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal false, json_response["has_subscription"]
+    assert_equal canceled.id, json_response["subscription"]["id"]
+    assert_equal "canceled", json_response["subscription"]["status"]
+    assert_equal "ENARM Premium Mensual", json_response["subscription"]["plan_name"]
+  end
+
+  test "falls back to raw plan key for plan_name when plan is not in StripeService::PLANS" do
+    Subscription.create!(
+      user: @user, plan: "legacy_annual", status: "canceled",
+      stripe_subscription_id: "sub_legacy_plan"
+    )
+
+    get "/v2/payments/subscription", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal false, json_response["has_subscription"]
+    assert_equal "legacy_annual", json_response["subscription"]["plan_name"]
   end
 
   test "requires authentication" do

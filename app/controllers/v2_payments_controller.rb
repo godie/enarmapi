@@ -4,6 +4,7 @@ class V2PaymentsController < ApplicationController
   # que sigan pendientes; nunca degrada una activa/prueba/mora. Ver #256.
   PENDING_SUBSCRIPTION_STATUSES = %w[pending incomplete].freeze
   CANCELLABLE_STATUSES = %w[active trialing].freeze
+  ATTENTION_SUBSCRIPTION_STATUSES = %w[past_due unpaid paused].freeze
 
   before_action :authenticate_user!
   # El webhook lo llama Stripe, que no manda JWT: se autentica por firma.
@@ -11,16 +12,17 @@ class V2PaymentsController < ApplicationController
   before_action :require_stripe_enabled!, only: [ :create_checkout_session ]
 
   # GET /v2/payments/subscription
-  # Suscripcion activa del usuario (la crea el webhook de Stripe).
+  # Suscripcion priorizada del usuario (active/trialing primero, luego mora/pausa,
+  # y por ultimo el registro mas reciente finalizado o incompleto).
   def subscription
-    subscription = Current.user.subscriptions.order(created_at: :desc).first
+    subscription = prioritized_subscription_for(Current.user)
 
     if subscription.nil?
       return render json: { subscription: nil, has_subscription: false }
     end
 
     render json: {
-      has_subscription: true,
+      has_subscription: CANCELLABLE_STATUSES.include?(subscription.status),
       subscription: serialize_subscription(subscription)
     }
   end
@@ -199,10 +201,18 @@ class V2PaymentsController < ApplicationController
     SETTLED_PAYMENT_STATUSES.include?(field(checkout_session, :payment_status))
   end
 
+  def prioritized_subscription_for(user)
+    scope = user.subscriptions.order(created_at: :desc, id: :desc)
+    scope.where(status: CANCELLABLE_STATUSES).first ||
+      scope.where(status: ATTENTION_SUBSCRIPTION_STATUSES).first ||
+      scope.first
+  end
+
   def serialize_subscription(subscription)
     {
       id: subscription.id,
       plan: subscription.plan,
+      plan_name: StripeService::PLANS.dig(subscription.plan, :name) || subscription.plan,
       status: subscription.status,
       cancel_at_period_end: subscription.cancel_at_period_end,
       current_period_end: subscription.current_period_end,
