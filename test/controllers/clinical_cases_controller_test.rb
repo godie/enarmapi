@@ -1395,19 +1395,42 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "pending", cc.reload.status
   end
 
-  test "stale reopen cannot unpublish an already published case" do
+  test "admin can reopen a rejected case with the numeric enum status" do
+    cc, = case_with_questions(status: :pending)
+    cc.update!(status: :rejected, rejection_reason: "Falta referencia", moderation_notes: "Pregunta 1: Revisar dosis.")
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { status: 0 } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert_equal "pending", cc.reload.status
+    assert_equal "Pregunta 1: Revisar dosis.", cc.moderation_notes
+  end
+
+  test "stale reopen cannot unpublish or modify an already published case" do
     cc, _question, a1, _a2 = case_with_questions(status: :pending)
     a1.update!(is_correct: true)
     cc.update!(status: :published, moderation_notes: "Pregunta 1: Confirmada.")
 
-    put clinical_case_url(cc),
-        params: { clinical_case: { status: "pending" } },
-        headers: @auth_headers, as: :json
+    [ "pending", 0 ].each do |requested_status|
+      put clinical_case_url(cc),
+          params: { clinical_case: {
+            status: requested_status,
+            name: "Cambio obsoleto",
+            moderation_notes: "Notas sobrescritas",
+            rejection_reason: "Motivo obsoleto"
+          } },
+          headers: @auth_headers, as: :json
 
-    assert_response :unprocessable_content
-    assert_equal "invalid_transition", JSON.parse(response.body)["error_code"]
-    assert_equal "published", cc.reload.status
-    assert_equal "Pregunta 1: Confirmada.", cc.moderation_notes
-    assert_equal true, a1.reload.is_correct
+      assert_response :unprocessable_content
+      assert_equal "invalid_transition", JSON.parse(response.body)["error_code"]
+      cc.reload
+      assert_equal "published", cc.status
+      assert_equal "Revision", cc.name
+      assert_equal "Pregunta 1: Confirmada.", cc.moderation_notes
+      assert_nil cc.rejection_reason
+      assert_equal true, a1.reload.is_correct
+    end
   end
 end
