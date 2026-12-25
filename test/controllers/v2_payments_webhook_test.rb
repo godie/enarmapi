@@ -464,7 +464,11 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     )
     user_coupon = @user.user_coupons.create!(coupon: coupon)
     assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_paid")
+    assert CouponRedemptionService.record_checkout_session!(
+      user_coupon: user_coupon, token: "tok_paid", session_id: "cs_paid"
+    )
     checkout_session = stub(
+      id: "cs_paid",
       subscription: "sub_coupon_paid",
       customer: "cus_123",
       payment_status: "paid",
@@ -509,8 +513,12 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     )
     user_coupon = @user.user_coupons.create!(coupon: coupon)
     assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_async")
+    assert CouponRedemptionService.record_checkout_session!(
+      user_coupon: user_coupon, token: "tok_async", session_id: "cs_async"
+    )
 
     unpaid_session = stub(
+      id: "cs_async",
       subscription: "sub_coupon_async",
       customer: "cus_123",
       payment_status: "unpaid",
@@ -533,6 +541,7 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_nil user_coupon.reload.used_at
 
     paid_async_session = stub(
+      id: "cs_async",
       subscription: "sub_coupon_async",
       customer: "cus_123",
       payment_status: "paid",
@@ -555,12 +564,14 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     assert_not_nil user_coupon.reload.used_at
   end
 
-  test "webhook only consumes a coupon when the session matches the active reservation" do
+  test "webhook does not consume the active generation on a stale settlement event" do
     coupon = Coupon.create!(code: "TOKEN20", coupon_type: "percentage", expiration_date: 1.week.from_now,
                             percent_off: 20, stripe_coupon_id: "coupon_token20")
     user_coupon = @user.user_coupons.create!(coupon: coupon)
     assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_active")
+    CouponRedemptionService.record_checkout_session!(user_coupon: user_coupon, token: "tok_active", session_id: "cs_active")
     checkout_session = stub(
+      id: "cs_old",
       subscription: "sub_token", customer: "cus_123", payment_status: "paid",
       metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly",
                   "user_coupon_id" => user_coupon.id.to_s, "reservation_token" => "tok_old" }
@@ -572,16 +583,89 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     post "/v2/payments/webhook", params: {}.to_json, headers: { "Content-Type" => "application/json" }
 
     assert_response :success
-    assert_nil user_coupon.reload.used_at
+    user_coupon.reload
+    assert_nil user_coupon.used_at
     assert_equal "tok_active", user_coupon.reservation_token
+    assert_equal "cs_active", user_coupon.stripe_checkout_session_id
   end
 
-  test "async payment failure releases the reservation" do
+  test "unpaid async checkout blocks re-reservation past 30 minutes until settlement" do
+    coupon = Coupon.create!(code: "LOCK20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_lock20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    t0 = Time.current
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_session_a", now: t0)
+    assert CouponRedemptionService.record_checkout_session!(
+      user_coupon: user_coupon, token: "tok_session_a", session_id: "cs_session_a"
+    )
+
+    unpaid_session = stub(
+      id: "cs_session_a",
+      subscription: "sub_lock_a",
+      customer: "cus_123",
+      payment_status: "unpaid",
+      metadata: {
+        "user_id" => @user.id.to_s,
+        "plan" => "premium_monthly",
+        "user_coupon_id" => user_coupon.id.to_s,
+        "reservation_token" => "tok_session_a"
+      }
+    )
+    Stripe::Webhook.stubs(:construct_event).returns(
+      mock(type: "checkout.session.completed", data: mock(object: unpaid_session))
+    )
+
+    post "/v2/payments/webhook", params: {}.to_json, headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    user_coupon.reload
+    assert_nil user_coupon.used_at
+    assert_not_nil user_coupon.payment_pending_at
+    assert_equal "cs_session_a", user_coupon.stripe_checkout_session_id
+
+    # Even after the local TTL, a new reservation must be refused while payment is pending
+    assert_not CouponRedemptionService.reserve!(
+      user_coupon: user_coupon,
+      token: "tok_session_b",
+      now: t0 + 31.minutes
+    )
+
+    paid_async_session = stub(
+      id: "cs_session_a",
+      subscription: "sub_lock_a",
+      customer: "cus_123",
+      payment_status: "paid",
+      metadata: {
+        "user_id" => @user.id.to_s,
+        "plan" => "premium_monthly",
+        "user_coupon_id" => user_coupon.id.to_s,
+        "reservation_token" => "tok_session_a"
+      }
+    )
+    Stripe::Webhook.stubs(:construct_event).returns(
+      mock(type: "checkout.session.async_payment_succeeded", data: mock(object: paid_async_session))
+    )
+
+    post "/v2/payments/webhook", params: {}.to_json, headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    user_coupon.reload
+    assert_not_nil user_coupon.used_at
+    assert_nil user_coupon.payment_pending_at
+    assert_nil user_coupon.stripe_checkout_session_id
+  end
+
+  test "async payment failure releases the pending payment lock and allows re-reservation" do
     coupon = Coupon.create!(code: "FAIL20", coupon_type: "percentage", expiration_date: 1.week.from_now,
                             percent_off: 20, stripe_coupon_id: "coupon_fail20")
     user_coupon = @user.user_coupons.create!(coupon: coupon)
     assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_fail")
+    assert CouponRedemptionService.record_checkout_session!(user_coupon: user_coupon, token: "tok_fail", session_id: "cs_fail")
+    assert CouponRedemptionService.mark_payment_pending!(
+      user_coupon_id: user_coupon.id, token: "tok_fail", session_id: "cs_fail"
+    )
     checkout_session = stub(
+      id: "cs_fail",
       subscription: "sub_fail",
       metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly",
                   "user_coupon_id" => user_coupon.id.to_s, "reservation_token" => "tok_fail" }
@@ -596,5 +680,69 @@ class V2PaymentsWebhookTest < ActionDispatch::IntegrationTest
     user_coupon.reload
     assert_nil user_coupon.reserved_at
     assert_nil user_coupon.reservation_token
+    assert_nil user_coupon.stripe_checkout_session_id
+    assert_nil user_coupon.payment_pending_at
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_retry")
+  end
+
+  test "checkout.session.expired releases the matching coupon reservation cleanly" do
+    coupon = Coupon.create!(code: "EXP20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_exp20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_exp")
+    assert CouponRedemptionService.record_checkout_session!(
+      user_coupon: user_coupon, token: "tok_exp", session_id: "cs_exp"
+    )
+    checkout_session = stub(
+      id: "cs_exp",
+      metadata: {
+        "user_id" => @user.id.to_s,
+        "plan" => "premium_monthly",
+        "user_coupon_id" => user_coupon.id.to_s,
+        "reservation_token" => "tok_exp"
+      }
+    )
+    Stripe::Webhook.stubs(:construct_event).returns(
+      mock(type: "checkout.session.expired", data: mock(object: checkout_session))
+    )
+
+    post "/v2/payments/webhook", params: {}.to_json, headers: { "Content-Type" => "application/json" }
+
+    assert_response :success
+    user_coupon.reload
+    assert_nil user_coupon.reserved_at
+    assert_nil user_coupon.reservation_token
+    assert_nil user_coupon.stripe_checkout_session_id
+    assert_nil user_coupon.payment_pending_at
+  end
+
+  test "a late expired event from a previous generation does not clear the new reservation" do
+    coupon = Coupon.create!(code: "LATE20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_late20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_old")
+    assert CouponRedemptionService.record_checkout_session!(user_coupon: user_coupon, token: "tok_old", session_id: "cs_old")
+
+    travel_to 2.days.from_now do
+      assert CouponRedemptionService.reserve!(user_coupon: user_coupon.reload, token: "tok_new")
+      assert CouponRedemptionService.record_checkout_session!(user_coupon: user_coupon, token: "tok_new", session_id: "cs_new")
+
+      old_event = stub(
+        id: "cs_old",
+        metadata: { "user_id" => @user.id.to_s, "plan" => "premium_monthly",
+                    "user_coupon_id" => user_coupon.id.to_s, "reservation_token" => "tok_old" }
+      )
+      Stripe::Webhook.stubs(:construct_event).returns(
+        mock(type: "checkout.session.expired", data: mock(object: old_event))
+      )
+
+      post "/v2/payments/webhook", params: {}.to_json, headers: { "Content-Type" => "application/json" }
+
+      assert_response :success
+      user_coupon.reload
+      assert_equal "tok_new", user_coupon.reservation_token
+      assert_equal "cs_new", user_coupon.stripe_checkout_session_id
+      assert_not_nil user_coupon.reserved_at
+    end
   end
 end
