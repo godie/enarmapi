@@ -83,11 +83,7 @@ class ApplicationController < ActionController::API
   def resolve_current_user!
     return @resolved_current_user if defined?(@resolved_current_user)
 
-    token = decoded_token
-    user_id = token[:user_id] || token[:player_id]
-    Current.user = nil
-    user = User.find_by(id: user_id) if user_id
-    Current.user = user if user && valid_token_version?(token, user)
+    Current.user = user_from_token
     @resolved_current_user = Current.user
   end
 
@@ -101,6 +97,13 @@ class ApplicationController < ActionController::API
   end
 
   private
+
+  def user_from_token
+    token = decoded_token
+    user_id = token[:user_id] || token[:player_id]
+    user = User.find_by(id: user_id) if user_id
+    user if user && valid_token_version?(token, user)
+  end
 
   # Tokens emitidos antes del deploy no traen 'ver': se aceptan mientras la
   # version del usuario siga en 0, y se rechazan tras cualquier incremento

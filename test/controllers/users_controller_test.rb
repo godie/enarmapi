@@ -307,7 +307,27 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
         headers: player_auth_headers(player), as: :json
 
     assert_response :created
-    assert_equal "player", User.find_by(email: @valid_user_attrs[:email]).role
+    created = User.find_by!(email: @valid_user_attrs[:email])
+    assert_equal "player", created.role
+    assert_valid_jwt_for(created, JSON.parse(response.body)["token"])
+  end
+
+  test "revoked admin token on create ignores role and returns token for new player" do
+    revoked_admin_token = JsonWebToken.encode(
+      user_id: @admin_user.id,
+      player_id: @admin_user.id,
+      ver: @admin_user.token_version
+    )
+    @admin_user.update_column(:token_version, @admin_user.token_version + 1)
+
+    post users_url,
+        params: { user: @valid_user_attrs.merge(role: "admin") },
+        headers: { "Authorization" => "Bearer #{revoked_admin_token}" }, as: :json
+
+    assert_response :created
+    created = User.find_by!(email: @valid_user_attrs[:email])
+    assert_equal "player", created.role
+    assert_valid_jwt_for(created, JSON.parse(response.body)["token"])
   end
 
   test "anonymous create ignores the role" do

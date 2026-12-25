@@ -355,10 +355,8 @@ class UsersController < ApplicationController
   # Current.user nil, asi nadie se auto-asigna rol al registrarse.
   def set_current_user_if_present
     Current.user = nil
-    token = decoded_token
-    user_id = token[:user_id] || token[:player_id]
-    candidate = User.find_by(id: user_id) if user_id
-    Current.user = candidate if candidate&.admin? && valid_token_version?(token, candidate)
+    candidate = user_from_token
+    Current.user = candidate if candidate&.admin?
   end
 
   def set_user
