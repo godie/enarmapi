@@ -1306,4 +1306,131 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     player_entry = JSON.parse(response.body)["clinical_cases"].find { |item| item["id"] == cc.id }
     assert_equal 1, player_entry["questions_count"]
   end
+
+  test "admin index and show expose rejection_reason and moderation_notes while non-admin omits both" do
+    author = users(:player_one)
+    rejected_case = ClinicalCase.create!(
+      name: "CasoRechazadoConMotivo",
+      description: "Desc",
+      category: @category,
+      user: author,
+      status: :rejected,
+      rejection_reason: "Falta referencia GPC",
+      moderation_notes: "Pregunta 1: Revisar dosis."
+    )
+    published_case = ClinicalCase.create!(
+      name: "CasoPublicadoConNotas",
+      description: "Desc",
+      category: @category,
+      user: author,
+      status: :published,
+      moderation_notes: "Pregunta 1: Confirmada."
+    )
+
+    get "/clinical_cases?status=rejected", headers: @auth_headers
+    assert_response :success
+    admin_list_entry = JSON.parse(response.body)["clinical_cases"].find { |item| item["id"] == rejected_case.id }
+    assert_equal "Falta referencia GPC", admin_list_entry["rejection_reason"]
+    assert_equal "Pregunta 1: Revisar dosis.", admin_list_entry["moderation_notes"]
+
+    get clinical_case_url(rejected_case), headers: @auth_headers
+    assert_response :success
+    admin_detail = JSON.parse(response.body)
+    assert_equal "Falta referencia GPC", admin_detail["rejection_reason"]
+    assert_equal "Pregunta 1: Revisar dosis.", admin_detail["moderation_notes"]
+
+    author_headers = player_auth_headers(author)
+    get "/clinical_cases", headers: author_headers
+    assert_response :success
+    player_list_entry = JSON.parse(response.body)["clinical_cases"].find { |item| item["id"] == published_case.id }
+    assert_not_nil player_list_entry
+    assert_not player_list_entry.key?("rejection_reason")
+    assert_not player_list_entry.key?("moderation_notes")
+
+    get clinical_case_url(rejected_case), headers: author_headers
+    assert_response :success
+    author_rejected_detail = JSON.parse(response.body)
+    assert_not author_rejected_detail.key?("rejection_reason")
+    assert_not author_rejected_detail.key?("moderation_notes")
+
+    get clinical_case_url(published_case), headers: player_auth_headers(users(:player_two))
+    assert_response :success
+    other_player_detail = JSON.parse(response.body)
+    assert_not other_player_detail.key?("rejection_reason")
+    assert_not other_player_detail.key?("moderation_notes")
+  end
+
+  test "admin can persist moderation_notes through PUT" do
+    cc, = case_with_questions(status: :pending)
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { moderation_notes: "Pregunta 1: Confirmar criterio ST." } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert_equal "Pregunta 1: Confirmar criterio ST.", cc.reload.moderation_notes
+    assert_equal "Pregunta 1: Confirmar criterio ST.", JSON.parse(response.body)["moderation_notes"]
+  end
+
+  test "admin can reopen a rejected case to pending and publishable validation still applies" do
+    cc, _question, _a1, _a2 = case_with_questions(status: :pending)
+    cc.update!(status: :rejected, rejection_reason: "Falta referencia", moderation_notes: "Pregunta 1: Revisar dosis.")
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { status: "pending" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert_equal "pending", cc.reload.status
+    assert_equal "pending", JSON.parse(response.body)["status"]
+    assert_equal "Pregunta 1: Revisar dosis.", cc.moderation_notes
+    assert_equal "Pregunta 1: Revisar dosis.", JSON.parse(response.body)["moderation_notes"]
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { status: "published" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "invalid_key", JSON.parse(response.body)["error_code"]
+    assert_equal "pending", cc.reload.status
+  end
+
+  test "admin can reopen a rejected case with the numeric enum status" do
+    cc, = case_with_questions(status: :pending)
+    cc.update!(status: :rejected, rejection_reason: "Falta referencia", moderation_notes: "Pregunta 1: Revisar dosis.")
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { status: 0 } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    assert_equal "pending", cc.reload.status
+    assert_equal "Pregunta 1: Revisar dosis.", cc.moderation_notes
+  end
+
+  test "stale reopen cannot unpublish or modify an already published case" do
+    cc, _question, a1, _a2 = case_with_questions(status: :pending)
+    a1.update!(is_correct: true)
+    cc.update!(status: :published, moderation_notes: "Pregunta 1: Confirmada.")
+
+    [ "pending", 0 ].each do |requested_status|
+      put clinical_case_url(cc),
+          params: { clinical_case: {
+            status: requested_status,
+            name: "Cambio obsoleto",
+            moderation_notes: "Notas sobrescritas",
+            rejection_reason: "Motivo obsoleto"
+          } },
+          headers: @auth_headers, as: :json
+
+      assert_response :unprocessable_content
+      assert_equal "invalid_transition", JSON.parse(response.body)["error_code"]
+      cc.reload
+      assert_equal "published", cc.status
+      assert_equal "Revision", cc.name
+      assert_equal "Pregunta 1: Confirmada.", cc.moderation_notes
+      assert_nil cc.rejection_reason
+      assert_equal true, a1.reload.is_correct
+    end
+  end
 end
