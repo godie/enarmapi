@@ -10,5 +10,7 @@ Rails.application.config.filter_parameters += [
   # Credencial de proveedor de IA (configuracion en BD / test de conexion).
   :api_key,
   # Credencial de PostHog (feature flags).
-  :posthog_api_key
+  :posthog_api_key,
+  # Identificacion del solicitante a especialista.
+  :cedula
 ]

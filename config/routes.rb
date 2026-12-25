@@ -22,6 +22,8 @@ Rails.application.routes.draw do
   post "v2/admin/specialists/applications/:id/approve", to: "v2_admin_specialists#approve"
   post "v2/admin/specialists/applications/:id/reject", to: "v2_admin_specialists#reject"
   post "v2/admin/specialists/applications/:id/revoke", to: "v2_admin_specialists#revoke"
+  post "v2/specialists/invitations/accept", to: "v2_specialist_applications#accept_invitation"
+  get "v2/specialists/applications/me", to: "v2_specialist_applications#my_application"
   get "v2/admin/ai_settings", to: "v2_admin#ai_settings"
   put "v2/admin/ai_settings", to: "v2_admin#update_ai_settings"
   post "v2/admin/ai_settings/test", to: "v2_admin#test_ai_settings"

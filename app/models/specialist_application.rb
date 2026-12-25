@@ -10,12 +10,13 @@ class SpecialistApplication < ApplicationRecord
   encryptable_attribute :cedula, column: :ciphertext_cedula, salt: ENCRYPTION_SALT
 
   belongs_to :user
-  belongs_to :invitation, optional: true
+  belongs_to :invitation, class_name: "SpecialistInvitation", optional: true
   belongs_to :reviewer, class_name: "User", foreign_key: :reviewed_by_id, optional: true
 
   enum :status, { pending: 0, approved: 1, rejected: 2, revoked: 3 }, default: :pending
 
   validates :ciphertext_cedula, presence: true
+  validates :cedula, format: { with: /\A\d{5,32}\z/, message: "no tiene un formato válido" }
   validates :rejection_reason, presence: true, if: :rejected?
   validates :user_id, uniqueness: { conditions: -> { where(status: :pending) }, if: :pending?,
                                     message: "ya tiene una solicitud pendiente" }
