@@ -117,6 +117,19 @@ class V2FeaturesControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false, "couponsEnabled" => false }, JSON.parse(response.body))
   end
 
+  test "GET /v2/features returns false for a revoked token without returning 401" do
+    ENV["FEATURE_SPECIALISTS"] = "true"
+    ENV["FEATURE_STRIPE"] = "true"
+    ENV["FEATURE_COUPONS"] = "true"
+
+    revoked_token = JsonWebToken.encode(user_id: @user.id, player_id: @user.id, ver: @user.token_version)
+    @user.update_column(:token_version, @user.token_version + 1)
+
+    get "/v2/features", headers: { "Authorization" => "Bearer #{revoked_token}" }
+    assert_response :success
+    assert_equal({ "specialistsEnabled" => false, "stripeEnabled" => false, "couponsEnabled" => false }, JSON.parse(response.body))
+  end
+
   test "GET /v2/features reflects each flag independently for the authenticated user" do
     get "/v2/features", headers: @headers
     assert_response :success
