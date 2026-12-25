@@ -9,12 +9,14 @@ class SpecialistApplication < ApplicationRecord
   belongs_to :invitation, optional: true
   belongs_to :reviewer, class_name: "User", foreign_key: :reviewed_by_id, optional: true
 
-  enum :status, { pending: 0, approved: 1, rejected: 2 }, default: :pending
+  enum :status, { pending: 0, approved: 1, rejected: 2, revoked: 3 }, default: :pending
 
   validates :ciphertext_cedula, presence: true
   validates :rejection_reason, presence: true, if: :rejected?
   validates :user_id, uniqueness: { conditions: -> { where(status: :pending) }, if: :pending?,
                                     message: "ya tiene una solicitud pendiente" }
+  validates :user_id, uniqueness: { conditions: -> { where(status: :approved) }, if: :approved?,
+                                    message: "ya tiene una aprobación vigente" }
 
   def self.encryptor
     ActiveSupport::MessageEncryptor.new(Rails.application.key_generator.generate_key(ENCRYPTION_SALT, 32))

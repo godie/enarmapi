@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_000002) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -207,9 +207,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
     t.bigint "reviewed_by_id"
     t.datetime "reviewed_at"
     t.text "ciphertext_cedula", null: false
-    t.virtual "pending_user_id", type: :integer, as: "if((`status` = 0),`user_id`,NULL)", stored: true
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "approved_by_id"
+    t.datetime "approved_at"
+    t.virtual "approved_user_id", type: :bigint, as: "if((`status` = 1),`user_id`,NULL)", stored: true
+    t.virtual "pending_user_id", type: :bigint, as: "if((`status` = 0),`user_id`,NULL)", stored: true
+    t.index ["approved_by_id"], name: "index_specialist_applications_on_approved_by_id"
+    t.index ["approved_user_id"], name: "index_specialist_applications_on_approved_user_id", unique: true
     t.index ["invitation_id"], name: "index_specialist_applications_on_invitation_id"
     t.index ["pending_user_id"], name: "index_specialist_applications_on_pending_user_id", unique: true
     t.index ["status"], name: "index_specialist_applications_on_status"
