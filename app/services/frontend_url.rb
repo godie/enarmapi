@@ -1,5 +1,4 @@
 require "cgi"
-require "ipaddr"
 require "uri"
 
 # Resuelve y valida el origen configurado del frontend (APP_URL) para construir
@@ -16,8 +15,6 @@ class FrontendUrl
   DEFAULT_ORIGIN = "https://enarm.godieboy.com".freeze
   ALLOWED_SCHEMES = %w[http https].freeze
   LOOPBACK_HOSTS = %w[localhost 127.0.0.1 [::1]].freeze
-  IPV4_REGEX = /\A(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\z/
-  HOSTNAME_LABEL_REGEX = /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/i
   INVALID_ORIGIN_MESSAGE = "APP_URL inválida: configuración de origen de frontend no válida".freeze
 
   class << self
@@ -31,7 +28,7 @@ class FrontendUrl
       uri = parse_origin_uri(candidate)
       raise InvalidOrigin, INVALID_ORIGIN_MESSAGE unless uri
 
-      format_origin(uri)
+      UrlHostValidator.format_origin(uri)
     end
 
     # Alias de origin! para mantener una sola política de errores de configuración
@@ -58,7 +55,7 @@ class FrontendUrl
 
       uri = URI.parse(value)
       return nil unless uri.is_a?(URI::HTTP) && ALLOWED_SCHEMES.include?(uri.scheme)
-      return nil unless valid_host?(uri.host) && valid_authority_port?(value, uri)
+      return nil unless UrlHostValidator.valid_host?(uri.host) && UrlHostValidator.valid_authority_port?(value, uri)
 
       uri
     rescue URI::InvalidURIError
@@ -88,68 +85,15 @@ class FrontendUrl
     def allowed_origin_scheme_and_host?(uri)
       return true if uri.scheme == "https"
 
-      uri.scheme == "http" && allow_loopback_http? && loopback_host?(uri.host)
-    end
-
-    def allow_loopback_http?
-      defined?(Rails) && Rails.respond_to?(:env) && (Rails.env.development? || Rails.env.test?)
+      uri.scheme == "http" && UrlHostValidator.development_or_test? && loopback_host?(uri.host)
     end
 
     def loopback_host?(host)
       LOOPBACK_HOSTS.include?(host.to_s.downcase)
     end
 
-    def valid_host?(host)
-      return false unless host.is_a?(String) && !host.empty?
-      return true if IPV4_REGEX.match?(host)
-      return valid_ipv6_literal?(host) if host.start_with?("[") || host.end_with?("]")
-      return false if host.length > 253
-
-      labels = host.split(".", -1)
-      return false if labels.empty? || labels.any? { |label| !HOSTNAME_LABEL_REGEX.match?(label) }
-
-      !labels.last.match?(/\A\d+\z/)
-    end
-
-    def valid_ipv6_literal?(host)
-      return false unless host.start_with?("[") && host.end_with?("]") && !host.include?("%")
-
-      IPAddr.new(host[1..-2]).ipv6?
-    rescue IPAddr::InvalidAddress
-      false
-    end
-
-    def valid_authority_port?(url, uri)
-      return false unless uri.port.is_a?(Integer) && uri.port.between?(1, 65535)
-
-      port_part = extract_port_part(extract_authority(url))
-      return true if port_part.nil?
-
-      port_part.match?(/\A[1-9]\d*\z/)
-    end
-
-    def extract_authority(url)
-      url.sub(%r{\Ahttps?://}i, "").split(%r{[/?#]}, 2).first.to_s
-    end
-
-    def extract_port_part(authority)
-      if authority.start_with?("[")
-        match = authority.match(/\A\[[^\]]+\](?::(.*))?\z/)
-        return "" unless match
-
-        match[1]
-      elsif authority.include?(":")
-        authority.split(":", 2).last
-      end
-    end
-
-    def format_origin(uri)
-      port_suffix = uri.port && uri.port != uri.default_port ? ":#{uri.port}" : ""
-      "#{uri.scheme}://#{uri.host.downcase}#{port_suffix}"
-    end
-
     def authority_contains_at?(url)
-      extract_authority(url).include?("@")
+      UrlHostValidator.extract_authority(url).include?("@")
     end
 
     def same_origin?(uri, allowed)
