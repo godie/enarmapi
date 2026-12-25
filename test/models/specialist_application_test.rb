@@ -12,7 +12,54 @@ class SpecialistApplicationTest < ActiveSupport::TestCase
     application = SpecialistApplication.create!(user: @user, cedula: " 12345678 ")
 
     assert_not_includes application.ciphertext_cedula, "12345678"
+    assert_includes application.ciphertext_cedula, "--"
     assert_equal "12345678", application.reload.cedula
+  end
+
+  test "decrypts pre-refactor ciphertext produced directly by MessageEncryptor" do
+    legacy_key = Rails.application.key_generator.generate_key(SpecialistApplication::ENCRYPTION_SALT, 32)
+    legacy_ciphertext = ActiveSupport::MessageEncryptor.new(legacy_key).encrypt_and_sign("99887766")
+
+    application = SpecialistApplication.create!(user: @user, ciphertext_cedula: legacy_ciphertext)
+
+    assert_equal "99887766", application.reload.cedula
+  end
+
+  test "blank cedula assignment stores nil and fails presence validation" do
+    [ nil, "", "   " ].each do |blank_value|
+      application = SpecialistApplication.new(user: @user, cedula: blank_value)
+
+      assert_nil application.ciphertext_cedula
+      assert_nil application.cedula
+      assert_not application.valid?
+      assert application.errors[:ciphertext_cedula].present?
+    end
+  end
+
+  test "invalid or wrong-key ciphertext_cedula rescues InvalidMessage and returns nil" do
+    application = SpecialistApplication.create!(user: @user, cedula: "12345678")
+    application.update_column(:ciphertext_cedula, "corrupted-ciphertext")
+
+    assert_nil application.reload.cedula
+
+    wrong_key = Rails.application.key_generator.generate_key("different-salt", 32)
+    wrong_ciphertext = ActiveSupport::MessageEncryptor.new(wrong_key).encrypt_and_sign("12345678")
+    application.update_column(:ciphertext_cedula, wrong_ciphertext)
+
+    assert_nil application.reload.cedula
+  end
+
+  test "invalid signature on ciphertext_cedula rescues InvalidSignature and returns nil" do
+    application = SpecialistApplication.create!(user: @user, cedula: "12345678")
+
+    failing_encryptor = Object.new
+    failing_encryptor.define_singleton_method(:decrypt_and_verify) do |_ciphertext|
+      raise ActiveSupport::MessageVerifier::InvalidSignature
+    end
+
+    EncryptableAttribute.stub(:encryptor_for, failing_encryptor) do
+      assert_nil application.cedula
+    end
   end
 
   test "requires cedula and rejection reason when rejected" do
