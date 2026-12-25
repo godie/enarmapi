@@ -250,7 +250,11 @@ class ClinicalCasesController < ApplicationController
   def admin_only_fields(clinical_case)
     return {} unless Current.user&.admin?
 
-    { "moderation_notes" => clinical_case.moderation_notes, "author" => author_json(clinical_case) }
+    {
+      "moderation_notes" => clinical_case.moderation_notes,
+      "rejection_reason" => clinical_case.rejection_reason,
+      "author" => author_json(clinical_case)
+    }
   end
 
   # Autor del caso para la pantalla de moderacion (id/name/username). null si no
