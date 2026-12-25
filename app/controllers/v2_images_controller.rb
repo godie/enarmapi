@@ -5,14 +5,18 @@ class V2ImagesController < ApplicationController
     # El banco de imágenes se basa en casos clínicos que tienen imágenes adjuntas.
     # with_attached_image solo hace eager-load (incluye casos sin imagen); hay que
     # filtrar por los que sí la tienen.
-    cases = ClinicalCase.joins(:image_attachment).published
+    base_cases = ClinicalCase.joins(:image_attachment).published
+    categories = base_cases.joins(:category).distinct.order("categories.name ASC").pluck("categories.name")
+
+    cases = base_cases
 
     if params[:category].present?
       cases = cases.joins(:category).where(categories: { name: params[:category] })
     end
 
-    if params[:search].present?
-      search = "%#{params[:search]}%"
+    search_term = params[:search].to_s.strip
+    if search_term.present?
+      search = "%#{ActiveRecord::Base.sanitize_sql_like(search_term)}%"
       cases = cases.where("clinical_cases.name LIKE :search OR clinical_cases.tags LIKE :search", search: search)
     end
 
@@ -30,9 +34,11 @@ class V2ImagesController < ApplicationController
           tags: c.tag_list
         }
       },
+      categories: categories,
       pagination: {
         current: cases.current_page,
-        total: cases.total_pages
+        total: cases.total_pages,
+        total_count: cases.total_entries
       }
     }
   end
