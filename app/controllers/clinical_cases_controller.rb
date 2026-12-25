@@ -192,8 +192,15 @@ class ClinicalCasesController < ApplicationController
 
     # params[:clinical_case][:name] = "clinical_case_#{SecureRandom.hex(10)}" unless params[:clinical_case][:name].present?
     attrs = clinical_case_params
+    reopen_invalid = false
     publish_invalid = false
     updated = @clinical_case.with_lock do
+      # Reabrir solo desde rejected: una vista desactualizada no puede devolver
+      # a pending un caso ya republicado.
+      if attrs[:status] == "pending" && !@clinical_case.rejected?
+        reopen_invalid = true
+        raise ActiveRecord::Rollback
+      end
       saved = @clinical_case.update(attrs)
       # Toda edicion cuyo resultado quede publicado exige la misma clave unica
       # que la moderacion, se envie o no status en el payload.
@@ -202,6 +209,11 @@ class ClinicalCasesController < ApplicationController
         raise ActiveRecord::Rollback
       end
       saved
+    end
+
+    if reopen_invalid
+      return render json: { error: "Solo se puede reabrir un caso rechazado", error_code: "invalid_transition" },
+                     status: :unprocessable_content
     end
 
     if publish_invalid

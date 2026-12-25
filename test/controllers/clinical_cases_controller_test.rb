@@ -1374,7 +1374,7 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
 
   test "admin can reopen a rejected case to pending and publishable validation still applies" do
     cc, _question, _a1, _a2 = case_with_questions(status: :pending)
-    cc.update!(status: :rejected, rejection_reason: "Falta referencia")
+    cc.update!(status: :rejected, rejection_reason: "Falta referencia", moderation_notes: "Pregunta 1: Revisar dosis.")
 
     put clinical_case_url(cc),
         params: { clinical_case: { status: "pending" } },
@@ -1383,6 +1383,8 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "pending", cc.reload.status
     assert_equal "pending", JSON.parse(response.body)["status"]
+    assert_equal "Pregunta 1: Revisar dosis.", cc.moderation_notes
+    assert_equal "Pregunta 1: Revisar dosis.", JSON.parse(response.body)["moderation_notes"]
 
     put clinical_case_url(cc),
         params: { clinical_case: { status: "published" } },
@@ -1391,5 +1393,21 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_content
     assert_equal "invalid_key", JSON.parse(response.body)["error_code"]
     assert_equal "pending", cc.reload.status
+  end
+
+  test "stale reopen cannot unpublish an already published case" do
+    cc, _question, a1, _a2 = case_with_questions(status: :pending)
+    a1.update!(is_correct: true)
+    cc.update!(status: :published, moderation_notes: "Pregunta 1: Confirmada.")
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { status: "pending" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "invalid_transition", JSON.parse(response.body)["error_code"]
+    assert_equal "published", cc.reload.status
+    assert_equal "Pregunta 1: Confirmada.", cc.moderation_notes
+    assert_equal true, a1.reload.is_correct
   end
 end
