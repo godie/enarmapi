@@ -19,7 +19,7 @@ class ApiUrl
   class << self
     def origin!(raw_url = ENV["API_URL"])
       uri = resolve_uri!(raw_url)
-      format_origin(uri)
+      UrlHostValidator.format_origin(uri)
     end
 
     def origin(raw_url = ENV["API_URL"])
@@ -36,7 +36,7 @@ class ApiUrl
     end
 
     def default_origin
-      development_or_test? ? DEFAULT_LOCAL_ORIGIN : DEFAULT_ORIGIN
+      UrlHostValidator.development_or_test? ? DEFAULT_LOCAL_ORIGIN : DEFAULT_ORIGIN
     end
 
     private
@@ -49,15 +49,6 @@ class ApiUrl
       raise InvalidOrigin, INVALID_ORIGIN_MESSAGE unless uri
 
       uri
-    end
-
-    def development_or_test?
-      defined?(Rails) && Rails.respond_to?(:env) && (Rails.env.development? || Rails.env.test?)
-    end
-
-    def format_origin(uri)
-      port_suffix = uri.port && uri.port != uri.default_port ? ":#{uri.port}" : ""
-      "#{uri.scheme}://#{uri.host.downcase}#{port_suffix}"
     end
   end
 end
