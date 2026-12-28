@@ -147,14 +147,30 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "pending flashcards lists only waiting_approval for admins" do
-    Flashcard.create!(front: "Q?", back: "A", status: "waiting_approval", user: @player)
+  test "pending flashcards lists only waiting_approval for admins with metadata" do
+    card = Flashcard.create!(
+      front: "Q?",
+      back: "A",
+      status: "waiting_approval",
+      category: categories(:one),
+      user: @player,
+      tags: "cardio,urgencias"
+    )
     Flashcard.create!(front: "Pub", back: "A", status: "published", user: @player)
 
     get "/v2/admin/flashcards/pending", headers: @admin_headers
     assert_response :success
-    fronts = JSON.parse(response.body).map { |c| c["front"] }
-    assert_equal [ "Q?" ], fronts
+    rows = JSON.parse(response.body)
+    assert_equal [ "Q?" ], rows.map { |c| c["front"] }
+
+    row = rows.first
+    assert_equal card.id, row["id"]
+    assert_equal "waiting_approval", row["status"]
+    assert_equal categories(:one).id, row["category_id"]
+    assert_equal categories(:one).name, row["category_name"]
+    assert_equal({ "id" => @player.id, "name" => @player.name, "username" => @player.username }, row["author"])
+    assert_equal "cardio,urgencias", row["tags"]
+    assert row["created_at"].present?
 
     get "/v2/admin/flashcards/pending", headers: @player_headers
     assert_response :forbidden
