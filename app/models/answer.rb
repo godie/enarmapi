@@ -16,6 +16,8 @@ class Answer < ApplicationRecord
     reveal_solution ? {} : { only: PLAYER_PUBLIC_ATTRIBUTES }
   end
 
+  validates :text, length: { maximum: 255 }
+
   # Writer unico de la clave: solo confirm_answer_keys puede fijar is_correct
   # en una pregunta importada pendiente (lo senala con confirming_key?).
   validate :confirmed_key_invariant

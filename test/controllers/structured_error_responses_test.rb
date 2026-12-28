@@ -48,4 +48,21 @@ class StructuredErrorResponsesTest < ActionDispatch::IntegrationTest
     assert_not_includes json["error"], "google_id_token"
     assert_not_includes json["error"], "id_token"
   end
+
+  test "ValueTooLong returns structured validation_failed error_code with 422 status" do
+    Category.any_instance.stubs(:save).raises(ActiveRecord::ValueTooLong.new("Data too long for column 'name'"))
+
+    post categories_url,
+      params: { category: { name: "Cardiología" }, current_password: "password" },
+      headers: @admin_headers,
+      as: :json
+
+    assert_response :unprocessable_content
+
+    json = JSON.parse(response.body)
+    assert_equal "validation_failed", json["error_code"]
+    assert_equal "Uno de los campos excede la longitud máxima permitida.", json["error"]
+    assert_not_includes json["error"], "Data too long"
+    assert_not_includes json["error"], "column"
+  end
 end
