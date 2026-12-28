@@ -83,24 +83,31 @@ class StripeService
         user_coupon = coupon_result.user_coupon
         now = Time.current
         # Si existe una reserva viva (p. ej. resultado indeterminado del
-        # proveedor), se reutiliza su token y expires_at para conservar la
-        # misma clave de idempotencia y los mismos parametros en el reintento.
+        # proveedor), se reutilizan sus parametros exactos y su token para
+        # conservar la misma clave de idempotencia en el reintento.
         active_token = user_coupon.reservation_token if user_coupon.reserved_at && user_coupon.reserved_at > now - CouponRedemptionService::RESERVATION_TTL
         if active_token.present?
-          reservation_token = active_token
-          expires_at = (user_coupon.reserved_at + CouponRedemptionService::CHECKOUT_EXPIRES_IN).to_i
-        else
-          reservation_token = SecureRandom.hex(16)
-          unless CouponRedemptionService.reserve!(user_coupon: user_coupon, token: reservation_token, now: now)
+          stored_params = user_coupon.checkout_params
+          retry_params = stored_params.present? ? JSON.parse(stored_params) : nil
+          remaining = retry_params && retry_params["expires_at"].to_i - now.to_i
+          if remaining.nil? || remaining < CouponRedemptionService::MIN_RETRY_EXPIRY_WINDOW.to_i
             raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
           end
-          expires_at = (now + CouponRedemptionService::CHECKOUT_EXPIRES_IN).to_i
+          reservation_token = active_token
+          params = retry_params
+        else
+          reservation_token = SecureRandom.hex(16)
+          metadata["reservation_token"] = reservation_token
+          params[:subscription_data][:metadata] = metadata
+          params[:discounts] = [ coupon_result.stripe_discount ]
+          params[:expires_at] = (now + CouponRedemptionService::CHECKOUT_EXPIRES_IN).to_i
+          unless CouponRedemptionService.reserve!(
+            user_coupon: user_coupon, token: reservation_token, now: now,
+            checkout_params: JSON.generate(params)
+          )
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
         end
-
-        metadata["reservation_token"] = reservation_token
-        params[:subscription_data][:metadata] = metadata
-        params[:discounts] = [ coupon_result.stripe_discount ]
-        params[:expires_at] = expires_at
       end
 
       # Ante un error o timeout del proveedor NO se libera la reserva: el

@@ -318,8 +318,9 @@ class V2PaymentsController < ApplicationController
     user_coupon_id = metadata&.[]("user_coupon_id")
     return if user_coupon_id.blank?
 
-    CouponRedemptionService.consume!(user_coupon_id: user_coupon_id,
-                                     token: metadata&.[]("reservation_token"), session_id: session_id)
+    consumed = CouponRedemptionService.consume!(user_coupon_id: user_coupon_id,
+                                               token: metadata&.[]("reservation_token"), session_id: session_id)
+    CouponRedemptionService.flag_reconciliation_needed!(user_coupon_id: user_coupon_id) unless consumed
   end
 
   def mark_user_coupon_payment_pending(checkout_session, metadata)

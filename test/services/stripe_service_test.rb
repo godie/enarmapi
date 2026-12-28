@@ -246,6 +246,7 @@ class StripeServiceTest < ActiveSupport::TestCase
     user_coupon.reload
     assert_not_nil user_coupon.reservation_token
     assert_equal "cs_disc", user_coupon.stripe_checkout_session_id
+    assert_equal [ { "promotion_code" => "promo_enarm20" } ], JSON.parse(user_coupon.checkout_params)["discounts"]
   end
 
   test "indeterminate provider error keeps the reservation and retry reuses the same idempotency key" do
@@ -255,8 +256,10 @@ class StripeServiceTest < ActiveSupport::TestCase
                             percent_off: 20, stripe_coupon_id: "coupon_retry20")
     user_coupon = @user.user_coupons.create!(coupon: coupon)
     keys = []
-    Stripe::Checkout::Session.expects(:create).twice.with { |_params, opts|
+    payloads = []
+    Stripe::Checkout::Session.expects(:create).twice.with { |params, opts|
       keys << opts[:idempotency_key]
+      payloads << params
       true
     }.raises(Stripe::APIConnectionError.new("network timeout")).then.returns(stub(url: "https://enarm.test/x", id: "cs_retry"))
 
@@ -271,6 +274,10 @@ class StripeServiceTest < ActiveSupport::TestCase
     assert_not_nil user_coupon.reservation_token
     assert_nil user_coupon.stripe_checkout_session_id
 
+    # Cambios de configuracion entre intentos no alteran el payload del reintento.
+    @user.update!(email: "otro@example.com")
+    coupon.update_columns(stripe_coupon_id: "coupon_retry20_cambio")
+
     session = StripeService.create_checkout_session(
       user: @user, plan_id: "premium_monthly",
       success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
@@ -278,7 +285,74 @@ class StripeServiceTest < ActiveSupport::TestCase
     )
     assert_equal "cs_retry", session.id
     assert_equal 1, keys.uniq.size
+    assert_equal 1, payloads.map { |params| JSON.generate(params) }.uniq.size
     assert_equal "cs_retry", user_coupon.reload.stripe_checkout_session_id
+  end
+
+  test "idempotently confirms the same session when the first response was lost after binding" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "CONFIRM20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_confirm20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    keys = []
+    Stripe::Checkout::Session.expects(:create).twice.with { |_params, opts|
+      keys << opts[:idempotency_key]
+      true
+    }.raises(Stripe::APIConnectionError.new("respuesta perdida"))
+      .then.returns(stub(url: "https://enarm.test/confirm", id: "cs_confirm"))
+
+    assert_raises(Stripe::APIConnectionError) do
+      StripeService.create_checkout_session(
+        user: @user, plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+        coupon_code: "CONFIRM20"
+      )
+    end
+
+    # La sesion ya estaba vinculada cuando se perdio la respuesta al navegador.
+    assert CouponRedemptionService.record_checkout_session!(
+      user_coupon: user_coupon.reload, token: user_coupon.reservation_token, session_id: "cs_confirm"
+    )
+
+    session = StripeService.create_checkout_session(
+      user: @user, plan_id: "premium_monthly",
+      success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+      coupon_code: "CONFIRM20"
+    )
+    assert_equal "cs_confirm", session.id
+    assert_equal 1, keys.uniq.size
+    assert_equal "cs_confirm", user_coupon.reload.stripe_checkout_session_id
+  end
+
+  test "refuses a retry when the remaining expiry window is too short for Stripe" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "SHORT20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_short20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    t0 = Time.current
+    payload = JSON.generate({
+      mode: "subscription",
+      metadata: { "reservation_token" => "tok_short" },
+      expires_at: (t0 + 35.minutes).to_i
+    })
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_short", now: t0,
+                                           checkout_params: payload)
+    Stripe::Checkout::Session.expects(:create).never
+
+    travel_to t0 + 10.minutes do
+      assert_raises(StripeService::InvalidCoupon) do
+        StripeService.create_checkout_session(
+          user: @user, plan_id: "premium_monthly",
+          success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+          coupon_code: "SHORT20"
+        )
+      end
+    end
+    user_coupon.reload
+    assert_equal "tok_short", user_coupon.reservation_token
+    assert_equal payload, user_coupon.checkout_params
   end
 
   test "reuses the active reservation token instead of opening another generation" do
@@ -287,10 +361,16 @@ class StripeServiceTest < ActiveSupport::TestCase
     coupon = Coupon.create!(code: "ENARM20B", coupon_type: "percentage", expiration_date: 1.week.from_now,
                             percent_off: 20, stripe_promotion_code_id: "promo_enarm20b")
     user_coupon = @user.user_coupons.create!(coupon: coupon)
-    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_other")
+    payload = JSON.generate({
+      mode: "subscription",
+      metadata: { "reservation_token" => "tok_other" },
+      expires_at: (Time.current + 35.minutes).to_i
+    })
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_other", checkout_params: payload)
 
     Stripe::Checkout::Session.expects(:create).once.with { |params, opts|
-      params[:metadata]["reservation_token"] == "tok_other" &&
+      params["metadata"]["reservation_token"] == "tok_other" &&
+        params["expires_at"] == JSON.parse(payload)["expires_at"] &&
         opts[:idempotency_key] == "coupon-#{user_coupon.id}-tok_other"
     }.returns(stub(url: "https://enarm.test/ok", id: "cs_other"))
 
@@ -389,13 +469,26 @@ class CouponRedemptionServiceTest < ActiveSupport::TestCase
     @user_coupon = @user.user_coupons.create!(coupon: @coupon)
   end
 
-  test "reserve! allows one active reservation and clears the previous session id" do
+  test "record_checkout_session! confirms the same session idempotently and rejects another" do
     assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_1")
     assert CouponRedemptionService.record_checkout_session!(user_coupon: @user_coupon, token: "tok_1", session_id: "cs_1")
-    assert_not CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_2")
-    assert_equal "tok_1", @user_coupon.reload.reservation_token
+    assert CouponRedemptionService.record_checkout_session!(user_coupon: @user_coupon.reload, token: "tok_1", session_id: "cs_1")
+    assert_not CouponRedemptionService.record_checkout_session!(user_coupon: @user_coupon.reload, token: "tok_1", session_id: "cs_2")
+    assert_equal "cs_1", @user_coupon.reload.stripe_checkout_session_id
+  end
+
+  test "TTL never replaces a bound session; only a terminal release allows a new generation" do
+    assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_1")
+    assert CouponRedemptionService.record_checkout_session!(user_coupon: @user_coupon, token: "tok_1", session_id: "cs_1")
+    assert_not CouponRedemptionService.reserve!(user_coupon: @user_coupon.reload, token: "tok_2")
 
     travel_to 2.days.from_now do
+      assert_not CouponRedemptionService.reserve!(user_coupon: @user_coupon.reload, token: "tok_2")
+      @user_coupon.reload
+      assert_equal "tok_1", @user_coupon.reservation_token
+      assert_equal "cs_1", @user_coupon.stripe_checkout_session_id
+
+      assert CouponRedemptionService.release!(user_coupon: @user_coupon, token: "tok_1", session_id: "cs_1")
       assert CouponRedemptionService.reserve!(user_coupon: @user_coupon.reload, token: "tok_2")
       @user_coupon.reload
       assert_equal "tok_2", @user_coupon.reservation_token
@@ -440,11 +533,23 @@ class CouponRedemptionServiceTest < ActiveSupport::TestCase
     assert_equal first_used_at, @user_coupon.reload.used_at
   end
 
+  test "flag_reconciliation_needed! blocks new reservations without consuming the coupon" do
+    assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_old")
+    assert CouponRedemptionService.release!(user_coupon: @user_coupon, token: "tok_old")
+    assert CouponRedemptionService.flag_reconciliation_needed!(user_coupon_id: @user_coupon.id)
+
+    @user_coupon.reload
+    assert_nil @user_coupon.used_at
+    assert_not_nil @user_coupon.payment_pending_at
+    assert_not CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_new")
+  end
+
   test "late expired event for an older generation does not clear a newer reservation" do
     assert CouponRedemptionService.reserve!(user_coupon: @user_coupon, token: "tok_old")
     assert CouponRedemptionService.record_checkout_session!(user_coupon: @user_coupon, token: "tok_old", session_id: "cs_old")
 
     travel_to 2.days.from_now do
+      assert CouponRedemptionService.release!(user_coupon: @user_coupon, token: "tok_old", session_id: "cs_old")
       assert CouponRedemptionService.reserve!(user_coupon: @user_coupon.reload, token: "tok_new")
       assert CouponRedemptionService.record_checkout_session!(user_coupon: @user_coupon, token: "tok_new", session_id: "cs_new")
 

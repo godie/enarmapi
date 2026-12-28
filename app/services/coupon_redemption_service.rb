@@ -20,24 +20,32 @@ class CouponRedemptionService
   # local expira despues del vencimiento remoto para evitar relevos solapados.
   CHECKOUT_EXPIRES_IN = 35.minutes
   RESERVATION_TTL = 40.minutes
+  MIN_RETRY_EXPIRY_WINDOW = 30.minutes
 
   def self.validate(user:, code:, plan_id: DEFAULT_PLAN_ID)
     new(user: user, code: code, plan_id: plan_id).validate
   end
 
-  # Reserva atomica por asignacion: solo una operacion viva a la vez. Limpia el
-  # id de sesion previo para que eventos tardios de esa generacion no afecten
-  # a la nueva.
-  def self.reserve!(user_coupon:, token:, now: Time.current)
-    UserCoupon.where(id: user_coupon.id, used_at: nil, payment_pending_at: nil)
+  # Reserva atomica por asignacion: solo una operacion viva a la vez. No
+  # sustituye una sesion ya creada: hace falta un evento terminal sin cobro
+  # que la libere antes de abrir otra generacion.
+  def self.reserve!(user_coupon:, token:, now: Time.current, checkout_params: nil)
+    attrs = { reserved_at: now, reservation_token: token }
+    attrs[:checkout_params] = checkout_params if checkout_params
+    UserCoupon.where(id: user_coupon.id, used_at: nil, payment_pending_at: nil,
+                     stripe_checkout_session_id: nil)
               .where("reserved_at IS NULL OR reserved_at < ?", now - RESERVATION_TTL)
-              .update_all(reserved_at: now, reservation_token: token, stripe_checkout_session_id: nil) == 1
+              .update_all(attrs) == 1
   end
 
+  # Confirma el id de sesion de la generacion actual; si ya estaba vinculada a
+  # esa misma sesion, el reintento es idempotente.
   def self.record_checkout_session!(user_coupon:, token:, session_id:)
-    UserCoupon.where(id: user_coupon.id, reservation_token: token, used_at: nil,
-                     stripe_checkout_session_id: nil)
-              .update_all(stripe_checkout_session_id: session_id) == 1
+    scope = UserCoupon.where(id: user_coupon.id, reservation_token: token, used_at: nil)
+    return true if scope.where(stripe_checkout_session_id: session_id).exists?
+
+    scope.where(stripe_checkout_session_id: nil, payment_pending_at: nil)
+         .update_all(stripe_checkout_session_id: session_id) == 1
   end
 
   # Bloquea nuevas reservas mientras una sesion completada espera liquidacion
@@ -57,8 +65,15 @@ class CouponRedemptionService
 
     scope = UserCoupon.where(id: user_coupon.id, used_at: nil, reservation_token: token)
     scope = scope.where(stripe_checkout_session_id: session_id) if session_id.present?
-    scope.update_all(reserved_at: nil, reservation_token: nil,
+    scope.update_all(reserved_at: nil, reservation_token: nil, checkout_params: nil,
                      stripe_checkout_session_id: nil, payment_pending_at: nil) == 1
+  end
+
+  # Una liquidacion verificada que no pudo consumirse deja la asignacion
+  # bloqueada para conciliacion, sin consumirla ni permitir nuevas reservas.
+  def self.flag_reconciliation_needed!(user_coupon_id:, now: Time.current)
+    UserCoupon.where(id: user_coupon_id, used_at: nil, payment_pending_at: nil)
+              .update_all(payment_pending_at: now) == 1
   end
 
   # Consume solo si la liquidacion corresponde a la sesion y generacion activas;
@@ -68,7 +83,7 @@ class CouponRedemptionService
 
     scope = UserCoupon.where(id: user_coupon_id, used_at: nil, reservation_token: token)
     scope = scope.where(stripe_checkout_session_id: session_id) if session_id.present?
-    scope.update_all(used_at: Time.current, reserved_at: nil, reservation_token: nil,
+    scope.update_all(used_at: Time.current, reserved_at: nil, reservation_token: nil, checkout_params: nil,
                      stripe_checkout_session_id: nil, payment_pending_at: nil) == 1
   end
 
