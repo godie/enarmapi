@@ -9,6 +9,8 @@ class StripeService
   class InvalidCoupon < StandardError; end
 
   DEFAULT_APP_URL = FrontendUrl::DEFAULT_ORIGIN
+  DEFAULT_INVOICE_LIMIT = 12
+  MAX_INVOICE_LIMIT = 12
 
   # Precios del servidor: el cliente nunca manda el monto.
   PLANS = {
@@ -108,6 +110,25 @@ class StripeService
 
       Stripe.api_key = secret_key
       Stripe::Subscription.update(stripe_subscription_id, { cancel_at_period_end: true })
+    end
+
+    def create_billing_portal_session(customer_id:, return_url:)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      validated_return_url = validate_redirect_url!(return_url)
+      Stripe.api_key = secret_key
+      Stripe::BillingPortal::Session.create(
+        customer: customer_id,
+        return_url: validated_return_url
+      )
+    end
+
+    def list_invoices(customer_id:, limit: DEFAULT_INVOICE_LIMIT)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      capped_limit = [ [ limit.to_i, 1 ].max, MAX_INVOICE_LIMIT ].min
+      Stripe.api_key = secret_key
+      Stripe::Invoice.list(customer: customer_id, limit: capped_limit)
     end
 
     # Monto en la unidad mayor (para mostrar). 0 si el plan no existe.

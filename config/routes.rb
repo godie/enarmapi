@@ -39,6 +39,8 @@ Rails.application.routes.draw do
   delete "v2/admin/flashcards/:id", to: "v2_admin#destroy_flashcard"
   get "v2/payments/plans", to: "v2_payments#plans"
   post "v2/payments/create-checkout-session", to: "v2_payments#create_checkout_session"
+  post "v2/payments/billing-portal-session", to: "v2_payments#create_billing_portal_session"
+  get "v2/payments/invoices", to: "v2_payments#invoices"
   get "v2/payments/subscription", to: "v2_payments#subscription"
   post "v2/payments/subscription/cancel", to: "v2_payments#cancel_subscription"
   post "v2/payments/webhook", to: "v2_payments#webhook"
