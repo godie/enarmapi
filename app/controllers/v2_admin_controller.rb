@@ -8,6 +8,9 @@ class V2AdminController < ApplicationController
 
   INVALID_AI_SETTINGS_MESSAGE = "Configuración de IA inválida".freeze
   AI_TEST_PROMPT = 'Responde solo {"ok":true}'.freeze
+  AI_TEST_OPEN_TIMEOUT = 5
+  AI_TEST_READ_TIMEOUT = 8
+  AI_TEST_MAX_RETRIES = 0
 
   # GET /v2/admin/clinical_cases/review_summary
   def clinical_cases_review_summary
@@ -83,9 +86,14 @@ class V2AdminController < ApplicationController
     render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content
   end
 
-  # POST /v2/admin/ai_settings/test — una completion minima, sin ecos del proveedor.
+  # POST /v2/admin/ai_settings/test — una completion minima fail-fast, sin reintentos ni ecos del proveedor.
   def test_ai_settings
-    provider = AiProvider.from_active
+    provider = AiProvider.from_active(
+      open_timeout: AI_TEST_OPEN_TIMEOUT,
+      read_timeout: AI_TEST_READ_TIMEOUT,
+      max_retries: AI_TEST_MAX_RETRIES,
+      total_timeout: AI_TEST_OPEN_TIMEOUT + AI_TEST_READ_TIMEOUT
+    )
     AiProvider.parse_json(provider.generate_text(AI_TEST_PROMPT))
     render json: { ok: true, message: "Conexión con el proveedor de IA verificada" }
   rescue AiProvider::NotConfigured

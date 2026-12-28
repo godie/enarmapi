@@ -62,8 +62,8 @@ Rails.application.configure do
   # if scaled to multiple Puma workers or instances.
   config.cache_store = :memory_store
 
-  # Replace the default in-process and non-durable queuing backend for Active Job.
-  # config.active_job.queue_adapter = :resque
+  # Durable MySQL-backed Active Job adapter (runs via SOLID_QUEUE_IN_PUMA=1 or bin/jobs).
+  config.active_job.queue_adapter = :solid_queue
 
   # Ignore bad email addresses and do not raise email delivery errors.
   # Set this to true and configure the email server for immediate delivery to raise delivery errors.

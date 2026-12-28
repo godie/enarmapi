@@ -33,14 +33,16 @@ class AiProvider
   }.freeze
 
   OPEN_TIMEOUT = 8
-  READ_TIMEOUT = 60
+  READ_TIMEOUT = 30
   MAX_RETRIES = 2 # 1 intento inicial + hasta 2 reintentos
+  TOTAL_TIMEOUT = 60 # Presupuesto maximo total entre intentos y esperas
   MAX_RESPONSE_BYTES = 1.megabyte
   RETRYABLE_STATUS = [ 429, 500, 502, 503, 504 ].freeze
   NOT_CONFIGURED_MESSAGE = "La generacion con IA todavia no esta disponible".freeze
   ERROR_MESSAGE = "El proveedor de IA no respondio correctamente".freeze
   INVALID_RESPONSE_MESSAGE = "La respuesta del proveedor no es valida".freeze
   DEFAULT_SLEEPER = ->(seconds) { Kernel.sleep(seconds) }
+  DEFAULT_CLOCK = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
   BLOCKED_NETWORKS = %w[
     0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16
     172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4
@@ -48,7 +50,7 @@ class AiProvider
     ::ffff:0:0/96 64:ff9b::/96 2002::/16
   ].map { |cidr| IPAddr.new(cidr) }.freeze
 
-  attr_reader :name, :api_key, :base_url, :model
+  attr_reader :name, :api_key, :base_url, :model, :open_timeout, :read_timeout, :max_retries, :total_timeout
 
   def self.configured?(env = ENV)
     return AiSettings.effective_config.present? if env.equal?(ENV)
@@ -58,16 +60,16 @@ class AiProvider
     false
   end
 
-  def self.from_env(env = ENV, sleeper: DEFAULT_SLEEPER)
-    new(env, sleeper: sleeper)
+  def self.from_env(env = ENV, sleeper: DEFAULT_SLEEPER, **options)
+    new(env, sleeper: sleeper, **options)
   end
 
   # Proveedor activo segun configuracion en BD (preferida) o ENV (fallback).
-  def self.from_active(sleeper: DEFAULT_SLEEPER)
+  def self.from_active(sleeper: DEFAULT_SLEEPER, **options)
     config = AiSettings.effective_config
     raise NotConfigured, NOT_CONFIGURED_MESSAGE unless config
 
-    new(AiSettings.provider_env(config), sleeper: sleeper)
+    new(AiSettings.provider_env(config), sleeper: sleeper, **options)
   end
 
   def self.default_base_url_for(name)
@@ -77,9 +79,16 @@ class AiProvider
     nil
   end
 
-  def initialize(env = ENV, sleeper: DEFAULT_SLEEPER)
+  def initialize(env = ENV, sleeper: DEFAULT_SLEEPER, open_timeout: OPEN_TIMEOUT,
+                 read_timeout: READ_TIMEOUT, max_retries: MAX_RETRIES,
+                 total_timeout: TOTAL_TIMEOUT, clock: DEFAULT_CLOCK)
     @env = env
     @sleeper = sleeper
+    @clock = clock
+    @open_timeout = open_timeout
+    @read_timeout = read_timeout
+    @max_retries = max_retries
+    @total_timeout = total_timeout
     @name = env["AI_PROVIDER"].to_s.strip.downcase.presence || DEFAULT_PROVIDER
     raise NotConfigured, NOT_CONFIGURED_MESSAGE unless PROVIDERS.include?(@name)
 
@@ -204,8 +213,13 @@ class AiProvider
                           { inline_data: { mime_type: "application/pdf",
                                            data: Base64.strict_encode64(pdf_bytes) } } ]
                       : { text: prompt }
-    with_retries do
-      client = GenerativeAiService.client(model: model, api_key: api_key)
+    with_retries do |remaining|
+      client = GenerativeAiService.client(
+        model: model,
+        api_key: api_key,
+        open_timeout: [ @open_timeout, remaining ].min,
+        read_timeout: [ @read_timeout, remaining ].min
+      )
       response = client.generate_content({ contents: { role: "user", parts: parts } })
       text = response.content.to_s
       # El SDK de Gemini no expone streaming de respuesta: se acota antes de
@@ -214,6 +228,8 @@ class AiProvider
 
       text
     end
+  rescue Faraday::TimeoutError, Faraday::ConnectionFailed, Timeout::Error
+    raise TransientProviderError, ERROR_MESSAGE
   end
 
   def openai_text(prompt, pdf_bytes)
@@ -263,7 +279,7 @@ class AiProvider
     # certificado y cabecera Host, pero conecta solo a esta IP.
     pinned_ips = @validated_addresses
 
-    with_retries do
+    with_retries do |remaining|
       request = Net::HTTP::Post.new(uri.request_uri)
       request["Content-Type"] = "application/json"
       request["Accept"] = "application/json"
@@ -275,8 +291,8 @@ class AiProvider
       http.use_ssl = uri.scheme == "https"
       http.verify_mode = OpenSSL::SSL::VERIFY_PEER if http.use_ssl?
       # Net::HTTP no sigue redirects por defecto.
-      http.open_timeout = OPEN_TIMEOUT
-      http.read_timeout = READ_TIMEOUT
+      http.open_timeout = [ @open_timeout, remaining ].min
+      http.read_timeout = [ @read_timeout, remaining ].min
       payload = read_limited_response(http, request)
       yield JSON.parse(payload)
     end
@@ -308,16 +324,24 @@ class AiProvider
     RETRYABLE_STATUS.include?(code) ? TransientProviderError : ProviderError
   end
 
-  # Solo reintenta errores transitorios; el retardo se pasa explicitamente.
+  # Solo reintenta errores transitorios dentro del presupuesto total de tiempo.
   def with_retries
     attempts = 0
+    deadline = @clock.call + @total_timeout
     begin
-      attempts += 1
-      yield
-    rescue TransientProviderError
-      raise if attempts > MAX_RETRIES
+      remaining = deadline - @clock.call
+      raise TransientProviderError, ERROR_MESSAGE if remaining <= 0
 
-      @sleeper.call(0.5 * attempts)
+      attempts += 1
+      yield remaining
+    rescue TransientProviderError
+      raise if attempts > @max_retries
+
+      delay = 0.5 * attempts
+      remaining_after = deadline - @clock.call
+      raise if remaining_after <= delay
+
+      @sleeper.call(delay)
       retry
     end
   end

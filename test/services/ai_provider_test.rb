@@ -223,4 +223,105 @@ class AiProviderTest < ActiveSupport::TestCase
       end
     end
   end
+
+  test "per-attempt timeouts and total retry budget stop retries once budget is exhausted" do
+    now = 0.0
+    clock = -> { now }
+    slept = []
+    sleeper = lambda do |seconds|
+      slept << seconds
+      now += seconds
+    end
+
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return do
+        now += 7.0
+        { status: 503, body: "busy" }
+      end
+
+    provider = AiProvider.from_env(
+      provider_env,
+      sleeper: sleeper,
+      clock: clock,
+      open_timeout: 5,
+      read_timeout: 10,
+      max_retries: 3,
+      total_timeout: 10
+    )
+
+    error = assert_raises(AiProvider::TransientProviderError) { provider.generate_text("Q") }
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+    # First attempt used 7s (3s left > 0.5s delay -> retries once), second attempt used 7s (exceeded 10s budget -> stops)
+    assert_requested(:post, "https://openrouter.ai/api/v1/chat/completions", times: 2)
+    assert_equal [ 0.5 ], slept
+  end
+
+  test "stalled provider request fails within configured timeout with neutral error" do
+    observed_open = nil
+    observed_read = nil
+    Net::HTTP.any_instance.stubs(:open_timeout=).with { |v| observed_open = v; true }
+    Net::HTTP.any_instance.stubs(:read_timeout=).with { |v| observed_read = v; true }
+
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").to_timeout
+
+    provider = AiProvider.from_env(
+      provider_env,
+      sleeper: @sleeper,
+      open_timeout: 5,
+      read_timeout: 8,
+      max_retries: 0,
+      total_timeout: 13
+    )
+
+    error = assert_raises(AiProvider::TransientProviderError) { provider.generate_text("Q") }
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+    assert_in_delta 5, observed_open, 0.1
+    assert_in_delta 8, observed_read, 0.1
+    assert_empty @slept
+  end
+
+  test "google provider propagates timeouts to Gemini client and rescues Faraday::TimeoutError" do
+    captured_timeouts = nil
+    fake_client = Object.new
+    fake_client.define_singleton_method(:generate_content) do |_payload|
+      raise Faraday::TimeoutError, "execution expired"
+    end
+
+    GenerativeAiService.stubs(:client).with do |kwargs|
+      captured_timeouts = kwargs.slice(:open_timeout, :read_timeout)
+      true
+    end.returns(fake_client)
+
+    provider = AiProvider.from_env(
+      { "GOOGLE_API_KEY" => "synthetic-google-key" },
+      sleeper: @sleeper,
+      open_timeout: 5,
+      read_timeout: 8,
+      max_retries: 0,
+      total_timeout: 13
+    )
+
+    error = assert_raises(AiProvider::TransientProviderError) { provider.generate_text("Q") }
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+    assert_in_delta 5, captured_timeouts[:open_timeout], 0.1
+    assert_in_delta 8, captured_timeouts[:read_timeout], 0.1
+  end
+
+  test "max_retries zero disables retries on retryable HTTP statuses" do
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 503, body: "busy")
+
+    provider = AiProvider.from_env(
+      provider_env,
+      sleeper: @sleeper,
+      open_timeout: 5,
+      read_timeout: 8,
+      max_retries: 0,
+      total_timeout: 13
+    )
+
+    assert_raises(AiProvider::TransientProviderError) { provider.generate_text("Q") }
+    assert_requested(:post, "https://openrouter.ai/api/v1/chat/completions", times: 1)
+    assert_empty @slept
+  end
 end
