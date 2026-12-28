@@ -334,7 +334,7 @@ class StripeServiceTest < ActiveSupport::TestCase
     t0 = Time.current
     payload = JSON.generate({
       mode: "subscription",
-      metadata: { "reservation_token" => "tok_short" },
+      metadata: { "reservation_token" => "tok_short", "plan" => "premium_monthly" },
       expires_at: (t0 + 35.minutes).to_i
     })
     assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_short", now: t0,
@@ -355,6 +355,35 @@ class StripeServiceTest < ActiveSupport::TestCase
     assert_equal payload, user_coupon.checkout_params
   end
 
+  test "refuses a retry for a different plan without releasing the reservation" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    coupon = Coupon.create!(code: "PLAN20", coupon_type: "percentage", expiration_date: 1.week.from_now,
+                            percent_off: 20, stripe_coupon_id: "coupon_plan20")
+    user_coupon = @user.user_coupons.create!(coupon: coupon)
+    payload = JSON.generate({
+      mode: "subscription",
+      metadata: { "reservation_token" => "tok_plan", "plan" => "premium_otro" },
+      expires_at: (Time.current + 35.minutes).to_i
+    })
+    assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_plan", checkout_params: payload)
+    Stripe::Checkout::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidCoupon) do
+      StripeService.create_checkout_session(
+        user: @user, plan_id: "premium_monthly",
+        success_url: "https://enarm.test/ok", cancel_url: "https://enarm.test/ko",
+        coupon_code: "PLAN20"
+      )
+    end
+
+    user_coupon.reload
+    assert_equal "tok_plan", user_coupon.reservation_token
+    assert_equal payload, user_coupon.checkout_params
+    assert_nil user_coupon.stripe_checkout_session_id
+    assert_nil user_coupon.payment_pending_at
+  end
+
   test "reuses the active reservation token instead of opening another generation" do
     StripeService.stubs(:secret_key).returns("sk_test_123")
     StripeService.stubs(:app_url).returns("https://enarm.test")
@@ -363,7 +392,7 @@ class StripeServiceTest < ActiveSupport::TestCase
     user_coupon = @user.user_coupons.create!(coupon: coupon)
     payload = JSON.generate({
       mode: "subscription",
-      metadata: { "reservation_token" => "tok_other" },
+      metadata: { "reservation_token" => "tok_other", "plan" => "premium_monthly" },
       expires_at: (Time.current + 35.minutes).to_i
     })
     assert CouponRedemptionService.reserve!(user_coupon: user_coupon, token: "tok_other", checkout_params: payload)

@@ -90,7 +90,8 @@ class StripeService
           stored_params = user_coupon.checkout_params
           retry_params = stored_params.present? ? JSON.parse(stored_params) : nil
           remaining = retry_params && retry_params["expires_at"].to_i - now.to_i
-          if remaining.nil? || remaining < CouponRedemptionService::MIN_RETRY_EXPIRY_WINDOW.to_i
+          if remaining.nil? || remaining < CouponRedemptionService::MIN_RETRY_EXPIRY_WINDOW.to_i ||
+             retry_params.dig("metadata", "plan") != plan_id
             raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
           end
           reservation_token = active_token
