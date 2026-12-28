@@ -54,6 +54,8 @@ class ApplicationController < ActionController::API
 
   rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
 
+  rescue_from ActiveRecord::ValueTooLong, with: :render_value_too_long
+
   rescue_from FrontendUrl::InvalidOrigin, with: :render_frontend_origin_unavailable
 
   # Los 500 deben devolver JSON: el frontend distingue el error del servidor
@@ -67,6 +69,14 @@ class ApplicationController < ActionController::API
   def render_not_found(exception)
     Rails.logger.warn("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
     render json: { error: "No se encontró el recurso solicitado.", error_code: "record_not_found" }, status: :not_found
+  end
+
+  def render_value_too_long(exception)
+    Rails.logger.warn("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
+    render json: {
+      error: "Uno de los campos excede la longitud máxima permitida.",
+      error_code: "validation_failed"
+    }, status: :unprocessable_content
   end
 
   def render_frontend_origin_unavailable(_exception)
