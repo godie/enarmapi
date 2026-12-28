@@ -136,21 +136,28 @@ class V2PaymentsController < ApplicationController
   end
 
   # GET /v2/payments/invoices
-  # Devuelve las facturas mas recientes del cliente en Stripe (maximo 12).
+  # Devuelve las facturas mas recientes de todos los clientes de Stripe
+  # vinculados a las suscripciones del usuario (maximo 12).
   def invoices
-    customer_id = stripe_customer_id_for(Current.user)
-    if customer_id.blank?
+    customer_ids = stripe_customer_ids_for(Current.user)
+    if customer_ids.empty?
       return render json: { invoices: [] }, status: :ok
     end
 
-    invoice_list = StripeService.list_invoices(
-      customer_id: customer_id,
-      limit: StripeService::DEFAULT_INVOICE_LIMIT
-    )
-    raw_invoices = field(invoice_list, :data) || Array(invoice_list)
+    raw_invoices = customer_ids.flat_map do |customer_id|
+      invoice_list = StripeService.list_invoices(
+        customer_id: customer_id,
+        limit: StripeService::DEFAULT_INVOICE_LIMIT
+      )
+      field(invoice_list, :data) || Array(invoice_list)
+    end
+    raw_invoices = raw_invoices.each_with_index
+                              .sort_by { |invoice, index| [ -field(invoice, :created).to_i, index ] }
+                              .first(StripeService::MAX_INVOICE_LIMIT)
+                              .map(&:first)
 
     render json: {
-      invoices: raw_invoices.first(StripeService::MAX_INVOICE_LIMIT).map { |invoice| serialize_invoice(invoice) }
+      invoices: raw_invoices.map { |invoice| serialize_invoice(invoice) }
     }, status: :ok
   rescue StripeService::NotConfigured
     render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
@@ -287,6 +294,14 @@ class V2PaymentsController < ApplicationController
       user.subscriptions.where.not(stripe_customer_id: [ nil, "" ])
           .order(created_at: :desc, id: :desc)
           .pick(:stripe_customer_id)
+  end
+
+  # Todos los clientes de Stripe asociados a las suscripciones del usuario,
+  # mas recientes primero y sin repetidos.
+  def stripe_customer_ids_for(user)
+    user.subscriptions.where.not(stripe_customer_id: [ nil, "" ])
+        .order(created_at: :desc, id: :desc)
+        .pluck(:stripe_customer_id).uniq
   end
 
   def mark_user_coupon_used(metadata)

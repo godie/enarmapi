@@ -454,6 +454,42 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "cus_inv_secret"
   end
 
+  test "invoices merges newest first across every customer linked to the user's subscriptions" do
+    newer_customer = "cus_multi_new"
+    older_customer = "cus_multi_old"
+    Subscription.create!(user: @user, plan: "premium_monthly", status: "active",
+                         stripe_subscription_id: "sub_multi_new", stripe_customer_id: newer_customer)
+    Subscription.create!(user: @user, plan: "premium_monthly", status: "canceled",
+                         stripe_subscription_id: "sub_multi_old", stripe_customer_id: older_customer)
+    Subscription.create!(user: @user, plan: "premium_monthly", status: "incomplete",
+                         stripe_subscription_id: "sub_multi_dup", stripe_customer_id: older_customer)
+    Subscription.create!(user: users(:player_two), plan: "premium_monthly", status: "active",
+                         stripe_subscription_id: "sub_multi_other", stripe_customer_id: "cus_multi_other")
+
+    now = Time.utc(2026, 12, 15, 12, 0, 0).to_i
+    invoice_for = lambda do |id, created|
+      stub(
+        id: id, number: id, status: "paid", amount_paid: 9900, amount_due: 9900,
+        currency: "mxn", created: created,
+        hosted_invoice_url: "https://invoice.stripe.com/#{id}",
+        invoice_pdf: "https://pay.stripe.com/#{id}/pdf",
+        customer: "cus_multi_hidden"
+      )
+    end
+    StripeService.expects(:list_invoices).with(customer_id: newer_customer, limit: 12)
+      .returns(stub(data: [ invoice_for.call("in_new_1", now), invoice_for.call("in_new_2", now - 10.days.to_i) ]))
+    StripeService.expects(:list_invoices).with(customer_id: older_customer, limit: 12)
+      .returns(stub(data: [ invoice_for.call("in_old_1", now - 5.days.to_i) ]))
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal [ "in_new_1", "in_old_1", "in_new_2" ], json_response["invoices"].map { |invoice| invoice["id"] }
+    assert_not_includes response.body, "cus_multi_new"
+    assert_not_includes response.body, "cus_multi_old"
+    assert_not_includes response.body, "cus_multi_other"
+  end
+
   test "invoices returns 502 on StripeError without leaking raw error" do
     Subscription.create!(
       user: @user, plan: "premium_monthly", status: "active",
