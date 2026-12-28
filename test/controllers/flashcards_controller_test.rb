@@ -48,6 +48,55 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_includes json.map { |uf| uf["flashcard_id"] }, @flashcard.id
   end
 
+  test "should filter due flashcards by category_id while preserving visibility rules" do
+    other_category = categories(:two)
+    other_card = Flashcard.create!(
+      front: "Other Category Q",
+      back: "Other Category A",
+      category_id: other_category.id,
+      status: "published",
+      user: @author
+    )
+    author_pending_in_category = Flashcard.create!(
+      front: "Author Pending Q",
+      back: "Author Pending A",
+      category_id: @category.id,
+      status: "waiting_approval",
+      user: @author
+    )
+    other_player_pending_in_category = Flashcard.create!(
+      front: "Other Player Pending Q",
+      back: "Other Player Pending A",
+      category_id: @category.id,
+      status: "waiting_approval",
+      user: @other_player
+    )
+
+    UserFlashcard.create!(user: @author, flashcard: @flashcard)
+    UserFlashcard.create!(user: @author, flashcard: other_card)
+    UserFlashcard.create!(user: @author, flashcard: author_pending_in_category)
+    UserFlashcard.create!(user: @author, flashcard: other_player_pending_in_category)
+
+    # Scoped to @category: includes published and author's own waiting_approval in @category,
+    # excludes cards in other_category and another player's waiting_approval card
+    get "/flashcards/due", params: { category_id: @category.id }, headers: player_auth_headers(@author)
+    assert_response :success
+    scoped_ids = JSON.parse(response.body).map { |uf| uf["flashcard_id"] }
+    assert_includes scoped_ids, @flashcard.id
+    assert_includes scoped_ids, author_pending_in_category.id
+    assert_not_includes scoped_ids, other_card.id
+    assert_not_includes scoped_ids, other_player_pending_in_category.id
+
+    # Unscoped: still returns due cards across all categories visible to @author
+    get "/flashcards/due", headers: player_auth_headers(@author), as: :json
+    assert_response :success
+    unscoped_ids = JSON.parse(response.body).map { |uf| uf["flashcard_id"] }
+    assert_includes unscoped_ids, @flashcard.id
+    assert_includes unscoped_ids, other_card.id
+    assert_includes unscoped_ids, author_pending_in_category.id
+    assert_not_includes unscoped_ids, other_player_pending_in_category.id
+  end
+
   test "should get show when authenticated" do
     get "/flashcards/#{@flashcard.id}", headers: player_auth_headers(@author), as: :json
     assert_response :success

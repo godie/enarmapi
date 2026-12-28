@@ -16,10 +16,13 @@ class FlashcardsController < ApplicationController
 
   # GET /flashcards/due
   def due
+    visible_flashcards = Flashcard.visible_to(Current.user)
+    visible_flashcards = visible_flashcards.where(category_id: params[:category_id]) if params[:category_id].present?
+
     @due_cards = Current.user.user_flashcards
                               .due
                               .joins(:flashcard)
-                              .merge(Flashcard.visible_to(Current.user))
+                              .merge(visible_flashcards)
                               .includes(:flashcard)
     render json: @due_cards.as_json(include: :flashcard)
   end
