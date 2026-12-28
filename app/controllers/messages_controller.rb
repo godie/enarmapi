@@ -16,10 +16,9 @@ class MessagesController < ApplicationController
     offset = (pagination[:page] - 1) * per_page
     current_id = Current.user.id
 
-    latest_messages = Message.find_by_sql([
+    ranked_subquery = Message.sanitize_sql_array([
       <<~SQL.squish,
-        SELECT ranked.id, ranked.peer_id, ranked.content, ranked.created_at
-        FROM (
+        (
           SELECT
             messages.id,
             CASE WHEN messages.sender_id = ? THEN messages.receiver_id ELSE messages.sender_id END AS peer_id,
@@ -33,13 +32,19 @@ class MessagesController < ApplicationController
           INNER JOIN users
             ON users.id = CASE WHEN messages.sender_id = ? THEN messages.receiver_id ELSE messages.sender_id END
           WHERE messages.sender_id = ? OR messages.receiver_id = ?
-        ) ranked
-        WHERE ranked.rn = 1
-        ORDER BY ranked.created_at DESC, ranked.id DESC
-        LIMIT ? OFFSET ?
+        ) AS ranked
       SQL
-      current_id, current_id, current_id, current_id, current_id, per_page, offset
+      current_id, current_id, current_id, current_id, current_id
     ])
+
+    latest_messages = Message.unscoped
+                             .from(ranked_subquery)
+                             .select("ranked.id, ranked.peer_id, ranked.content, ranked.created_at")
+                             .where("ranked.rn = 1")
+                             .order(Arel.sql("ranked.created_at DESC, ranked.id DESC"))
+                             .limit(per_page)
+                             .offset(offset)
+                             .to_a
 
     if latest_messages.empty?
       render json: []
