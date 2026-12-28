@@ -9,38 +9,55 @@ class MessagesController < ApplicationController
     store: RATE_LIMIT_STORE_PROXY, by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
 
   # GET /messages
-  # List recent conversations
+  # List recent conversations ordered by latest message recency
   def index
-    # This is a bit complex for a simple query, but let's do a basic version
-    sent_ids = Current.user.sent_messages.select(:receiver_id).distinct.pluck(:receiver_id)
-    received_ids = Current.user.received_messages.select(:sender_id).distinct.pluck(:sender_id)
-    user_ids = (sent_ids + received_ids).uniq
+    pagination = pagination_params(default_per_page: DEFAULT_PER_PAGE)
+    per_page = pagination[:per_page]
+    offset = (pagination[:page] - 1) * per_page
+    current_id = Current.user.id
 
-    @users = User.where(id: user_ids).order(:id).paginate(pagination_params(default_per_page: DEFAULT_PER_PAGE))
-    page_user_ids = @users.map(&:id)
+    latest_messages = Message.find_by_sql([
+      <<~SQL.squish,
+        SELECT ranked.id, ranked.peer_id, ranked.content, ranked.created_at
+        FROM (
+          SELECT
+            messages.id,
+            CASE WHEN messages.sender_id = ? THEN messages.receiver_id ELSE messages.sender_id END AS peer_id,
+            messages.content,
+            messages.created_at,
+            ROW_NUMBER() OVER (
+              PARTITION BY CASE WHEN messages.sender_id = ? THEN messages.receiver_id ELSE messages.sender_id END
+              ORDER BY messages.created_at DESC, messages.id DESC
+            ) AS rn
+          FROM messages
+          INNER JOIN users
+            ON users.id = CASE WHEN messages.sender_id = ? THEN messages.receiver_id ELSE messages.sender_id END
+          WHERE messages.sender_id = ? OR messages.receiver_id = ?
+        ) ranked
+        WHERE ranked.rn = 1
+        ORDER BY ranked.created_at DESC, ranked.id DESC
+        LIMIT ? OFFSET ?
+      SQL
+      current_id, current_id, current_id, current_id, current_id, per_page, offset
+    ])
 
-    if page_user_ids.empty?
+    if latest_messages.empty?
       render json: []
       return
     end
 
-    unread_counts = Message.where(receiver_id: Current.user.id, sender_id: page_user_ids, read_at: nil)
+    page_user_ids = latest_messages.map { |m| m[:peer_id].to_i }
+    users_by_id = User.where(id: page_user_ids).index_by(&:id)
+    ordered_users = page_user_ids.filter_map { |id| users_by_id[id] }
+    last_message_by_peer = latest_messages.index_by { |m| m[:peer_id].to_i }
+
+    unread_counts = Message.where(receiver_id: current_id, sender_id: page_user_ids, read_at: nil)
                            .group(:sender_id)
                            .count
-    sent_max = Message.where(sender_id: Current.user.id, receiver_id: page_user_ids)
-                      .group(:receiver_id)
-                      .maximum(:id)
-    received_max = Message.where(receiver_id: Current.user.id, sender_id: page_user_ids)
-                          .group(:sender_id)
-                          .maximum(:id)
-    candidate_ids = (sent_max.values + received_max.values).compact.uniq
-    candidate_messages = Message.where(id: candidate_ids).index_by(&:id)
-    specialties_by_user_id = User.specialty_names_for(@users)
+    specialties_by_user_id = User.specialty_names_for(ordered_users)
 
-    render json: @users.map { |u|
-      last_msg = [ candidate_messages[sent_max[u.id]], candidate_messages[received_max[u.id]] ]
-                   .compact
-                   .max_by { |m| [ m.created_at, m.id ] }
+    render json: ordered_users.map { |u|
+      last_msg = last_message_by_peer[u.id]
       preferences = u.preferences_hash
       {
         id: u.id,
