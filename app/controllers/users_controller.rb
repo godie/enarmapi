@@ -54,6 +54,14 @@ class UsersController < ApplicationController
   # GET /users
   def index
     users = User.order(id: :desc)
+    if params[:role].present?
+      role = params[:role].to_s.strip.downcase
+      unless User.roles.key?(role)
+        return render json: { error: "Rol inválido" }, status: :bad_request
+      end
+
+      users = users.where(role: role)
+    end
     if params[:q].present?
       query = "%#{params[:q].to_s.strip.downcase}%"
       users = users.where("LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q", q: query)
@@ -419,6 +427,8 @@ class UsersController < ApplicationController
       email: user.email,
       username: user.username,
       role: user.role,
+      email_verified: user.email_verified?,
+      email_verified_at: user.email_verified_at,
       created_at: user.created_at
     }
   end
