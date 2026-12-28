@@ -32,6 +32,7 @@ Rails.application.routes.draw do
   post "v2/admin/flashcards/:id/reject", to: "v2_admin#reject_flashcard"
   post "v2/admin/contributions/:id/approve", to: "v2_admin#approve_contribution"
   post "v2/admin/contributions/:id/reject", to: "v2_admin#reject_contribution"
+  get "v2/admin/question_contributions/pending", to: "v2_admin#pending_question_contributions"
   post "v2/admin/question_contributions/:id/approve", to: "v2_admin#approve_question_contribution"
   post "v2/admin/question_contributions/:id/reject", to: "v2_admin#reject_question_contribution"
   put "v2/admin/flashcards/:id", to: "v2_admin#update_flashcard"
