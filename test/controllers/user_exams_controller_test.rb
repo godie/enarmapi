@@ -269,7 +269,7 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
     eq_one = exam_questions(:eq_one_q_one)
 
-    UserExamAnswer.any_instance.stubs(:save!).raises(ActiveRecord::RecordNotUnique.new("Duplicate entry '1-1' for key 'idx_user_exam_answers'"))
+    UserExamAnswer.stubs(:insert_all!).raises(ActiveRecord::RecordNotUnique.new("Duplicate entry '1-1' for key 'idx_user_exam_answers'"))
 
     patch "/user_exams/#{user_exam.id}",
           params: {
@@ -280,8 +280,142 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unprocessable_content
     assert_equal "Respuesta duplicada para una pregunta de este examen", json_response["error"]
+    assert_equal "duplicate_answer", json_response["error_code"]
     assert_not_includes response.body, "Duplicate entry"
     assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "duplicate exam_question_id in the same payload hits unique index, rolls back, and returns 422" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+
+    assert_no_difference("UserExamAnswer.count") do
+      patch "/user_exams/#{user_exam.id}",
+            params: {
+              answers: [
+                { exam_question_id: eq_one.id, answer_id: answers(:one).id },
+                { exam_question_id: eq_one.id, answer_id: answers(:two).id }
+              ]
+            },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :unprocessable_content
+    assert_equal "Respuesta duplicada para una pregunta de este examen", json_response["error"]
+    assert_equal "duplicate_answer", json_response["error_code"]
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "empty answers array skips bulk insert and completes exam with score 0" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+
+    UserExamAnswer.expects(:insert_all!).never
+
+    assert_no_difference("UserExamAnswer.count") do
+      patch "/user_exams/#{user_exam.id}",
+            params: { answers: [] },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :success
+    assert_equal "completed", user_exam.reload.status
+    assert_equal 0, user_exam.score
+    assert_equal 0, json_response["score"]
+  end
+
+  test "answer_id belonging to a different question returns 404 and rolls back" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+    answer_from_other_question = answers(:four)
+
+    assert_no_difference("UserExamAnswer.count") do
+      patch "/user_exams/#{user_exam.id}",
+            params: {
+              answers: [ { exam_question_id: eq_one.id, answer_id: answer_from_other_question.id } ]
+            },
+            headers: player_auth_headers(player),
+            as: :json
+    end
+
+    assert_response :not_found
+    assert_equal "record_not_found", json_response["error_code"]
+    assert_equal "in_progress", user_exam.reload.status
+  end
+
+  test "non-integer or missing answer IDs return 404 and roll back" do
+    player = users(:player_one)
+    user_exam = UserExam.create!(user: player, exam: @exam, status: "in_progress", started_at: Time.current)
+    eq_one = exam_questions(:eq_one_q_one)
+
+    [
+      { exam_question_id: "abc", answer_id: answers(:one).id },
+      { exam_question_id: eq_one.id, answer_id: nil }
+    ].each do |bad_entry|
+      assert_no_difference("UserExamAnswer.count") do
+        patch "/user_exams/#{user_exam.id}",
+              params: { answers: [ bad_entry ] },
+              headers: player_auth_headers(player),
+              as: :json
+      end
+
+      assert_response :not_found
+      assert_equal "record_not_found", json_response["error_code"]
+      assert_equal "in_progress", user_exam.reload.status
+    end
+  end
+
+  test "GET /user_exams/:id executes a constant number of SQL queries regardless of question count" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    small_exam, _small_payload = build_exam_with_questions(5, player: player)
+    large_exam, _large_payload = build_exam_with_questions(25, player: player)
+
+    small_queries = count_sql_queries do
+      get "/user_exams/#{small_exam.id}", headers: headers, as: :json
+    end
+    assert_response :success
+    assert_equal 5, json_response.dig("exam", "exam_questions").size
+
+    large_queries = count_sql_queries do
+      get "/user_exams/#{large_exam.id}", headers: headers, as: :json
+    end
+    assert_response :success
+    assert_equal 25, json_response.dig("exam", "exam_questions").size
+
+    assert_equal small_queries, large_queries, "Expected constant SQL query count for show regardless of question count"
+    assert_operator large_queries, :<=, 7
+  end
+
+  test "PATCH /user_exams/:id executes a constant number of SQL queries regardless of answer count" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    small_exam, small_payload = build_exam_with_questions(5, player: player)
+    large_exam, large_payload = build_exam_with_questions(25, player: player)
+
+    # Stub achievements service so query count isolates the controller's exam grading path
+    Achievements::UnlockService.any_instance.stubs(:call).returns([])
+
+    small_queries = count_sql_queries do
+      patch "/user_exams/#{small_exam.id}", params: { answers: small_payload }, headers: headers, as: :json
+    end
+    assert_response :success
+    assert_equal 5, small_exam.reload.score
+
+    large_queries = count_sql_queries do
+      patch "/user_exams/#{large_exam.id}", params: { answers: large_payload }, headers: headers, as: :json
+    end
+    assert_response :success
+    assert_equal 25, large_exam.reload.score
+
+    assert_equal small_queries, large_queries, "Expected constant SQL query count for update regardless of answer count"
+    assert_operator large_queries, :<=, 15
   end
 
   test "unexpected internal error during update returns generic HTTP 500 JSON without leaking e.message" do
@@ -303,5 +437,36 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "sensitive internal failure detail"
     assert_not_includes response.body, "Ocurrió un error al procesar el examen"
     assert_equal "in_progress", user_exam.reload.status
+  end
+
+  private
+
+  def build_exam_with_questions(count, player:)
+    category = categories(:one)
+    exam = Exam.create!(name: "Query Count Exam #{count}", category: category, active: false)
+    payload = count.times.map do |i|
+      question = Question.create!(text: "Question #{count}-#{i}", category: category, status: :published)
+      correct_answer = Answer.create!(question: question, text: "Correct #{i}", is_correct: true, description: "Expl")
+      Answer.create!(question: question, text: "Wrong #{i}", is_correct: false, description: "Expl")
+      eq = ExamQuestion.create!(exam: exam, question: question, points: 1, position: i + 1)
+      { exam_question_id: eq.id, answer_id: correct_answer.id }
+    end
+    exam.update!(active: true)
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+    [ user_exam, payload ]
+  end
+
+  def count_sql_queries(&block)
+    ActiveRecord::Base.connection_pool.with_connection(&:clear_query_cache)
+    count = 0
+    callback = lambda do |_name, _start, _finish, _id, payload|
+      next if payload[:name] == "SCHEMA" || payload[:cached]
+      next if payload[:sql].match?(/\A(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i)
+
+      count += 1
+    end
+
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &block)
+    count
   end
 end
