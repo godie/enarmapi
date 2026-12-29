@@ -5,6 +5,7 @@ class CreateAiJobs < ActiveRecord::Migration[8.1]
       t.string :kind, null: false
       t.string :status, null: false, default: "queued"
       t.json :input_payload
+      t.string :idempotency_key
       t.json :result_payload
       t.string :error_message
       t.integer :error_status
@@ -15,5 +16,6 @@ class CreateAiJobs < ActiveRecord::Migration[8.1]
 
     add_index :ai_jobs, [ :user_id, :created_at ]
     add_index :ai_jobs, [ :status, :updated_at ]
+    add_index :ai_jobs, [ :user_id, :idempotency_key ], unique: true
   end
 end

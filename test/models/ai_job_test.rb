@@ -20,6 +20,17 @@ class AiJobTest < ActiveSupport::TestCase
     assert_not ActiveStorage::Blob.exists?(blob_id)
   end
 
+  test "expired_for_cleanup bounds payload retention for never-started queued jobs" do
+    stale = AiJob.create!(user: @user, kind: "generate_question", status: "queued",
+                          input_payload: { "prompt" => "Texto sensible" },
+                          created_at: 2.hours.ago)
+    fresh = AiJob.create!(user: @user, kind: "generate_question", status: "queued",
+                          input_payload: { "prompt" => "Texto reciente" })
+
+    assert_includes AiJob.expired_for_cleanup, stale
+    assert_not_includes AiJob.expired_for_cleanup, fresh
+  end
+
   test "claim_for_execution! only lets the first delivery start a job" do
     job = AiJob.create!(user: @user, kind: "generate_flashcards", status: "queued")
 

@@ -13,8 +13,8 @@ class AiJob < ApplicationRecord
   STATUSES = %w[queued running completed failed].freeze
   TERMINAL_STATUSES = %w[completed failed].freeze
   DEFAULT_RETENTION = 24.hours
+  ACTIVE_RETENTION = 1.hour
   STALE_RUNNING_AFTER = 1.hour
-  RESUBMISSION_WINDOW = 1.hour
 
   belongs_to :user
   has_one_attached :source_file
@@ -26,12 +26,10 @@ class AiJob < ApplicationRecord
 
   scope :expired_for_cleanup, ->(cutoff = DEFAULT_RETENTION.ago) {
     where(status: TERMINAL_STATUSES).where("updated_at < ?", cutoff)
+      .or(where.not(status: TERMINAL_STATUSES).where("created_at < ?", ACTIVE_RETENTION.ago))
   }
   scope :stale_running, ->(cutoff = STALE_RUNNING_AFTER.ago) {
     where(status: "running").where("started_at < ?", cutoff)
-  }
-  scope :active_since, ->(cutoff = RESUBMISSION_WINDOW.ago) {
-    where(status: %w[queued running]).where("created_at > ?", cutoff)
   }
 
   def admin_job?

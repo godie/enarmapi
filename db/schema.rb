@@ -54,6 +54,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
     t.string "kind", null: false
     t.string "status", default: "queued", null: false
     t.json "input_payload"
+    t.string "idempotency_key"
     t.json "result_payload"
     t.string "error_message"
     t.integer "error_status"
@@ -63,6 +64,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
     t.datetime "updated_at", null: false
     t.index ["status", "updated_at"], name: "index_ai_jobs_on_status_and_updated_at"
     t.index ["user_id", "created_at"], name: "index_ai_jobs_on_user_id_and_created_at"
+    t.index ["user_id", "idempotency_key"], name: "index_ai_jobs_on_user_id_and_idempotency_key", unique: true
     t.index ["user_id"], name: "index_ai_jobs_on_user_id"
   end
 
