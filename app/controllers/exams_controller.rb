@@ -15,14 +15,10 @@ class ExamsController < ApplicationController
     # front). Con ?page devuelve el objeto paginado del resto del proyecto.
     if params[:page].present?
       page = @exams.paginate(pagination_params(default_per_page: 20))
-      return render json: paginated_json(
-        page,
-        :exams,
-        page.as_json(include: { exam_questions: { include: :question } })
-      )
+      return render json: paginated_json(page, :exams, serialize_exams_index(page))
     end
 
-    render json: @exams, include: { exam_questions: { include: :question } }
+    render json: serialize_exams_index(@exams)
   end
 
   # GET /exams/1
@@ -164,8 +160,19 @@ class ExamsController < ApplicationController
     end
   end
 
+  def serialize_exams_index(records)
+    records = records.to_a
+    return [] if records.empty?
+
+    counts = ExamQuestion.where(exam_id: records.map(&:id)).group(:exam_id).count
+    records.map do |exam|
+      exam.as_json.merge("questions_count" => counts[exam.id] || 0)
+    end
+  end
+
   def set_exam
-    @exam = Exam.find(params[:id])
+    scope = action_name == "show" ? Exam.includes(exam_questions: :question) : Exam
+    @exam = scope.find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "No se encontró el examen solicitado.", error_code: "record_not_found" }, status: :not_found
   end
