@@ -110,6 +110,7 @@ Rails.application.routes.draw do
   post "ai/generate_clinical_case", to: "ai#generate_clinical_case"
   post "ai/bulk_create_exam", to: "ai#bulk_create_exam"
   post "v2/ai/generate-flashcards", to: "v2_ai#generate_flashcards"
+  get "v2/ai/jobs/:id", to: "v2_ai_jobs#show"
 
   get "leaderboard", to: "leaderboard#index"
 
