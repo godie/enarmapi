@@ -23,6 +23,7 @@ class AiQueueCheckTest < ActiveSupport::TestCase
     end
     ActiveJob::Base.queue_adapter = @previous_adapter
     SolidQueue::Job.delete_all
+    SolidQueue::Process.delete_all
   end
 
   def verify_and_consume
@@ -30,11 +31,17 @@ class AiQueueCheckTest < ActiveSupport::TestCase
     consumer = Thread.new { @task.invoke }
     # El consumidor real del adapter Solid Queue procesa el canario encolado.
     worker = SolidQueue::Worker.new(queues: [ "default" ], polling_interval: 0.05, threads: 1)
-    worker.start
-    consumer.join(2)
-    worker.stop
-    raise "El verificador no termino a tiempo" if consumer.alive?
-
+    begin
+      worker.start
+      consumer.join(2)
+    ensure
+      worker.stop
+      consumer.join(2)
+      # SolidQueue::Worker#stop no cierra su self-pipe: hacerlo aqui evita
+      # descriptores y hilos colgados al finalizar la suite.
+      worker.instance_variable_get(:@self_pipe)&.each_value { |io| io.close unless io.closed? }
+      assert_not consumer.alive?, "El verificador no termino a tiempo"
+    end
     consumer.value
   end
 
