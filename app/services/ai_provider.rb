@@ -220,7 +220,9 @@ class AiProvider
         open_timeout: [ @open_timeout, remaining ].min,
         read_timeout: [ @read_timeout, remaining ].min
       )
-      response = client.generate_content({ contents: { role: "user", parts: parts } })
+      response = within_deadline(remaining) do
+        client.generate_content({ contents: { role: "user", parts: parts } })
+      end
       text = response.content.to_s
       # El SDK de Gemini no expone streaming de respuesta: se acota antes de
       # devolverla al parseo para no materializar salidas desmedidas.
@@ -293,7 +295,7 @@ class AiProvider
       # Net::HTTP no sigue redirects por defecto.
       http.open_timeout = [ @open_timeout, remaining ].min
       http.read_timeout = [ @read_timeout, remaining ].min
-      payload = read_limited_response(http, request)
+      payload = within_deadline(remaining) { read_limited_response(http, request) }
       yield JSON.parse(payload)
     end
   rescue JSON::ParserError, SocketError, IOError, Timeout::Error, SystemCallError,
@@ -322,6 +324,12 @@ class AiProvider
 
   def error_for_status(code)
     RETRYABLE_STATUS.include?(code) ? TransientProviderError : ProviderError
+  end
+
+  # Presupuesto de pared para una solicitud completa: read_timeout aplica por
+  # lectura, no al total de la respuesta (incluidos chunks lentos).
+  def within_deadline(seconds)
+    Timeout.timeout([ seconds.to_f, 0.001 ].max) { yield }
   end
 
   # Solo reintenta errores transitorios dentro del presupuesto total de tiempo.

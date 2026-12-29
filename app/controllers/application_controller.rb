@@ -150,6 +150,16 @@ class ApplicationController < ActionController::API
     per_page ? { page: normalized_page, per_page: per_page } : { page: normalized_page }
   end
 
+  # Sobre estandar de paginacion para colecciones de will_paginate.
+  def paginated_json(collection, key, items)
+    {
+      current_page: collection.current_page,
+      per_page: collection.per_page,
+      total_entries: collection.total_entries,
+      key => items
+    }
+  end
+
   def decoded_token
     header = request.headers["Authorization"]
     header = header.split(" ").last if header

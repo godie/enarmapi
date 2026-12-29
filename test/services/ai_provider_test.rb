@@ -307,6 +307,44 @@ class AiProviderTest < ActiveSupport::TestCase
     assert_in_delta 8, captured_timeouts[:read_timeout], 0.1
   end
 
+  test "a slow successful HTTP response is bounded by the total wall-clock deadline" do
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return do
+        sleep 0.4
+        { status: 200,
+          body: { choices: [ { message: { content: "{\"ok\":true}" } } ] }.to_json,
+          headers: { "Content-Type" => "application/json" } }
+      end
+
+    provider = AiProvider.from_env(provider_env, sleeper: @sleeper,
+                                   open_timeout: 5, read_timeout: 8, max_retries: 0, total_timeout: 0.05)
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(AiProvider::TransientProviderError) { provider.generate_text("Q") }
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+    assert_operator elapsed, :<, 0.3, "la respuesta lenta debio cortarse en el presupuesto total"
+  end
+
+  test "a slow successful Google response is bounded by the total wall-clock deadline" do
+    fake_client = Object.new
+    fake_client.define_singleton_method(:generate_content) do |_payload|
+      sleep 0.4
+      Struct.new(:content).new("{\"ok\":true}")
+    end
+    GenerativeAiService.stubs(:client).returns(fake_client)
+
+    provider = AiProvider.from_env({ "GOOGLE_API_KEY" => "synthetic-google-key" },
+                                   sleeper: @sleeper, open_timeout: 5, read_timeout: 8,
+                                   max_retries: 0, total_timeout: 0.05)
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(AiProvider::TransientProviderError) { provider.generate_text("Q") }
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    assert_equal AiProvider::ERROR_MESSAGE, error.message
+    assert_operator elapsed, :<, 0.3, "la respuesta lenta debio cortarse en el presupuesto total"
+  end
+
   test "max_retries zero disables retries on retryable HTTP statuses" do
     stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
       .to_return(status: 503, body: "busy")

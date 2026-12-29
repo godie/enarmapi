@@ -55,8 +55,13 @@ class SerializationWhitelistTest < ActionDispatch::IntegrationTest
   end
 
   test "no player representation leaks the internal key fields" do
-    [ "/exams", "/exams?page=1", "/exams/#{@exam.id}",
-      "/clinical_cases/#{@case.id}", "/user_exams/#{@user_exam.id}" ].each do |path|
+    [ "/exams", "/exams?page=1" ].each do |path|
+      get path, headers: @player_headers, as: :json
+      assert_response :success, path
+      assert_no_internal_keys(response.body, path)
+    end
+
+    [ "/exams/#{@exam.id}", "/clinical_cases/#{@case.id}", "/user_exams/#{@user_exam.id}" ].each do |path|
       get path, headers: @player_headers, as: :json
       assert_response :success, path
       assert_no_internal_keys(response.body, path)
