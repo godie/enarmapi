@@ -65,9 +65,7 @@ Rails.application.configure do
   # Durable MySQL-backed Active Job adapter. En Render se habilita el consumo
   # con SOLID_QUEUE_IN_PUMA=1 (plugin ya cargado en config/puma.rb), sin servicio
   # adicional: primero ejecutar db:migrate y verificar con bin/rails ai_queue:verify.
-  # Mientras no haya consumidor activo, solo se encolan los trabajos.
-  config.active_job.queue_adapter = ENV["SOLID_QUEUE_IN_PUMA"].present? || ENV["RUN_SOLID_QUEUE_WORKER"].present? ?
-    :solid_queue : :async
+  config.active_job.queue_adapter = :solid_queue
 
   # Ignore bad email addresses and do not raise email delivery errors.
   # Set this to true and configure the email server for immediate delivery to raise delivery errors.
