@@ -46,7 +46,7 @@ class ClinicalCasesController < ApplicationController
        .merge(admin_only_fields(c))
     end
 
-    render json: { current_page: @cases.current_page, per_page: @cases.per_page, total_entries: @cases.total_entries, clinical_cases: cases_json }
+    render json: paginated_json(@cases, :clinical_cases, cases_json)
   end
 
   def show
