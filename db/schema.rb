@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
   create_table "achievements", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "name"
     t.text "description"
@@ -196,6 +196,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000003) do
     t.index ["category_id"], name: "index_questions_on_category_id"
     t.index ["clinical_case_id", "source_question_number"], name: "index_questions_on_clinical_case_id_and_source_question_number", unique: true
     t.index ["clinical_case_id"], name: "index_questions_on_clinical_case_id"
+    t.index ["status"], name: "index_questions_on_status"
     t.index ["user_id"], name: "index_questions_on_user_id"
   end
 
