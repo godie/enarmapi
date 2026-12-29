@@ -5,23 +5,29 @@ class AiGenerateFlashcardsJob < ApplicationJob
 
   class InvalidGeneratedFlashcards < StandardError; end
 
-  def perform(ai_job_id, topic:, count:, difficulty:, save:, category_id: nil)
-    ai_job = AiJob.find_by(id: ai_job_id)
+  def perform(ai_job_id)
+    ai_job = claim_ai_job(ai_job_id, expected_kind: "generate_flashcards")
     return unless ai_job
 
-    return unless ai_job.claim_for_execution!
-    ai_job.reload
+    topic = ai_job_input(ai_job, "topic").to_s
+    count = ai_job_input(ai_job, "count", 1)
+    difficulty = ai_job_input(ai_job, "difficulty")
+    save = ai_job_input(ai_job, "save", true)
+    category_id = ai_job_input(ai_job, "category_id")
 
     raw_suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
     suggestions = validate_and_bound_suggestions(raw_suggestions, count)
 
-    result = if save
-      save_flashcards(ai_job.user, suggestions, category_id: category_id).as_json
-    else
-      suggestions
+    # El resultado y el estado terminal se confirman en la misma transaccion:
+    # una interrupcion no deja tarjetas guardadas sin estado terminal.
+    AiJob.transaction do
+      result = if save
+        save_flashcards(ai_job.user, suggestions, category_id: category_id).as_json
+      else
+        suggestions
+      end
+      raise ActiveRecord::Rollback unless ai_job.reload.mark_completed!(result)
     end
-
-    ai_job.mark_completed!(result)
   rescue Flashcard::PendingCapExceeded
     ai_job&.mark_failed!(Flashcard.pending_cap_error_message, error_status: 422)
   rescue InvalidGeneratedFlashcards => e

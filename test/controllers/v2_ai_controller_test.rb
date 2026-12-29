@@ -474,7 +474,9 @@ class V2AiControllerConcurrencyTest < ActionDispatch::IntegrationTest
 
     thread_count = 4
     jobs = Array.new(thread_count) do
-      AiJob.create!(user: @user, kind: "generate_flashcards", status: "queued")
+      AiJob.create!(user: @user, kind: "generate_flashcards", status: "queued",
+                    input_payload: { "topic" => "Diabetes", "count" => 2,
+                                     "difficulty" => "intermedio", "save" => true })
     end
 
     mutex = Mutex.new
@@ -490,6 +492,8 @@ class V2AiControllerConcurrencyTest < ActionDispatch::IntegrationTest
           cv.wait(mutex, 5)
         end
       end
+      # REPEATABLE-READ fijaria el contador antes de esperar el FOR UPDATE.
+      ActiveRecord::Base.connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
 
       [
         { "front" => "Concurrent Q1", "back" => "Concurrent A1" },
@@ -501,14 +505,7 @@ class V2AiControllerConcurrencyTest < ActionDispatch::IntegrationTest
       threads = jobs.map do |job|
         Thread.new do
           ActiveRecord::Base.connection_pool.with_connection do
-            AiGenerateFlashcardsJob.perform_now(
-              job.id,
-              topic: "Diabetes",
-              count: 2,
-              difficulty: "intermedio",
-              save: true,
-              category_id: nil
-            )
+            AiGenerateFlashcardsJob.perform_now(job.id)
           end
         end
       end

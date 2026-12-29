@@ -1,12 +1,11 @@
 class AiBulkCreateExamJob < ApplicationJob
   queue_as :ai
 
-  def perform(ai_job_id, category_id:)
-    ai_job = AiJob.find_by(id: ai_job_id)
+  def perform(ai_job_id)
+    ai_job = claim_ai_job(ai_job_id, expected_kind: "bulk_create_exam")
     return unless ai_job
 
-    return unless ai_job.claim_for_execution!
-    ai_job.reload
+    category_id = ai_job_input(ai_job, "category_id")
 
     unless ai_job.source_file.attached?
       ai_job.mark_failed!("No se pudo importar el examen", error_status: 422)
@@ -25,8 +24,7 @@ class AiBulkCreateExamJob < ApplicationJob
       return
     end
 
-    exam = nil
-    ActiveRecord::Base.transaction do
+    AiJob.transaction do
       exam = Exam.create!(name: parsed_data["exam_name"], category_id: category_id, active: false)
       cases = {}
       questions_data.each do |q_data|
@@ -38,19 +36,19 @@ class AiBulkCreateExamJob < ApplicationJob
         end
         create_question_with_answers(exam, q_data[0], cases[parent&.object_id], category_id)
       end
-    end
 
-    payload = exam.as_json(include: {
-      exam_questions: {
-        include: {
-          question: {
-            include: [ :answers, :clinical_case ]
+      payload = exam.as_json(include: {
+        exam_questions: {
+          include: {
+            question: {
+              include: [ :answers, :clinical_case ]
+            }
           }
         }
-      }
-    }).merge("warnings" => { "needs_review_questions" => questions_data.size })
+      }).merge("warnings" => { "needs_review_questions" => questions_data.size })
 
-    ai_job.mark_completed!(payload)
+      raise ActiveRecord::Rollback unless ai_job.reload.mark_completed!(payload)
+    end
   rescue GenerativeAiService::InvalidFile => e
     ai_job&.mark_failed!(e.message, error_status: 422)
   rescue GenerativeAiService::NotConfigured => e
