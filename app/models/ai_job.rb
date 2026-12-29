@@ -39,10 +39,11 @@ class AiJob < ApplicationRecord
   end
 
   # Los trabajos de administracion requieren rol admin vigente incluso para
-  # quien los creo: una degradacion de rol no debe entregar su resultado.
+  # quien los creo: una degradacion de rol no debe entregar su resultado,
+  # mientras que otros administradores si pueden consultarlos.
   def accessible_by?(actor)
     return false unless actor
-    return actor.admin? if admin_job?
+    return actor.admin? && (user_id == actor.id || admin_job?) if admin_job?
 
     user_id == actor.id
   end

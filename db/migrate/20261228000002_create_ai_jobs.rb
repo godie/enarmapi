@@ -1,7 +1,7 @@
 class CreateAiJobs < ActiveRecord::Migration[8.1]
   def change
     create_table :ai_jobs do |t|
-      t.references :user, null: false, foreign_key: true
+      t.references :user, null: false, foreign_key: { on_delete: :cascade }
       t.string :kind, null: false
       t.string :status, null: false, default: "queued"
       t.json :input_payload

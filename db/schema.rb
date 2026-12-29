@@ -539,7 +539,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_000001) do
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
-  add_foreign_key "ai_jobs", "users"
+  add_foreign_key "ai_jobs", "users", on_delete: :cascade
   add_foreign_key "answers", "questions"
   add_foreign_key "articles", "topics"
   add_foreign_key "clinical_cases", "categories"

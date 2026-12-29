@@ -78,6 +78,20 @@ class V2AiJobsControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "creator of an admin job loses access to its result after demotion" do
+    former_admin = User.create!(username: "demotedcreator", email: "demotedcreator@example.com",
+                                password: "password123", role: :admin)
+    job = AiJob.create!(user: former_admin, kind: "generate_question", status: "completed",
+                        result_payload: { "question" => "Q?" })
+
+    get "/v2/ai/jobs/#{job.id}", headers: admin_auth_headers(former_admin)
+    assert_response :success
+
+    former_admin.update!(role: :player)
+    get "/v2/ai/jobs/#{job.id}", headers: player_auth_headers(former_admin)
+    assert_response :not_found
+  end
+
   test "missing job returns 404" do
     get "/v2/ai/jobs/999999", headers: player_auth_headers(@owner)
 
