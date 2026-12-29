@@ -59,6 +59,7 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     post "/v2/admin/question_contributions/#{question.id}/approve",
          params: { correct_answer_id: correct.id }, headers: @admin_headers, as: :json
     assert_response :success
+    assert_equal({ "id" => question.id, "status" => "published" }, JSON.parse(response.body))
     assert_equal "published", question.reload.status
     assert correct.reload.is_correct
     assert_equal 1, question.answers.where(is_correct: true).count
@@ -79,6 +80,8 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
       post "/v2/admin/question_contributions/#{question.id}/approve",
            params: { correct_answer_id: bad_id }, headers: @admin_headers, as: :json
       assert_response :unprocessable_content
+      assert_equal({ "error" => "La contribución no tiene una clave de respuesta válida", "error_code" => "invalid_key" },
+                   JSON.parse(response.body))
       assert_equal "pending", question.reload.status
       assert_empty question.answers.where(is_correct: true)
     end
@@ -86,10 +89,12 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     post "/v2/admin/question_contributions/#{question.id}/reject",
          params: { rejection_reason: "   " }, headers: @admin_headers, as: :json
     assert_response :unprocessable_content
+    assert_equal({ "errors" => [ "No se pudo completar la moderación" ] }, JSON.parse(response.body))
 
     post "/v2/admin/question_contributions/#{question.id}/reject",
          params: { rejection_reason: "Contenido duplicado" }, headers: @admin_headers, as: :json
     assert_response :success
+    assert_equal({ "id" => question.id, "status" => "rejected" }, JSON.parse(response.body))
     assert_equal "rejected", question.reload.status
     assert_equal "Contenido duplicado", question.rejection_reason
 
@@ -118,6 +123,7 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     post "/v2/admin/question_contributions/#{question.id}/reject",
          params: { rejection_reason: "Tarde" }, headers: @admin_headers, as: :json
     assert_response :not_found
+    assert_equal({ "error" => "Contribución no encontrada" }, JSON.parse(response.body))
     assert_equal "published", question.reload.status
   end
 
