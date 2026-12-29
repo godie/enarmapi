@@ -384,5 +384,156 @@ module Achievements
       assert_empty unlocked
       assert_not @player.achievements.exists?(@ach_exams_1.id)
     end
+
+    test "executes a constant number of SQL queries as achievement count grows" do
+      other_category = Category.create!(name: "Cardiologia Query Test")
+      2.times do |i|
+        exam = Exam.create!(name: "Urgencias Query Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 50, completed_at: Time.current)
+      end
+      other_exam = Exam.create!(name: "Cardio Query Exam 1", category: other_category)
+      UserExam.create!(user: @player, exam: other_exam, status: "completed", score: 50, completed_at: Time.current)
+
+      q_urg = Question.create!(category: @urgencias_category, text: "Urgencias query Q?")
+      a_urg_wrong = Answer.create!(question: q_urg, text: "Wrong", is_correct: false)
+      UserAnswer.create!(user: @player, question: q_urg, answer: a_urg_wrong, is_correct: false)
+
+      # Pre-award @ach_exams_1 so neither run unlocks any achievement (isolating read query count)
+      UserAchievement.create!(user: @player, achievement: @ach_exams_1)
+
+      Achievement.create!(
+        name: "Maestro de Cardiologia Query",
+        description: "Precisión 90% en Cardiología",
+        criteria: { type: "category_accuracy", category_id: other_category.id, accuracy_threshold: 90, min_exams_in_category: 1 }
+      )
+
+      queries_before = capture_sql_queries { Achievements::UnlockService.new(@player).call }
+
+      5.times do |i|
+        Achievement.create!(
+          name: "Extra Exams Milestone #{i + 1}",
+          description: "Complete exams",
+          criteria: { type: "exams_completed", count: 20 + i }
+        )
+        cat = Category.create!(name: "Extra Category #{i + 1}")
+        Achievement.create!(
+          name: "Extra Category Master #{i + 1}",
+          description: "Category accuracy",
+          criteria: { type: "category_accuracy", category_id: cat.id, accuracy_threshold: 90, min_exams_in_category: 1 }
+        )
+      end
+
+      queries_after = capture_sql_queries { Achievements::UnlockService.new(@player).call }
+
+      assert_equal 4, queries_before.size, "Expected 4 batched SQL queries, got:\n#{queries_before.join("\n")}"
+      assert_equal queries_before.size, queries_after.size, "SQL query count should stay constant as achievement count grows"
+    end
+
+    test "scopes checks by criteria_types and category_ids and short-circuits when empty" do
+      other_category = Category.create!(name: "Neurologia Scope Test")
+      other_ach = Achievement.create!(
+        name: "Maestro de Neurologia Scope",
+        description: "Precisión 80% en Neurología",
+        criteria: { type: "category_accuracy", category_id: other_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
+      )
+
+      2.times do |i|
+        exam = Exam.create!(name: "Urgencias Scope Exam #{i + 1}", category: @urgencias_category)
+        UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current)
+      end
+      other_exam = Exam.create!(name: "Neuro Scope Exam 1", category: other_category)
+      UserExam.create!(user: @player, exam: other_exam, status: "completed", score: 90, completed_at: Time.current)
+
+      q_urg = Question.create!(
+        clinical_case: ClinicalCase.create!(name: "Case Scope Urg", category: @urgencias_category, description: "Desc"),
+        text: "Scope Urg Q?"
+      )
+      a_urg = Answer.create!(question: q_urg, text: "Correct", is_correct: true)
+      UserAnswer.create!(user: @player, question: q_urg, answer: a_urg, is_correct: true)
+
+      q_neuro = Question.create!(category: other_category, text: "Scope Neuro Q?")
+      a_neuro = Answer.create!(question: q_neuro, text: "Correct", is_correct: true)
+      UserAnswer.create!(user: @player, question: q_neuro, answer: a_neuro, is_correct: true)
+
+      empty_queries = capture_sql_queries do
+        unlocked_empty = Achievements::UnlockService.new(
+          @player,
+          criteria_types: [ "category_accuracy" ],
+          category_ids: []
+        ).call
+        assert_empty unlocked_empty
+      end
+      assert_equal 0, empty_queries.size, "Empty category_ids for category_accuracy should short-circuit with 0 queries"
+
+      unlocked = nil
+      scoped_queries = capture_sql_queries do
+        unlocked = Achievements::UnlockService.new(
+          @player,
+          criteria_types: [ "category_accuracy" ],
+          category_ids: [ @urgencias_category.id ]
+        ).call
+      end
+
+      assert_equal [ @ach_urgencias_expert ], unlocked
+      assert_not @player.achievements.exists?(@ach_exams_1.id), "Should skip exams_completed when scoped to category_accuracy"
+      assert_not @player.achievements.exists?(other_ach.id), "Should skip unrelated categories"
+      assert scoped_queries.none? { |sql| sql.include?("SELECT COUNT(*) FROM `user_exams`") },
+             "Should not query total completed exams when exams_completed is filtered out"
+    end
+
+    test "handles standalone questions and skips ROW_NUMBER window scan when min_exams_in_category is not met" do
+      standalone_category = Category.create!(name: "Pediatria Standalone Test")
+      standalone_ach = Achievement.create!(
+        name: "Maestro de Pediatria Standalone",
+        description: "Precisión 80% en Pediatría",
+        criteria: { type: "category_accuracy", category_id: standalone_category.id, accuracy_threshold: 80, min_exams_in_category: 2 }
+      )
+
+      exam_1 = Exam.create!(name: "Pediatria Exam 1", category: standalone_category)
+      UserExam.create!(user: @player, exam: exam_1, status: "completed", score: 90, completed_at: Time.current)
+
+      q_standalone = Question.create!(category: standalone_category, text: "Standalone Pediatria Q?")
+      a_correct = Answer.create!(question: q_standalone, text: "Correct", is_correct: true)
+      UserAnswer.create!(user: @player, question: q_standalone, answer: a_correct, is_correct: true)
+
+      queries_insufficient = capture_sql_queries do
+        unlocked = Achievements::UnlockService.new(
+          @player,
+          criteria_types: [ "category_accuracy" ],
+          category_ids: [ standalone_category.id ]
+        ).call
+        assert_empty unlocked
+      end
+      assert queries_insufficient.none? { |sql| sql.include?("ROW_NUMBER()") },
+             "Should skip ROW_NUMBER() window scan when no category meets min_exams_in_category"
+
+      exam_2 = Exam.create!(name: "Pediatria Exam 2", category: standalone_category)
+      UserExam.create!(user: @player, exam: exam_2, status: "completed", score: 90, completed_at: Time.current)
+
+      unlocked = Achievements::UnlockService.new(
+        @player,
+        criteria_types: [ "category_accuracy" ],
+        category_ids: [ standalone_category.id ]
+      ).call
+      assert_equal [ standalone_ach ], unlocked
+    end
+
+    private
+
+    def capture_sql_queries(&block)
+      queries = []
+      callback = lambda do |_name, _start, _finish, _id, payload|
+        next if payload[:name] == "SCHEMA" || payload[:cached]
+        next if payload[:sql].match?(/\A\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i)
+
+        queries << payload[:sql]
+      end
+
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+        ActiveRecord::Base.uncached(&block)
+      end
+
+      queries
+    end
   end
 end

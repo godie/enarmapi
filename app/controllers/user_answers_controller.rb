@@ -47,12 +47,22 @@ class UserAnswersController < ApplicationController
     end
 
     if successful_saves
+      # Optimización para evitar N+1
+      @user_answers_records = UserAnswer
+        .where(id: @user_answers_records.map(&:id))
+        .includes(question: [ :answers, :clinical_case ], answer: {})
+
+      answered_category_ids = @user_answers_records.filter_map do |ua|
+        ua.question.effective_category_id
+      end.uniq
+
       # Alias para service si aún existe con nombre viejo
       player_for_service = Current.user
-      unlocked_achievements = Achievements::UnlockService.new(player_for_service).call
-
-      # Optimización para evitar N+1
-      @user_answers_records = UserAnswer.where(id: @user_answers_records.map(&:id)).includes(question: :answers, answer: {})
+      unlocked_achievements = Achievements::UnlockService.new(
+        player_for_service,
+        criteria_types: [ "category_accuracy" ],
+        category_ids: answered_category_ids
+      ).call
 
       results = @user_answers_records.map do |ua|
         correct_answer = ua.question.answers.find(&:is_correct)
