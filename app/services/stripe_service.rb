@@ -80,29 +80,55 @@ class StripeService
       # descuentos vinculados a una asignacion local verificada.
       reservation_token = nil
       if coupon_result
-        reservation_token = SecureRandom.hex(16)
-        unless CouponRedemptionService.reserve!(user_coupon: coupon_result.user_coupon, token: reservation_token)
-          raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
-        end
-
-        expires_at = (Time.current + CouponRedemptionService::RESERVATION_TTL).to_i
-        metadata["reservation_token"] = reservation_token
-        params[:subscription_data][:metadata] = metadata
-        params[:discounts] = [ coupon_result.stripe_discount ]
-        params[:expires_at] = expires_at
-      end
-
-      begin
-        if reservation_token
-          idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
-          Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+        user_coupon = coupon_result.user_coupon
+        now = Time.current
+        # Si existe una reserva viva (p. ej. resultado indeterminado del
+        # proveedor), se reutilizan sus parametros exactos y su token para
+        # conservar la misma clave de idempotencia en el reintento.
+        active_token = user_coupon.reservation_token if user_coupon.reserved_at && user_coupon.reserved_at > now - CouponRedemptionService::RESERVATION_TTL
+        if active_token.present?
+          stored_params = user_coupon.checkout_params
+          retry_params = stored_params.present? ? JSON.parse(stored_params) : nil
+          remaining = retry_params && retry_params["expires_at"].to_i - now.to_i
+          if remaining.nil? || remaining < CouponRedemptionService::MIN_RETRY_EXPIRY_WINDOW.to_i ||
+             retry_params.dig("metadata", "plan") != plan_id
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
+          reservation_token = active_token
+          params = retry_params
         else
-          Stripe::Checkout::Session.create(params)
+          reservation_token = SecureRandom.hex(16)
+          metadata["reservation_token"] = reservation_token
+          params[:subscription_data][:metadata] = metadata
+          params[:discounts] = [ coupon_result.stripe_discount ]
+          params[:expires_at] = (now + CouponRedemptionService::CHECKOUT_EXPIRES_IN).to_i
+          unless CouponRedemptionService.reserve!(
+            user_coupon: user_coupon, token: reservation_token, now: now,
+            checkout_params: JSON.generate(params)
+          )
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
         end
-      rescue StandardError
-        CouponRedemptionService.release!(user_coupon: coupon_result.user_coupon, token: reservation_token) if coupon_result
-        raise
       end
+
+      # Ante un error o timeout del proveedor NO se libera la reserva: el
+      # resultado puede ser indeterminado y el reintento debe usar la misma
+      # clave de idempotencia. Solo se vincula la sesion tras exito confirmado.
+      session = if reservation_token
+        idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
+        Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+      else
+        Stripe::Checkout::Session.create(params)
+      end
+
+      if coupon_result
+        linked = CouponRedemptionService.record_checkout_session!(
+          user_coupon: coupon_result.user_coupon, token: reservation_token, session_id: session.id
+        )
+        raise InvalidCoupon, "Este cupón ya tiene un pago en curso" unless linked
+      end
+
+      session
     end
 
     def cancel_subscription_at_period_end(stripe_subscription_id)
