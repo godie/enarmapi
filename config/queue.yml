@@ -3,7 +3,7 @@ default: &default
     - polling_interval: 1
       batch_size: 500
   workers:
-    - queues: [ ai, default ]
+    - queues: [ default, ai ]
       threads: <%= ENV.fetch("SOLID_QUEUE_THREADS", 3) %>
       processes: <%= ENV.fetch("SOLID_QUEUE_PROCESSES", 1) %>
       polling_interval: 0.1
