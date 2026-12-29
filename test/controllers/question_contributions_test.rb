@@ -247,4 +247,42 @@ class QuestionContributionsTest < ActionDispatch::IntegrationTest
     end
     assert_response :unprocessable_content
   end
+
+  test "admin pending question contributions lists only pending questions with case, specialty, author, and answers" do
+    post "/clinical_cases/#{@case.id}/question_contributions",
+         params: contribution_params("Pregunta pendiente de jugador"), headers: @player_headers, as: :json
+    assert_response :created
+    pending_question = Question.order(:id).last
+
+    @case.questions.create!(text: "Pregunta publicada", status: :published, user: @player)
+    @case.questions.create!(text: "Pregunta rechazada", status: :rejected,
+                            rejection_reason: "Duplicada", user: @player)
+
+    get "/v2/admin/question_contributions/pending", headers: @admin_headers
+    assert_response :success
+
+    rows = JSON.parse(response.body)
+    assert_equal [ pending_question.id ], rows.map { |row| row["id"] }
+
+    row = rows.first
+    assert_equal "Pregunta pendiente de jugador", row["text"]
+    assert_equal "pending", row["status"]
+    assert_equal @case.id, row["clinical_case_id"]
+    assert_equal @case.name, row["clinical_case_name"]
+    assert_equal @case.category_id, row["category_id"]
+    assert_equal @case.category.name, row["category_name"]
+    assert_equal({ "id" => @player.id, "name" => @player.name, "username" => @player.username }, row["author"])
+    assert row["created_at"].present?
+    assert_equal 4, row["answers"].size
+    assert_equal [ "Opcion A", "Opcion B", "Opcion C", "Opcion D" ], row["answers"].map { |a| a["text"] }
+    assert row["answers"].all? { |a| a["id"].is_a?(Integer) }
+  end
+
+  test "pending question contributions requires admin authentication" do
+    get "/v2/admin/question_contributions/pending", headers: @player_headers
+    assert_response :forbidden
+
+    get "/v2/admin/question_contributions/pending"
+    assert_response :unauthorized
+  end
 end

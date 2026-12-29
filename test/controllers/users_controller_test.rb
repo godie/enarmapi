@@ -65,7 +65,56 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       assert_not user.key?("password_digest"), "GET /users leaked password_digest"
       assert_not user.key?("facebook_id"), "GET /users leaked facebook_id"
       assert_not user.key?("google_id"), "GET /users leaked google_id"
+      assert user.key?("email_verified"), "GET /users should include email_verified"
+      assert user.key?("email_verified_at"), "GET /users should include email_verified_at"
     end
+  end
+
+  test "index filters users by role before pagination and includes email_verified status" do
+    verified_time = Time.current.change(usec: 0)
+    specialist_verified = User.create!(
+      name: "Especialista Verificado",
+      email: "esp_verificado@example.com",
+      username: "esp_verificado",
+      password: "password123",
+      role: :specialist,
+      email_verified_at: verified_time
+    )
+    specialist_pending = User.create!(
+      name: "Especialista Pendiente",
+      email: "esp_pendiente@example.com",
+      username: "esp_pendiente",
+      password: "password123",
+      role: :specialist
+    )
+
+    get users_url(role: "specialist"), headers: @auth_headers, as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+
+    assert_equal 2, body["total_entries"]
+    assert_equal [ "specialist" ], body["users"].map { |u| u["role"] }.uniq
+
+    verified_json = body["users"].find { |u| u["id"] == specialist_verified.id }
+    pending_json = body["users"].find { |u| u["id"] == specialist_pending.id }
+
+    assert_equal true, verified_json["email_verified"]
+    assert_not_nil verified_json["email_verified_at"]
+    assert_equal false, pending_json["email_verified"]
+    assert_nil pending_json["email_verified_at"]
+
+    get users_url(role: "specialist", q: "pendiente"), headers: @auth_headers, as: :json
+    assert_response :success
+    filtered_body = JSON.parse(response.body)
+    assert_equal 1, filtered_body["total_entries"]
+    assert_equal specialist_pending.id, filtered_body["users"].first["id"]
+  end
+
+  test "index returns bad_request for invalid role parameter" do
+    get users_url(role: "superadmin"), headers: @auth_headers, as: :json
+    assert_response :bad_request
+    body = JSON.parse(response.body)
+    assert_equal "Rol inválido", body["error"]
   end
 
   test "should create user when authenticated" do

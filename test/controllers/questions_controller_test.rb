@@ -389,4 +389,21 @@ class QuestionsControllerTest < ActionDispatch::IntegrationTest
     assert_not a1.reload.is_correct
     assert a2.reload.is_correct
   end
+
+  test "should return unprocessable_content when an answer text exceeds 255 characters" do
+    assert_no_difference("Question.count") do
+      post questions_url, params: {
+        question: {
+          text: "Question with oversized answer?",
+          category_id: @category_two.id,
+          answers_attributes: [
+            { text: "a" * 256, is_correct: true },
+            { text: "Short option", is_correct: false }
+          ]
+        }
+      }, headers: @auth_headers, as: :json
+    end
+
+    assert_response :unprocessable_content
+  end
 end
