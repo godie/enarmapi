@@ -12,14 +12,22 @@ namespace :ai_queue do
     end
 
     job = QueueCanaryJob.perform_later
+    raise "No se pudo encolar el trabajo canario" unless job&.job_id
+
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
-    while SolidQueue::Job.exists?(active_job_id: job.job_id)
+    loop do
+      sq_job = SolidQueue::Job.find_by(active_job_id: job.job_id)
+      if SolidQueue::FailedExecution.exists?(job_id: sq_job&.id)
+        raise "El trabajo canario fallo durante su ejecucion"
+      end
+      if sq_job&.finished?
+        puts "Solid Queue verificado: trabajo canario #{job.job_id} completado"
+        break
+      end
       if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
         raise "Sin consumidor activo: define SOLID_QUEUE_IN_PUMA=1 o ejecuta bin/jobs"
       end
       sleep 0.5
     end
-
-    puts "Solid Queue verificado: trabajo canario #{job.job_id} consumido"
   end
 end
