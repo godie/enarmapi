@@ -904,6 +904,66 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0.0, entry["accuracy"], "accuracy must use the last attempt (wrong)"
   end
 
+  test "GET me/stats executes a constant number of SQL queries as specialties and answers grow" do
+    player = User.create!(
+      email: "stats_queries@example.com",
+      password: "password123",
+      username: "statsqueries",
+      role: :player
+    )
+    headers = player_auth_headers(player)
+
+    seed_specialty = lambda do |idx|
+      cat = Category.create!(name: "Especialidad Constante #{idx} #{SecureRandom.hex(2)}")
+      cc = ClinicalCase.create!(name: "Caso Constante #{idx}", description: "desc", category: cat)
+      q_case = Question.create!(text: "Q caso #{idx}", clinical_case: cc)
+      q_standalone = Question.create!(text: "Q libre #{idx}", category: cat)
+      [ q_case, q_standalone ].each do |q|
+        right = q.answers.create!(text: "right", is_correct: true)
+        wrong = q.answers.create!(text: "wrong", is_correct: false)
+        UserAnswer.create!(user: player, question: q, answer: wrong)
+        UserAnswer.create!(user: player, question: q, answer: right)
+      end
+    end
+
+    count_queries = lambda do
+      queries = 0
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+        next if payload[:name] == "SCHEMA"
+        queries += 1
+      end
+      begin
+        get me_stats_users_url, headers: headers, as: :json
+        assert_response :success
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+      queries
+    end
+
+    seed_specialty.call(1)
+    # Warm up schema cache
+    get me_stats_users_url, headers: headers, as: :json
+    assert_response :success
+
+    queries_with_1_specialty = count_queries.call
+
+    4.times { |i| seed_specialty.call(i + 2) }
+    queries_with_5_specialties = count_queries.call
+
+    assert_equal queries_with_1_specialty, queries_with_5_specialties,
+                 "GET /users/me/stats must keep a constant SQL query count regardless of specialty count"
+
+    json = JSON.parse(response.body)
+    assert_equal 20, json["total_answers"]
+    assert_equal 10, json["correct_answers"]
+    assert_equal 10, json["incorrect_answers"]
+    assert_equal 50.0, json["accuracy_percentage"]
+    assert_equal 10, json["questions_answered"]
+    assert_equal 5, json["cases_solved"]
+    assert_equal 5, json["progress_by_specialty"].size
+  end
+
   test "GET me/contributions returns current user contributions when authenticated" do
     get me_contributions_users_url, headers: @auth_headers, as: :json
     assert_response :success

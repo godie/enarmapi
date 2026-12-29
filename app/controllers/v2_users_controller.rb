@@ -56,7 +56,7 @@ class V2UsersController < ApplicationController
   end
 
   def public_profile_json(user)
-    stats = user.stats
+    stats = user.stats(include_progress_by_specialty: false)
     preferences = user.preferences_hash
     json = {
       id: user.id,

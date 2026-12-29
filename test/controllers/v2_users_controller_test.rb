@@ -110,6 +110,56 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, json["stats"]["casesSolved"]
   end
 
+  test "public profile skips progress_by_specialty and keeps constant SQL query count as specialties grow" do
+    seed_specialty = lambda do |idx|
+      cat = Category.create!(name: "Perfil Esp #{idx} #{SecureRandom.hex(2)}")
+      cc = ClinicalCase.create!(name: "Caso Perfil #{idx}", description: "desc", category: cat)
+      q_case = Question.create!(text: "Q perfil caso #{idx}", clinical_case: cc)
+      q_standalone = Question.create!(text: "Q perfil libre #{idx}", category: cat)
+      [ q_case, q_standalone ].each do |q|
+        right = q.answers.create!(text: "right", is_correct: true)
+        wrong = q.answers.create!(text: "wrong", is_correct: false)
+        UserAnswer.create!(user: @user, question: q, answer: wrong)
+        UserAnswer.create!(user: @user, question: q, answer: right)
+      end
+    end
+
+    capture_queries = lambda do
+      sqls = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+        next if payload[:name] == "SCHEMA"
+        sqls << payload[:sql]
+      end
+      begin
+        get "/v2/users/#{@user.id}/public-profile", headers: @headers
+        assert_response :success
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+      sqls
+    end
+
+    seed_specialty.call(1)
+    # Warm up schema cache
+    get "/v2/users/#{@user.id}/public-profile", headers: @headers
+    assert_response :success
+
+    sqls_with_1_specialty = capture_queries.call
+
+    4.times { |i| seed_specialty.call(i + 2) }
+    sqls_with_5_specialties = capture_queries.call
+
+    assert_equal sqls_with_1_specialty.size, sqls_with_5_specialties.size,
+                 "GET /v2/users/:id/public-profile must execute a constant number of SQL queries"
+    assert_not sqls_with_5_specialties.any? { |sql| sql.include?("ROW_NUMBER()") },
+               "public profile must skip progress_by_specialty aggregation"
+
+    json = JSON.parse(response.body)
+    assert_equal 5, json["stats"]["casesSolved"]
+    assert_equal 50.0, json["stats"]["accuracy"]
+    assert_equal 10, json["stats"]["totalPoints"]
+  end
+
   test "public profile requires authentication" do
     get "/v2/users/#{@user.id}/public-profile"
     assert_response :unauthorized
