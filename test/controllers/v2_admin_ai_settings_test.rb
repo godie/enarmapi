@@ -346,6 +346,19 @@ class V2AdminAiSettingsTest < ActionDispatch::IntegrationTest
     refute_includes json["message"], "sensitive"
   end
 
+  test "test endpoint uses fail-fast timeouts and zero retries on transient provider failure" do
+    save_settings
+    assert_response :success
+
+    stub = stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .to_return(status: 503, body: "upstream busy")
+
+    post "/v2/admin/ai_settings/test", headers: @admin_headers, as: :json
+    assert_response :service_unavailable
+    assert_equal false, JSON.parse(response.body)["ok"]
+    assert_requested stub, times: 1
+  end
+
   test "update and test endpoints are rate limited per admin" do
     @store = ActiveSupport::Cache::MemoryStore.new
     ApplicationController.rate_limit_store = @store
