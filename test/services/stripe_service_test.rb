@@ -307,6 +307,65 @@ class StripeServiceTest < ActiveSupport::TestCase
       )
     end
   end
+
+  test "create_billing_portal_session validates return_url and calls Stripe::BillingPortal::Session.create" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    portal_session = stub(url: "https://billing.stripe.com/p/session/bps_123")
+
+    Stripe::BillingPortal::Session.expects(:create).with(
+      customer: "cus_123",
+      return_url: "https://enarm.test/suscripcion"
+    ).returns(portal_session)
+
+    result = StripeService.create_billing_portal_session(
+      customer_id: "cus_123",
+      return_url: "https://enarm.test/suscripcion"
+    )
+    assert_equal "https://billing.stripe.com/p/session/bps_123", result.url
+  end
+
+  test "create_billing_portal_session rejects off-origin return_url without calling Stripe" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    StripeService.stubs(:app_url).returns("https://enarm.test")
+    Stripe::BillingPortal::Session.expects(:create).never
+
+    assert_raises(StripeService::InvalidRedirectUrl) do
+      StripeService.create_billing_portal_session(
+        customer_id: "cus_123",
+        return_url: "https://evil.example/suscripcion"
+      )
+    end
+  end
+
+  test "create_billing_portal_session raises NotConfigured without a secret key" do
+    StripeService.stubs(:secret_key).returns(nil)
+
+    assert_raises(StripeService::NotConfigured) do
+      StripeService.create_billing_portal_session(
+        customer_id: "cus_123",
+        return_url: "https://enarm.test/suscripcion"
+      )
+    end
+  end
+
+  test "list_invoices caps limit at 12 and calls Stripe::Invoice.list" do
+    StripeService.stubs(:secret_key).returns("sk_test_123")
+    invoice_list = stub(data: [])
+
+    Stripe::Invoice.expects(:list).with(customer: "cus_123", limit: 12).returns(invoice_list)
+
+    result = StripeService.list_invoices(customer_id: "cus_123", limit: 50)
+    assert_equal invoice_list, result
+  end
+
+  test "list_invoices raises NotConfigured without a secret key" do
+    StripeService.stubs(:secret_key).returns(nil)
+
+    assert_raises(StripeService::NotConfigured) do
+      StripeService.list_invoices(customer_id: "cus_123")
+    end
+  end
 end
 require "test_helper"
 

@@ -286,4 +286,221 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unauthorized
   end
+
+  test "billing portal session requires authentication" do
+    post "/v2/payments/billing-portal-session"
+
+    assert_response :unauthorized
+  end
+
+  test "billing portal session returns 503 when stripe flag is OFF" do
+    ENV.delete("FEATURE_STRIPE")
+    StripeService.expects(:create_billing_portal_session).never
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal false, json_response["available"]
+  end
+
+  test "billing portal session returns 404 when user has no stripe_customer_id" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_no_cust", stripe_customer_id: nil
+    )
+    StripeService.expects(:create_billing_portal_session).never
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :not_found
+    assert_match(/cuenta de facturación/i, json_response["error"])
+  end
+
+  test "billing portal session creates session for prioritized subscription customer_id with /suscripcion return_url" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "canceled",
+      stripe_subscription_id: "sub_old_portal", stripe_customer_id: "cus_old",
+      created_at: 2.days.ago
+    )
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_due_portal", stripe_customer_id: "cus_due",
+      created_at: 1.day.ago
+    )
+
+    portal_session = mock(url: "https://billing.stripe.com/p/session/bps_test_1")
+    StripeService.expects(:create_billing_portal_session).with(
+      customer_id: "cus_due",
+      return_url: "#{FrontendUrl::DEFAULT_ORIGIN}/suscripcion"
+    ).returns(portal_session)
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal({ "url" => "https://billing.stripe.com/p/session/bps_test_1" }, json_response)
+    assert_not_includes response.body, "cus_due"
+  end
+
+  test "billing portal session returns 503 when APP_URL is invalid without calling Stripe" do
+    original_app_url = ENV["APP_URL"]
+    ENV["APP_URL"] = "https://user:pass@enarm.test?foo=bar"
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_bad_origin", stripe_customer_id: "cus_bad_origin"
+    )
+    StripeService.expects(:create_billing_portal_session).never
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal ApplicationController::FRONTEND_ORIGIN_UNAVAILABLE_ERROR, json_response["error"]
+  ensure
+    if original_app_url.nil?
+      ENV.delete("APP_URL")
+    else
+      ENV["APP_URL"] = original_app_url
+    end
+  end
+
+  test "billing portal session returns 502 without leaking Stripe error details on StripeError" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_err_portal", stripe_customer_id: "cus_secret_999"
+    )
+    StripeService.stubs(:create_billing_portal_session).raises(Stripe::StripeError.new("raw cus_secret_999 failure"))
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :bad_gateway
+    assert_equal "No se pudo abrir el portal de facturación", json_response["error"]
+    assert_not_includes response.body, "cus_secret_999"
+  end
+
+  test "invoices requires authentication" do
+    get "/v2/payments/invoices"
+
+    assert_response :unauthorized
+  end
+
+  test "invoices returns 503 when stripe flag is OFF" do
+    ENV.delete("FEATURE_STRIPE")
+    StripeService.expects(:list_invoices).never
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal false, json_response["available"]
+  end
+
+  test "invoices returns empty list when user has no stripe_customer_id" do
+    StripeService.expects(:list_invoices).never
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal({ "invoices" => [] }, json_response)
+  end
+
+  test "invoices returns sanitized list capped at 12 without exposing stripe_customer_id" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_inv_1", stripe_customer_id: "cus_inv_secret"
+    )
+    created_ts = Time.utc(2026, 12, 15, 12, 0, 0).to_i
+    raw_invoices = [
+      stub(
+        id: "in_open_1",
+        number: "INV-0002",
+        status: "open",
+        amount_paid: 0,
+        amount_due: 9900,
+        currency: "mxn",
+        created: created_ts,
+        hosted_invoice_url: "https://invoice.stripe.com/i/acct_1/in_open_1",
+        invoice_pdf: "https://pay.stripe.com/invoice/in_open_1/pdf",
+        customer: "cus_inv_secret"
+      ),
+      stub(
+        id: "in_paid_1",
+        number: "INV-0001",
+        status: "paid",
+        amount_paid: 9900,
+        amount_due: 9900,
+        currency: "mxn",
+        created: created_ts - 30.days.to_i,
+        hosted_invoice_url: "https://invoice.stripe.com/i/acct_1/in_paid_1",
+        invoice_pdf: "https://pay.stripe.com/invoice/in_paid_1/pdf",
+        customer: "cus_inv_secret"
+      )
+    ]
+
+    StripeService.expects(:list_invoices).with(customer_id: "cus_inv_secret", limit: 12).returns(stub(data: raw_invoices))
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal 2, json_response["invoices"].length
+    first = json_response["invoices"].first
+    assert_equal "in_open_1", first["id"]
+    assert_equal "INV-0002", first["number"]
+    assert_equal "open", first["status"]
+    assert_equal 0, first["amount_paid_cents"]
+    assert_equal 9900, first["amount_due_cents"]
+    assert_equal "mxn", first["currency"]
+    assert_equal "2026-12-15T12:00:00Z", first["created_at"]
+    assert_equal "https://invoice.stripe.com/i/acct_1/in_open_1", first["hosted_invoice_url"]
+    assert_equal "https://pay.stripe.com/invoice/in_open_1/pdf", first["invoice_pdf"]
+    assert_nil first["customer"]
+    assert_not_includes response.body, "cus_inv_secret"
+  end
+
+  test "invoices merges newest first across every customer linked to the user's subscriptions" do
+    newer_customer = "cus_multi_new"
+    older_customer = "cus_multi_old"
+    Subscription.create!(user: @user, plan: "premium_monthly", status: "active",
+                         stripe_subscription_id: "sub_multi_new", stripe_customer_id: newer_customer)
+    Subscription.create!(user: @user, plan: "premium_monthly", status: "canceled",
+                         stripe_subscription_id: "sub_multi_old", stripe_customer_id: older_customer)
+    Subscription.create!(user: @user, plan: "premium_monthly", status: "incomplete",
+                         stripe_subscription_id: "sub_multi_dup", stripe_customer_id: older_customer)
+    Subscription.create!(user: users(:player_two), plan: "premium_monthly", status: "active",
+                         stripe_subscription_id: "sub_multi_other", stripe_customer_id: "cus_multi_other")
+
+    now = Time.utc(2026, 12, 15, 12, 0, 0).to_i
+    invoice_for = lambda do |id, created|
+      stub(
+        id: id, number: id, status: "paid", amount_paid: 9900, amount_due: 9900,
+        currency: "mxn", created: created,
+        hosted_invoice_url: "https://invoice.stripe.com/#{id}",
+        invoice_pdf: "https://pay.stripe.com/#{id}/pdf",
+        customer: "cus_multi_hidden"
+      )
+    end
+    StripeService.expects(:list_invoices).with(customer_id: newer_customer, limit: 12)
+      .returns(stub(data: [ invoice_for.call("in_new_1", now), invoice_for.call("in_new_2", now - 10.days.to_i) ]))
+    StripeService.expects(:list_invoices).with(customer_id: older_customer, limit: 12)
+      .returns(stub(data: [ invoice_for.call("in_old_1", now - 5.days.to_i) ]))
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal [ "in_new_1", "in_old_1", "in_new_2" ], json_response["invoices"].map { |invoice| invoice["id"] }
+    assert_not_includes response.body, "cus_multi_new"
+    assert_not_includes response.body, "cus_multi_old"
+    assert_not_includes response.body, "cus_multi_other"
+  end
+
+  test "invoices returns 502 on StripeError without leaking raw error" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      stripe_subscription_id: "sub_inv_err", stripe_customer_id: "cus_inv_err"
+    )
+    StripeService.stubs(:list_invoices).raises(Stripe::StripeError.new("raw cus_inv_err failure"))
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :bad_gateway
+    assert_equal "No se pudo cargar el historial de facturas", json_response["error"]
+    assert_not_includes response.body, "cus_inv_err"
+  end
 end
