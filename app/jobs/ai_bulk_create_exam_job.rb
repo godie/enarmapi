@@ -5,7 +5,8 @@ class AiBulkCreateExamJob < ApplicationJob
     ai_job = AiJob.find_by(id: ai_job_id)
     return unless ai_job
 
-    ai_job.mark_running!
+    return unless ai_job.claim_for_execution!
+    ai_job.reload
 
     unless ai_job.source_file.attached?
       ai_job.mark_failed!("No se pudo importar el examen", error_status: 422)

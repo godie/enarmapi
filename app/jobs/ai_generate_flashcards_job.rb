@@ -9,7 +9,8 @@ class AiGenerateFlashcardsJob < ApplicationJob
     ai_job = AiJob.find_by(id: ai_job_id)
     return unless ai_job
 
-    ai_job.mark_running!
+    return unless ai_job.claim_for_execution!
+    ai_job.reload
 
     raw_suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
     suggestions = validate_and_bound_suggestions(raw_suggestions, count)

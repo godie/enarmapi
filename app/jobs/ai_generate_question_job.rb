@@ -5,7 +5,8 @@ class AiGenerateQuestionJob < ApplicationJob
     ai_job = AiJob.find_by(id: ai_job_id)
     return unless ai_job
 
-    ai_job.mark_running!
+    return unless ai_job.claim_for_execution!
+    ai_job.reload
     response = GenerativeAiService.generate_question(prompt)
     ai_job.mark_completed!(response)
   rescue GenerativeAiService::NotConfigured => e
