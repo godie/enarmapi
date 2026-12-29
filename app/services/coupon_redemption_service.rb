@@ -16,30 +16,75 @@ class CouponRedemptionService
   )
 
   DEFAULT_PLAN_ID = "premium_monthly".freeze
-  RESERVATION_TTL = 30.minutes
+  # Margen sobre el minimo de 30 min de Stripe para expires_at; la reserva
+  # local expira despues del vencimiento remoto para evitar relevos solapados.
+  CHECKOUT_EXPIRES_IN = 35.minutes
+  RESERVATION_TTL = 40.minutes
+  MIN_RETRY_EXPIRY_WINDOW = 30.minutes
 
   def self.validate(user:, code:, plan_id: DEFAULT_PLAN_ID)
     new(user: user, code: code, plan_id: plan_id).validate
   end
 
-  # Reserva atomica por asignacion: solo una sesion viva a la vez. Condiciona
-  # la escritura a used_at nulo y a reserva ausente o expirada.
-  def self.reserve!(user_coupon:, token:, now: Time.current)
-    UserCoupon.where(id: user_coupon.id, used_at: nil)
+  # Reserva atomica por asignacion: solo una operacion viva a la vez. No
+  # sustituye una sesion ya creada: hace falta un evento terminal sin cobro
+  # que la libere antes de abrir otra generacion.
+  def self.reserve!(user_coupon:, token:, now: Time.current, checkout_params: nil)
+    attrs = { reserved_at: now, reservation_token: token }
+    attrs[:checkout_params] = checkout_params if checkout_params
+    UserCoupon.where(id: user_coupon.id, used_at: nil, payment_pending_at: nil,
+                     stripe_checkout_session_id: nil)
               .where("reserved_at IS NULL OR reserved_at < ?", now - RESERVATION_TTL)
-              .update_all(reserved_at: now, reservation_token: token) == 1
+              .update_all(attrs) == 1
   end
 
-  def self.release!(user_coupon:, token:)
-    UserCoupon.where(id: user_coupon.id, reservation_token: token, used_at: nil)
-              .update_all(reserved_at: nil, reservation_token: nil)
+  # Confirma el id de sesion de la generacion actual; si ya estaba vinculada a
+  # esa misma sesion, el reintento es idempotente.
+  def self.record_checkout_session!(user_coupon:, token:, session_id:)
+    scope = UserCoupon.where(id: user_coupon.id, reservation_token: token, used_at: nil)
+    return true if scope.where(stripe_checkout_session_id: session_id).exists?
+
+    scope.where(stripe_checkout_session_id: nil, payment_pending_at: nil)
+         .update_all(stripe_checkout_session_id: session_id) == 1
   end
 
-  # Consume la asignacion solo si la sesion que liquido corresponde a la reserva
-  # activa; el cambio condicional hace idempotentes los reintentos del webhook.
-  def self.consume!(user_coupon_id:, token:)
-    UserCoupon.where(id: user_coupon_id, reservation_token: token, used_at: nil)
-              .update_all(used_at: Time.current, reserved_at: nil, reservation_token: nil) == 1
+  # Bloquea nuevas reservas mientras una sesion completada espera liquidacion
+  # asincrona; exige la generacion exacta (token + sesion).
+  def self.mark_payment_pending!(user_coupon_id:, token:, session_id:, now: Time.current)
+    return false if token.blank? || session_id.blank?
+
+    UserCoupon.where(id: user_coupon_id, used_at: nil,
+                     reservation_token: token, stripe_checkout_session_id: session_id)
+              .update_all(payment_pending_at: now) == 1
+  end
+
+  # Solo libera la generacion actual; un evento tardio de una generacion anterior
+  # no puede limpiar una reserva nueva.
+  def self.release!(user_coupon:, token:, session_id: nil)
+    return false if token.blank?
+
+    scope = UserCoupon.where(id: user_coupon.id, used_at: nil, reservation_token: token)
+    scope = scope.where(stripe_checkout_session_id: session_id) if session_id.present?
+    scope.update_all(reserved_at: nil, reservation_token: nil, checkout_params: nil,
+                     stripe_checkout_session_id: nil, payment_pending_at: nil) == 1
+  end
+
+  # Una liquidacion verificada que no pudo consumirse deja la asignacion
+  # bloqueada para conciliacion, sin consumirla ni permitir nuevas reservas.
+  def self.flag_reconciliation_needed!(user_coupon_id:, now: Time.current)
+    UserCoupon.where(id: user_coupon_id, used_at: nil, payment_pending_at: nil)
+              .update_all(payment_pending_at: now) == 1
+  end
+
+  # Consume solo si la liquidacion corresponde a la sesion y generacion activas;
+  # used_at nulo mantiene idempotentes los reintentos del mismo evento.
+  def self.consume!(user_coupon_id:, token:, session_id: nil)
+    return false if token.blank?
+
+    scope = UserCoupon.where(id: user_coupon_id, used_at: nil, reservation_token: token)
+    scope = scope.where(stripe_checkout_session_id: session_id) if session_id.present?
+    scope.update_all(used_at: Time.current, reserved_at: nil, reservation_token: nil, checkout_params: nil,
+                     stripe_checkout_session_id: nil, payment_pending_at: nil) == 1
   end
 
   def initialize(user:, code:, plan_id: DEFAULT_PLAN_ID)

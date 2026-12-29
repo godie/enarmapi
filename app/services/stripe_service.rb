@@ -9,6 +9,8 @@ class StripeService
   class InvalidCoupon < StandardError; end
 
   DEFAULT_APP_URL = FrontendUrl::DEFAULT_ORIGIN
+  DEFAULT_INVOICE_LIMIT = 12
+  MAX_INVOICE_LIMIT = 12
 
   # Precios del servidor: el cliente nunca manda el monto.
   PLANS = {
@@ -78,29 +80,55 @@ class StripeService
       # descuentos vinculados a una asignacion local verificada.
       reservation_token = nil
       if coupon_result
-        reservation_token = SecureRandom.hex(16)
-        unless CouponRedemptionService.reserve!(user_coupon: coupon_result.user_coupon, token: reservation_token)
-          raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
-        end
-
-        expires_at = (Time.current + CouponRedemptionService::RESERVATION_TTL).to_i
-        metadata["reservation_token"] = reservation_token
-        params[:subscription_data][:metadata] = metadata
-        params[:discounts] = [ coupon_result.stripe_discount ]
-        params[:expires_at] = expires_at
-      end
-
-      begin
-        if reservation_token
-          idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
-          Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+        user_coupon = coupon_result.user_coupon
+        now = Time.current
+        # Si existe una reserva viva (p. ej. resultado indeterminado del
+        # proveedor), se reutilizan sus parametros exactos y su token para
+        # conservar la misma clave de idempotencia en el reintento.
+        active_token = user_coupon.reservation_token if user_coupon.reserved_at && user_coupon.reserved_at > now - CouponRedemptionService::RESERVATION_TTL
+        if active_token.present?
+          stored_params = user_coupon.checkout_params
+          retry_params = stored_params.present? ? JSON.parse(stored_params) : nil
+          remaining = retry_params && retry_params["expires_at"].to_i - now.to_i
+          if remaining.nil? || remaining < CouponRedemptionService::MIN_RETRY_EXPIRY_WINDOW.to_i ||
+             retry_params.dig("metadata", "plan") != plan_id
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
+          reservation_token = active_token
+          params = retry_params
         else
-          Stripe::Checkout::Session.create(params)
+          reservation_token = SecureRandom.hex(16)
+          metadata["reservation_token"] = reservation_token
+          params[:subscription_data][:metadata] = metadata
+          params[:discounts] = [ coupon_result.stripe_discount ]
+          params[:expires_at] = (now + CouponRedemptionService::CHECKOUT_EXPIRES_IN).to_i
+          unless CouponRedemptionService.reserve!(
+            user_coupon: user_coupon, token: reservation_token, now: now,
+            checkout_params: JSON.generate(params)
+          )
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
         end
-      rescue StandardError
-        CouponRedemptionService.release!(user_coupon: coupon_result.user_coupon, token: reservation_token) if coupon_result
-        raise
       end
+
+      # Ante un error o timeout del proveedor NO se libera la reserva: el
+      # resultado puede ser indeterminado y el reintento debe usar la misma
+      # clave de idempotencia. Solo se vincula la sesion tras exito confirmado.
+      session = if reservation_token
+        idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
+        Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+      else
+        Stripe::Checkout::Session.create(params)
+      end
+
+      if coupon_result
+        linked = CouponRedemptionService.record_checkout_session!(
+          user_coupon: coupon_result.user_coupon, token: reservation_token, session_id: session.id
+        )
+        raise InvalidCoupon, "Este cupón ya tiene un pago en curso" unless linked
+      end
+
+      session
     end
 
     def cancel_subscription_at_period_end(stripe_subscription_id)
@@ -108,6 +136,25 @@ class StripeService
 
       Stripe.api_key = secret_key
       Stripe::Subscription.update(stripe_subscription_id, { cancel_at_period_end: true })
+    end
+
+    def create_billing_portal_session(customer_id:, return_url:)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      validated_return_url = validate_redirect_url!(return_url)
+      Stripe.api_key = secret_key
+      Stripe::BillingPortal::Session.create(
+        customer: customer_id,
+        return_url: validated_return_url
+      )
+    end
+
+    def list_invoices(customer_id:, limit: DEFAULT_INVOICE_LIMIT)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      capped_limit = [ [ limit.to_i, 1 ].max, MAX_INVOICE_LIMIT ].min
+      Stripe.api_key = secret_key
+      Stripe::Invoice.list(customer: customer_id, limit: capped_limit)
     end
 
     # Monto en la unidad mayor (para mostrar). 0 si el plan no existe.

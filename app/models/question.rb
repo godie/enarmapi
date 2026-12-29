@@ -83,6 +83,20 @@ class Question < ApplicationRecord
       )
   }
 
+  def self.visible_counts_by_category(category_ids)
+    ids = Array(category_ids).compact.uniq
+    return {} if ids.empty?
+
+    effective_category_sql = "COALESCE(questions.category_id, clinical_cases.category_id)"
+
+    visible_to_players
+      .left_joins(:clinical_case)
+      .where("#{effective_category_sql} IN (?)", ids)
+      .group(Arel.sql(effective_category_sql))
+      .count
+      .each_with_object({}) { |(cat_id, count), acc| acc[cat_id.to_i] = count.to_i }
+  end
+
   def effective_category
     category || clinical_case&.category
   end
