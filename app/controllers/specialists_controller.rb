@@ -1,5 +1,6 @@
 class SpecialistsController < ApplicationController
-  before_action :require_specialists_enabled!
+  include SpecialistsFeatureGate
+
   before_action :authenticate_user!
 
   # Lista blanca explicita: no serializar el modelo completo; cualquier campo
@@ -20,22 +21,14 @@ class SpecialistsController < ApplicationController
   # especialista. Para el resto responde 404 (no revelar que existe).
   def show
     @specialist = User.specialist.includes(:specialist_profile).find(params[:id])
-    return render json: { error: "No se encontró el especialista solicitado.", error_code: "record_not_found" }, status: :not_found unless visible_to_current_user?(@specialist)
+    return render_specialist_not_found unless visible_to_current_user?(@specialist)
 
     render json: specialist_json(@specialist)
   rescue ActiveRecord::RecordNotFound
-    render json: { error: "No se encontró el especialista solicitado.", error_code: "record_not_found" }, status: :not_found
+    render_specialist_not_found
   end
 
   private
-
-  def require_specialists_enabled!
-    resolve_current_user!
-    return if FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user)
-
-    render json: { error: "No se encontró el especialista solicitado.", error_code: "record_not_found" },
-           status: :not_found
-  end
 
   def visible_to_current_user?(specialist)
     return true if Current.user.admin? || specialist.id == Current.user.id

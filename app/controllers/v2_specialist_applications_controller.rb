@@ -3,16 +3,14 @@
 # Flujo del jugador para especialistas, oculto tras el flag 'specialists'
 # (default OFF): sin flag responde 404 neutral.
 class V2SpecialistApplicationsController < ApplicationController
-  before_action :require_specialists_enabled!
+  include SpecialistsFeatureGate
+
   before_action :authenticate_user!
 
   rate_limit to: 5, within: 10.minutes, only: [ :accept_invitation ],
     name: "specialist_invitation_accept", store: RATE_LIMIT_STORE_PROXY,
     by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
 
-  NOT_FOUND_RESPONSE = {
-    error: "No se encontró el especialista solicitado.", error_code: "record_not_found"
-  }.freeze
   CEDULA_FORMAT = /\A\d{5,32}\z/
 
   # POST /v2/specialists/invitations/accept
@@ -22,7 +20,7 @@ class V2SpecialistApplicationsController < ApplicationController
   def accept_invitation
     body = request.request_parameters
     token = body["token"].presence || body["invitation_token"].presence
-    return render json: NOT_FOUND_RESPONSE, status: :not_found if token.blank?
+    return render_specialist_not_found if token.blank?
 
     cedula = body["cedula"]
     cedula = cedula.strip if cedula.is_a?(String)
@@ -41,7 +39,7 @@ class V2SpecialistApplicationsController < ApplicationController
     end
 
     if application.nil? || application.new_record?
-      return render json: NOT_FOUND_RESPONSE, status: :not_found
+      return render_specialist_not_found
     end
 
     render json: {
@@ -70,14 +68,5 @@ class V2SpecialistApplicationsController < ApplicationController
         reviewed_at: application.reviewed_at
       }
     }
-  end
-
-  private
-
-  def require_specialists_enabled!
-    resolve_current_user!
-    return if FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user)
-
-    render json: NOT_FOUND_RESPONSE, status: :not_found
   end
 end
