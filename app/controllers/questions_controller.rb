@@ -25,12 +25,7 @@ class QuestionsController < ApplicationController
 
     @questions = @questions.order(id: :desc).paginate(pagination_params).includes(:answers, :category, :clinical_case)
 
-    render json: {
-      current_page: @questions.current_page,
-      per_page: @questions.per_page,
-      total_entries: @questions.total_entries,
-      questions: @questions.map { |q| question_json(q) }
-    }
+    render json: paginated_json(@questions, :questions, @questions.map { |q| question_json(q) })
   end
 
   # GET /questions/:id

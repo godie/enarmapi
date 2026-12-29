@@ -783,4 +783,137 @@ class ExamsControllerTest < ActionDispatch::IntegrationTest
     end
     assert_response :unprocessable_content
   end
+
+  # --- Grouped question counts in index & eager loading in show ---
+  test "index returns questions_count including zero, omits exam_questions, and handles empty results" do
+    category = Category.create!(name: "Conteo Especialidad")
+    exam_with_two = Exam.create!(name: "Con Dos", category: category, active: false)
+    exam_with_two.exam_questions.create!(question: @question1, position: 1, points: 10)
+    exam_with_two.exam_questions.create!(question: @question2, position: 2, points: 5)
+    exam_empty = Exam.create!(name: "Sin Preguntas", category: category, active: false)
+
+    # Unpaginated plain-array contract
+    get "#{exams_url}?category_id=#{category.id}", headers: @auth_headers, as: :json
+    assert_response :success
+    unpaginated = JSON.parse(response.body)
+    assert_kind_of Array, unpaginated
+    by_id = unpaginated.index_by { |e| e["id"] }
+    assert_equal 2, by_id[exam_with_two.id]["questions_count"]
+    assert_equal 0, by_id[exam_empty.id]["questions_count"]
+    assert_not by_id[exam_with_two.id].key?("exam_questions")
+    assert_not by_id[exam_empty.id].key?("exam_questions")
+
+    # Paginated object contract
+    get "#{exams_url}?category_id=#{category.id}&page=1&per_page=10", headers: @auth_headers, as: :json
+    assert_response :success
+    paginated = JSON.parse(response.body)
+    assert_equal 1, paginated["current_page"]
+    assert_equal 2, paginated["total_entries"]
+    paginated_by_id = paginated["exams"].index_by { |e| e["id"] }
+    assert_equal 2, paginated_by_id[exam_with_two.id]["questions_count"]
+    assert_equal 0, paginated_by_id[exam_empty.id]["questions_count"]
+    assert_not paginated_by_id[exam_with_two.id].key?("exam_questions")
+
+    # Empty result set
+    empty_category = Category.create!(name: "Especialidad Vacia")
+    get "#{exams_url}?category_id=#{empty_category.id}", headers: @auth_headers, as: :json
+    assert_response :success
+    assert_equal [], JSON.parse(response.body)
+
+    get "#{exams_url}?category_id=#{empty_category.id}&page=1&per_page=10", headers: @auth_headers, as: :json
+    assert_response :success
+    empty_paginated = JSON.parse(response.body)
+    assert_equal 0, empty_paginated["total_entries"]
+    assert_equal [], empty_paginated["exams"]
+  end
+
+  test "index runs a constant number of SQL queries as exams and questions grow" do
+    category = Category.create!(name: "Escalado Index")
+    create_exam_with_questions = lambda do |label, count|
+      exam = Exam.create!(name: label, category: category, active: false)
+      count.times do |i|
+        q = Question.create!(text: "#{label} Q#{i}", category: category)
+        exam.exam_questions.create!(question: q, position: i + 1, points: 10)
+      end
+      exam
+    end
+
+    create_exam_with_questions.call("Small Exam", 2)
+
+    small_unpaginated_queries = count_sql_queries do
+      get "#{exams_url}?category_id=#{category.id}", headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    small_paginated_queries = count_sql_queries do
+      get "#{exams_url}?category_id=#{category.id}&page=1&per_page=20", headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    4.times { |idx| create_exam_with_questions.call("Large Exam #{idx}", 4) }
+    Exam.create!(name: "Large Empty Exam", category: category, active: false)
+
+    large_unpaginated_queries = count_sql_queries do
+      get "#{exams_url}?category_id=#{category.id}", headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    large_paginated_queries = count_sql_queries do
+      get "#{exams_url}?category_id=#{category.id}&page=1&per_page=20", headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    assert_equal small_unpaginated_queries, large_unpaginated_queries,
+                 "unpaginated GET /exams query count must stay constant as exams and questions grow"
+    assert_equal small_paginated_queries, large_paginated_queries,
+                 "paginated GET /exams query count must stay constant as exams and questions grow"
+  end
+
+  test "show runs a constant number of SQL queries as questions grow and preserves nested payload" do
+    category = Category.create!(name: "Escalado Show")
+    small_exam = Exam.create!(name: "Show Small", category: category, active: false)
+    q_small = Question.create!(text: "Show small question", category: category)
+    small_exam.exam_questions.create!(question: q_small, position: 1, points: 10)
+
+    large_exam = Exam.create!(name: "Show Large", category: category, active: false)
+    6.times do |i|
+      q = Question.create!(text: "Show large question #{i}", category: category)
+      large_exam.exam_questions.create!(question: q, position: i + 1, points: 10 + i)
+    end
+
+    small_queries = count_sql_queries do
+      get exam_url(small_exam), headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    large_queries = count_sql_queries do
+      get exam_url(large_exam), headers: @auth_headers, as: :json
+    end
+    assert_response :success
+
+    assert_equal small_queries, large_queries,
+                 "GET /exams/:id query count must stay constant as question count grows"
+
+    body = JSON.parse(response.body)
+    assert_equal 6, body["exam_questions"].size
+    assert_equal "Show large question 0", body["exam_questions"].first.dig("question", "text")
+    assert_equal 10, body["exam_questions"].first["points"]
+    assert_equal 1, body["exam_questions"].first["position"]
+  end
+
+  private
+
+  def count_sql_queries(&block)
+    queries = 0
+    counter = lambda do |*, payload|
+      next if payload[:name] == "SCHEMA"
+      next if payload[:sql].match?(/\A(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)/i)
+
+      queries += 1
+    end
+    ActiveRecord::Base.uncached do
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record", &block)
+    end
+    queries
+  end
 end

@@ -30,6 +30,7 @@ class User < ApplicationRecord
   has_many :coupons, through: :user_coupons
   has_many :subscriptions, dependent: :destroy
   has_many :password_reset_tokens, dependent: :destroy
+  has_many :ai_jobs, dependent: :destroy
 
   # Validaciones
   validates :email, presence: true, uniqueness: { case_sensitive: false }, format: { with: VALID_EMAIL_REGEX }
