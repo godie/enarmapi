@@ -275,6 +275,7 @@ class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest
   teardown do
     V2AiController.rate_limit_store = nil
     if @user&.persisted?
+      AiJob.where(user_id: @user.id).delete_all
       UserFlashcard.where(user_id: @user.id).delete_all
       Flashcard.where(user_id: @user.id).delete_all
       @user.destroy
@@ -286,6 +287,8 @@ class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest
     existing_count.times do |i|
       Flashcard.create!(front: "Seed Q#{i}", back: "Seed A#{i}", status: "waiting_approval", user: @user)
     end
+
+    ai_job = AiJob.create!(user: @user, kind: "generate_flashcards", status: "queued")
 
     mutex = Mutex.new
     cv = ConditionVariable.new
@@ -306,6 +309,8 @@ class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest
 
     stub_generate = lambda do |_topic, _count, _difficulty|
       wait_at_barrier.call
+      # REPEATABLE-READ fijaria el contador antes de esperar el FOR UPDATE.
+      ActiveRecord::Base.connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
       [
         { "front" => "Concurrent AI Q1", "back" => "Concurrent AI A1" },
         { "front" => "Concurrent AI Q2", "back" => "Concurrent AI A2" }
@@ -314,11 +319,10 @@ class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest
 
     GenerativeAiService.stub(:generate_flashcards, stub_generate) do
       ai_thread = Thread.new do
-        session = ActionDispatch::Integration::Session.new(Rails.application)
-        session.post "/v2/ai/generate-flashcards",
-          params: { topic: "Cardiologia", count: 2, save: true },
-          headers: @headers
-        mutex.synchronize { results << [ :ai, session.response.status ] }
+        ActiveRecord::Base.connection_pool.with_connection do
+          AiGenerateFlashcardsJob.perform_now(ai_job.id)
+        end
+        mutex.synchronize { results << [ :ai, ai_job.reload.status ] }
       end
 
       manual_threads = 2.times.map do |idx|
@@ -342,11 +346,11 @@ class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest
     ai_status = results.find { |kind, _| kind == :ai }.last
     manual_statuses = results.select { |kind, _| kind == :manual }.map(&:last)
 
-    if ai_status == 200
-      assert_equal [ 422, 422 ], manual_statuses
-    else
-      assert_equal 422, ai_status
+    if ai_status == "failed"
+      assert_equal 422, ai_job.reload.error_status
       assert_equal [ 201, 201 ], manual_statuses
+    else
+      assert_equal [ 201, 422 ], manual_statuses.sort
     end
   end
 end
