@@ -258,11 +258,41 @@ class V2AdminController < ApplicationController
   end
 
   def moderate_flashcard(status)
-    card = Flashcard.find_by(id: params[:id], status: "waiting_approval")
-    return render(json: { error: "Flashcard no encontrada o ya moderada" }, status: :not_found) unless card
+    result = nil
+    Flashcard.transaction do
+      card = Flashcard.lock.find_by(id: params[:id], status: "waiting_approval")
+      if card.nil?
+        result = :not_found
+        next
+      end
 
-    card.update!(status: status)
-    render json: { id: card.id, status: card.status }
+      attrs = { status: status }
+      if status == "not_approved"
+        reason = params[:rejection_reason].to_s.strip
+        if reason.blank?
+          result = :missing_reason
+          raise ActiveRecord::Rollback
+        end
+        attrs[:rejection_reason] = reason
+      end
+
+      if card.update(attrs)
+        result = { id: card.id, status: card.status }
+      else
+        result = :invalid
+      end
+    end
+
+    case result
+    when :not_found
+      render json: { error: "Flashcard no encontrada o ya moderada" }, status: :not_found
+    when :missing_reason
+      render json: { error: "El motivo de rechazo es obligatorio" }, status: :unprocessable_content
+    when :invalid
+      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
+    else
+      render json: result
+    end
   end
 
   def moderate_question_contribution(status)

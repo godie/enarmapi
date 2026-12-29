@@ -176,7 +176,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  test "approve publishes and reject marks not_approved; re-moderating is 404" do
+  test "approve publishes and reject marks not_approved with reason; re-moderating is 404" do
     card = Flashcard.create!(front: "Q?", back: "A", status: "waiting_approval", user: @player)
 
     post "/v2/admin/flashcards/#{card.id}/approve", headers: @admin_headers
@@ -187,9 +187,51 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
 
     other = Flashcard.create!(front: "Q2", back: "A", status: "waiting_approval", user: @player)
-    post "/v2/admin/flashcards/#{other.id}/reject", headers: @admin_headers
+    post "/v2/admin/flashcards/#{other.id}/reject",
+         params: { rejection_reason: "  Contenido inexacto  " }, headers: @admin_headers, as: :json
     assert_response :success
     assert_equal "not_approved", other.reload.status
+    assert_equal "Contenido inexacto", other.rejection_reason
+  end
+
+  test "rejecting a flashcard without a non-empty reason returns 422 without changing status" do
+    card = Flashcard.create!(front: "Q3", back: "A", status: "waiting_approval", user: @player)
+
+    post "/v2/admin/flashcards/#{card.id}/reject", headers: @admin_headers, as: :json
+    assert_response :unprocessable_content
+    assert_equal "waiting_approval", card.reload.status
+    assert_nil card.rejection_reason
+
+    post "/v2/admin/flashcards/#{card.id}/reject",
+         params: { rejection_reason: "   " }, headers: @admin_headers, as: :json
+    assert_response :unprocessable_content
+    assert_equal "waiting_approval", card.reload.status
+    assert_nil card.rejection_reason
+  end
+
+  test "previously rejected flashcards with nil rejection_reason remain editable" do
+    card = Flashcard.create!(front: "Old Q", back: "Old A", status: "not_approved", rejection_reason: nil, user: @player)
+
+    put "/v2/admin/flashcards/#{card.id}",
+        params: { flashcard: { front: "Edited Q" } }, headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "Edited Q", card.reload.front
+    assert_nil card.rejection_reason
+  end
+
+  test "players and anonymous users cannot moderate flashcards" do
+    card = Flashcard.create!(front: "Q4", back: "A", status: "waiting_approval", user: @player)
+
+    post "/v2/admin/flashcards/#{card.id}/reject",
+         params: { rejection_reason: "Motivo" }, headers: @player_headers, as: :json
+    assert_response :forbidden
+
+    post "/v2/admin/flashcards/#{card.id}/reject",
+         params: { rejection_reason: "Motivo" }, as: :json
+    assert_response :unauthorized
+
+    assert_equal "waiting_approval", card.reload.status
+    assert_nil card.rejection_reason
   end
 
   test "pending flashcards returns all waiting_approval cards for queues larger than one page" do

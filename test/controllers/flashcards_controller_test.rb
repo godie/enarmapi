@@ -233,7 +233,10 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     UserFlashcard.create!(user: @admin, flashcard: card)
 
     # Admin rejects
-    post "/v2/admin/flashcards/#{card.id}/reject", headers: admin_auth_headers(@admin), as: :json
+    post "/v2/admin/flashcards/#{card.id}/reject",
+      params: { rejection_reason: "Contenido incompleto" },
+      headers: admin_auth_headers(@admin),
+      as: :json
     assert_response :success
     assert_equal "not_approved", card.reload.status
 
