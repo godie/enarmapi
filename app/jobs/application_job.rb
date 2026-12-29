@@ -11,6 +11,7 @@ class ApplicationJob < ActiveJob::Base
     ai_job = AiJob.find_by(id: ai_job_id)
     return nil unless ai_job&.claim_for_execution!
 
+    ai_job.reload
     unless ai_job.kind == expected_kind && (!ai_job.admin_job? || ai_job.user&.admin?)
       ai_job.mark_failed!("No autorizado para ejecutar este trabajo", error_status: 403)
       return nil
