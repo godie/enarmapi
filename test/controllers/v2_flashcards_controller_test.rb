@@ -257,6 +257,182 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unprocessable_content
   end
+
+  test "batch creates multiple flashcards for player with waiting_approval status" do
+    assert_difference("Flashcard.count", 2) do
+      assert_difference("UserFlashcard.count", 2) do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Batch Q1", back: "Batch A1", tags: "cardio" },
+              { front: "Batch Q2", back: "Batch A2" }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :created
+    body = JSON.parse(response.body)
+    assert_equal 2, body.size
+    assert_equal [ "Batch Q1", "Batch Q2" ], body.map { |c| c["front"] }
+    assert_equal [ "waiting_approval", "waiting_approval" ], body.map { |c| c["status"] }
+    assert_equal [ @category.id, @category.id ], body.map { |c| c["category_id"] }
+
+    body.each do |card|
+      assert UserFlashcard.exists?(user: @user, flashcard_id: card["id"])
+    end
+  end
+
+  test "batch admin creation publishes immediately and bypasses pending cap" do
+    admin = users(:admin)
+    Flashcard::MAX_PENDING_PER_USER.times do |i|
+      Flashcard.create!(front: "Admin Pending Q#{i}", back: "Admin Pending A#{i}", status: "waiting_approval", user: admin)
+    end
+
+    assert_difference("Flashcard.count", 2) do
+      assert_difference("UserFlashcard.count", 2) do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Admin Batch Q1", back: "Admin Batch A1" },
+              { front: "Admin Batch Q2", back: "Admin Batch A2" }
+            ]
+          },
+          headers: admin_auth_headers(admin),
+          as: :json
+      end
+    end
+
+    assert_response :created
+    body = JSON.parse(response.body)
+    assert_equal [ "published", "published" ], body.map { |c| c["status"] }
+  end
+
+  test "batch player cannot override status to published" do
+    assert_difference("Flashcard.count", 1) do
+      post "/v2/flashcards/batch",
+        params: {
+          flashcards: [
+            { front: "Sneaky Batch Q", back: "Sneaky Batch A", status: "published", specialty_id: @category.id }
+          ]
+        },
+        headers: player_auth_headers(@user),
+        as: :json
+    end
+
+    assert_response :created
+    assert_equal "waiting_approval", Flashcard.last.status
+  end
+
+  test "batch rejects empty or missing flashcards array" do
+    assert_no_difference("Flashcard.count") do
+      post "/v2/flashcards/batch",
+        params: { flashcards: [] },
+        headers: player_auth_headers(@user),
+        as: :json
+    end
+    assert_response :unprocessable_content
+
+    assert_no_difference("Flashcard.count") do
+      post "/v2/flashcards/batch",
+        params: {},
+        headers: player_auth_headers(@user),
+        as: :json
+    end
+    assert_response :unprocessable_content
+  end
+
+  test "batch rejects payloads exceeding MAX_BATCH_SIZE" do
+    oversized = (V2FlashcardsController::MAX_BATCH_SIZE + 1).times.map do |i|
+      { front: "Q#{i}", back: "A#{i}" }
+    end
+
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: { specialty_id: @category.id, flashcards: oversized },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+  end
+
+  test "batch rejects invalid items atomically without persisting partial records" do
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Valid Q", back: "Valid A" },
+              { front: "", back: "Missing front" }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+  end
+
+  test "batch enforces 50-card pending cap atomically" do
+    (Flashcard::MAX_PENDING_PER_USER - 2).times do |i|
+      Flashcard.create!(front: "Pending Q#{i}", back: "Pending A#{i}", status: "waiting_approval", user: @user)
+    end
+
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Cap Q1", back: "Cap A1" },
+              { front: "Cap Q2", back: "Cap A2" },
+              { front: "Cap Q3", back: "Cap A3" }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal Flashcard.pending_cap_error_message, body["error"]
+    assert_equal "pending_flashcard_cap_exceeded", body["error_code"]
+
+    assert_difference("Flashcard.count", 2) do
+      assert_difference("UserFlashcard.count", 2) do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Fit Q1", back: "Fit A1" },
+              { front: "Fit Q2", back: "Fit A2" }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :created
+  end
+
+  test "batch requires authentication" do
+    post "/v2/flashcards/batch",
+      params: { flashcards: [ { front: "Q", back: "A" } ] },
+      as: :json
+
+    assert_response :unauthorized
+  end
 end
 
 class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest

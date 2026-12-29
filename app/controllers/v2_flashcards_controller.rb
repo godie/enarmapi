@@ -1,4 +1,6 @@
 class V2FlashcardsController < ApplicationController
+  MAX_BATCH_SIZE = V2AiController::MAX_FLASHCARDS
+
   before_action :authenticate_user!
 
   def create
@@ -19,6 +21,45 @@ class V2FlashcardsController < ApplicationController
     render json: created, status: :created
   rescue Flashcard::PendingCapExceeded => e
     render json: { error: e.message }, status: :unprocessable_content
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
+  end
+
+  def batch
+    raw_flashcards = params[:flashcards]
+    unless raw_flashcards.is_a?(Array) && raw_flashcards.any?
+      return render json: { error: "Debes enviar al menos una flashcard" }, status: :unprocessable_content
+    end
+
+    if raw_flashcards.size > MAX_BATCH_SIZE
+      return render json: { error: "No puedes guardar más de #{MAX_BATCH_SIZE} flashcards a la vez" }, status: :unprocessable_content
+    end
+
+    unless raw_flashcards.all? { |item| item.is_a?(ActionController::Parameters) || item.is_a?(Hash) }
+      return render json: { error: "Formato de flashcards inválido" }, status: :unprocessable_content
+    end
+
+    status = Current.user.admin? ? "published" : "waiting_approval"
+    default_category_id = params[:specialtyId].presence || params[:specialty_id].presence
+
+    attributes_list = raw_flashcards.map do |item|
+      batch_flashcard_params(item, default_category_id: default_category_id).merge(status: status)
+    end
+
+    invalid_record = attributes_list.map { |attrs| Flashcard.new(attrs.merge(user: Current.user)) }.find { |card| !card.valid? }
+    if invalid_record
+      return render json: { errors: invalid_record.errors.full_messages }, status: :unprocessable_content
+    end
+
+    created = Flashcard.create_for_user!(
+      user: Current.user,
+      attributes_list: attributes_list,
+      enforce_pending_cap: !Current.user.admin?
+    )
+
+    render json: created, status: :created
+  rescue Flashcard::PendingCapExceeded => e
+    render json: { error: e.message, error_code: "pending_flashcard_cap_exceeded" }, status: :unprocessable_content
   rescue ActiveRecord::RecordInvalid => e
     render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
@@ -68,6 +109,17 @@ class V2FlashcardsController < ApplicationController
       front: p[:front],
       back: p[:back],
       category_id: p[:specialtyId].presence || p[:specialty_id],
+      tags: p[:tags]
+    }
+  end
+
+  def batch_flashcard_params(item, default_category_id: nil)
+    permitted_source = item.is_a?(ActionController::Parameters) ? item : ActionController::Parameters.new(item)
+    p = permitted_source.permit(:front, :back, :specialtyId, :specialty_id, :tags)
+    {
+      front: p[:front],
+      back: p[:back],
+      category_id: p[:specialtyId].presence || p[:specialty_id].presence || default_category_id,
       tags: p[:tags]
     }
   end
