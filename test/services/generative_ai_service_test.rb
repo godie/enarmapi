@@ -213,4 +213,33 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     result = GenerativeAiService.generate_clinical_case("sintetico")
     assert result["questions"].first["answers"].none? { |a| a["is_correct"] }
   end
+
+  test "client passes explicit Faraday open and read timeouts to Gemini.new" do
+    captured_config = nil
+    fake_client = Object.new
+
+    Gemini.stub(:new, ->(config) { captured_config = config; fake_client }) do
+      client = GenerativeAiService.client(model: "gemini-1.5-flash", api_key: "synthetic-key")
+      assert_equal fake_client, client
+    end
+
+    request_opts = captured_config.dig(:options, :connection, :request)
+    assert_equal GenerativeAiService::DEFAULT_OPEN_TIMEOUT, request_opts[:open_timeout]
+    assert_equal GenerativeAiService::DEFAULT_READ_TIMEOUT, request_opts[:read_timeout]
+    assert_equal GenerativeAiService::DEFAULT_READ_TIMEOUT, request_opts[:timeout]
+
+    Gemini.stub(:new, ->(config) { captured_config = config; fake_client }) do
+      GenerativeAiService.client(
+        model: "gemini-1.5-flash",
+        api_key: "synthetic-key",
+        open_timeout: 5,
+        read_timeout: 8
+      )
+    end
+
+    custom_opts = captured_config.dig(:options, :connection, :request)
+    assert_equal 5, custom_opts[:open_timeout]
+    assert_equal 8, custom_opts[:read_timeout]
+    assert_equal 8, custom_opts[:timeout]
+  end
 end
