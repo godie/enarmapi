@@ -387,7 +387,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     Tempfile.create([ "oversized", ".pdf" ]) do |tmp|
       tmp.binmode
       tmp.write("%PDF-1.4\n")
-      tmp.write("0" * AiController::MAX_PDF_SIZE)
+      tmp.write("0" * GenerativeAiService::MAX_PDF_SIZE)
       tmp.flush
       file = Rack::Test::UploadedFile.new(tmp.path, "application/pdf")
 

@@ -1,10 +1,4 @@
-require "base64"
-require_relative "../services/generative_ai_service"
-
 class AiController < ApplicationController
-    MAX_PDF_SIZE = GenerativeAiService::MAX_PDF_SIZE
-    ALLOWED_PDF_TYPE = GenerativeAiService::ALLOWED_PDF_TYPE
-
     before_action :authenticate_admin!
     before_action :ensure_ai_available
 
