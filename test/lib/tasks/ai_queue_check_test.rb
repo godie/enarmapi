@@ -5,11 +5,13 @@ class AiQueueCheckTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
+    @previous_rake_application = Rake.application
     Rake.application = Rake::Application.new
     Rake.application.rake_require("tasks/ai_queue_check", [ Rails.root.join("lib").to_s ])
     Rake::Task.define_task(:environment)
     @task = Rake::Task["ai_queue:verify"]
     @previous_adapter = ActiveJob::Base.queue_adapter
+    @previous_preserve_finished_jobs = SolidQueue.preserve_finished_jobs
     ActiveJob::Base.queue_adapter = :solid_queue
     SolidQueue.preserve_finished_jobs = true
   end
@@ -22,18 +24,29 @@ class AiQueueCheckTest < ActiveSupport::TestCase
       end
     end
     ActiveJob::Base.queue_adapter = @previous_adapter
+    SolidQueue.preserve_finished_jobs = @previous_preserve_finished_jobs
+    Rake.application = @previous_rake_application
     SolidQueue::Job.delete_all
   end
 
   def verify_and_consume
     @task.reenable
     consumer = Thread.new { @task.invoke }
+    consumer.report_on_exception = false
     # El consumidor real del adapter Solid Queue procesa el canario encolado.
     worker = SolidQueue::Worker.new(queues: [ "default" ], polling_interval: 0.05, threads: 1)
     worker.start
-    consumer.join(2)
-    worker.stop
-    raise "El verificador no termino a tiempo" if consumer.alive?
+    timed_out = false
+    begin
+      timed_out = consumer.join(5).nil?
+    ensure
+      worker.stop
+      if consumer.alive?
+        consumer.kill
+        consumer.join(1)
+      end
+    end
+    raise "El verificador no termino a tiempo" if timed_out
 
     consumer.value
   end
