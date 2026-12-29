@@ -32,6 +32,66 @@ class V2KnowledgeBaseControllerTest < ActionDispatch::IntegrationTest
     assert_equal false, blank["has_content"]
   end
 
+  test "index search matches article content and filters out non-matching sibling articles" do
+    other_topic = Topic.create!(title: "Medicina Interna")
+    other_article = Article.create!(
+      topic: other_topic,
+      title: "Tamizaje de Síndrome Metabólico",
+      content: "Solicitar HbA1c y perfil lipídico en pacientes con factores de riesgo."
+    )
+    Article.create!(
+      topic: other_topic,
+      title: "Manejo de Neumonía Adquirida en la Comunidad",
+      content: "Escala CURB-65 para estratificación."
+    )
+
+    get "/v2/knowledge-base", params: { search: "HbA1c" }, headers: player_auth_headers(@user)
+
+    assert_response :success
+    returned_topics = json_response["topics"]
+    assert_equal [ "t#{@topic.id}", "t#{other_topic.id}" ].sort, returned_topics.map { |t| t["id"] }.sort
+
+    endo = returned_topics.find { |t| t["id"] == "t#{@topic.id}" }
+    assert_equal [ "a#{@article_with_content.id}" ], endo["articles"].map { |a| a["id"] }
+    assert_equal true, endo["articles"].first["has_content"]
+
+    med = returned_topics.find { |t| t["id"] == "t#{other_topic.id}" }
+    assert_equal [ "a#{other_article.id}" ], med["articles"].map { |a| a["id"] }
+  end
+
+  test "index search matching topic title returns topic and all its articles including empty topics" do
+    empty_topic = Topic.create!(title: "Pediatría Preventiva")
+
+    get "/v2/knowledge-base", params: { search: "Endocrinología" }, headers: player_auth_headers(@user)
+
+    assert_response :success
+    endo = json_response["topics"].find { |t| t["id"] == "t#{@topic.id}" }
+    assert_not_nil endo
+    assert_equal [ "a#{@article_with_content.id}", "a#{@article_blank.id}" ].sort, endo["articles"].map { |a| a["id"] }.sort
+
+    get "/v2/knowledge-base", params: { search: "Pediatría" }, headers: player_auth_headers(@user)
+
+    assert_response :success
+    ped = json_response["topics"].find { |t| t["id"] == "t#{empty_topic.id}" }
+    assert_not_nil ped
+    assert_equal [], ped["articles"]
+  end
+
+  test "index search escapes SQL LIKE wildcards" do
+    get "/v2/knowledge-base", params: { search: "%" }, headers: player_auth_headers(@user)
+
+    assert_response :success
+    # Only @article_with_content contains a literal '%' ("HbA1c >= 6.5%"), not @article_blank
+    endo = json_response["topics"].find { |t| t["id"] == "t#{@topic.id}" }
+    assert_not_nil endo
+    assert_equal [ "a#{@article_with_content.id}" ], endo["articles"].map { |a| a["id"] }
+
+    get "/v2/knowledge-base", params: { search: "___" }, headers: player_auth_headers(@user)
+
+    assert_response :success
+    assert_equal [], json_response["topics"]
+  end
+
   test "show_article returns article details using prefixed id" do
     get "/v2/knowledge-base/articles/a#{@article_with_content.id}", headers: player_auth_headers(@user)
 

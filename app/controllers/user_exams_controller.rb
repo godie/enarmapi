@@ -81,18 +81,37 @@ class UserExamsController < ApplicationController
         raise ActiveRecord::Rollback
       end
 
-      (answers || answers_params).each do |answer_param|
-        exam_question = @user_exam.exam_questions.find(answer_param[:exam_question_id])
-        answer = exam_question.question.answers.find(answer_param[:answer_id])
+      submitted_answers = answers || answers_params
+      if submitted_answers.any?
+        parsed_answers = parse_submitted_answers(submitted_answers)
+        exam_question_ids = parsed_answers.map { |entry| entry[:exam_question_id] }.uniq
+        answer_ids = parsed_answers.map { |entry| entry[:answer_id] }.uniq
 
-        points_earned = answer.is_correct? ? (exam_question.points || 1) : 0
+        exam_questions_by_id = @user_exam.exam_questions.where(id: exam_question_ids).index_by(&:id)
+        question_ids = exam_questions_by_id.values.map(&:question_id).uniq
+        answers_by_question_and_id = Answer.where(id: answer_ids, question_id: question_ids)
+                                           .index_by { |answer| [ answer.question_id, answer.id ] }
 
-        @user_exam.user_exam_answers.create!(
-          exam_question: exam_question,
-          answer: answer,
-          is_correct: answer.is_correct?,
-          points_earned: points_earned
-        )
+        now = Time.current
+        rows = parsed_answers.map do |entry|
+          exam_question = exam_questions_by_id[entry[:exam_question_id]]
+          raise ActiveRecord::RecordNotFound, "Couldn't find ExamQuestion" unless exam_question
+
+          answer = answers_by_question_and_id[[ exam_question.question_id, entry[:answer_id] ]]
+          raise ActiveRecord::RecordNotFound, "Couldn't find Answer" unless answer
+
+          {
+            user_exam_id: @user_exam.id,
+            exam_question_id: exam_question.id,
+            answer_id: answer.id,
+            is_correct: answer.is_correct?,
+            points_earned: answer.is_correct? ? (exam_question.points || 1) : 0,
+            created_at: now,
+            updated_at: now
+          }
+        end
+
+        UserExamAnswer.insert_all!(rows)
       end
 
       @user_exam.update!(
@@ -130,13 +149,21 @@ class UserExamsController < ApplicationController
   private
 
   def set_user_exam
-    @user_exam = Current.user.user_exams.find(params[:id])
+    scope = Current.user.user_exams
+    if action_name == "show"
+      scope = scope.includes(:user_exam_answers, exam: { exam_questions: { question: :answers } })
+    end
+    @user_exam = scope.find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "Examen de usuario no encontrado" }, status: :not_found
   end
 
   def answers_params
-    raw_answers = params.require(:answers)
+    raw_answers = if params.key?(:answers) && params[:answers].is_a?(Array)
+      params[:answers]
+    else
+      params.require(:answers)
+    end
     unless raw_answers.is_a?(Array) &&
            raw_answers.all? { |entry| entry.is_a?(ActionController::Parameters) || entry.is_a?(Hash) }
       raise InvalidAnswersError, "Formato de respuestas inválido"
@@ -146,5 +173,27 @@ class UserExamsController < ApplicationController
       permitted = answer_param.is_a?(ActionController::Parameters) ? answer_param : ActionController::Parameters.new(answer_param)
       permitted.permit(:exam_question_id, :answer_id)
     end
+  end
+
+  def parse_submitted_answers(submitted_answers)
+    submitted_answers.map do |answer_param|
+      {
+        exam_question_id: parse_record_id!(answer_param[:exam_question_id]),
+        answer_id: parse_record_id!(answer_param[:answer_id])
+      }
+    end
+  end
+
+  def parse_record_id!(value)
+    case value
+    when Integer
+      value
+    when String
+      Integer(value, 10)
+    else
+      raise ActiveRecord::RecordNotFound, "Invalid record ID"
+    end
+  rescue ArgumentError, TypeError
+    raise ActiveRecord::RecordNotFound, "Invalid record ID"
   end
 end

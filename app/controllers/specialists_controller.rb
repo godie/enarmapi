@@ -4,7 +4,6 @@ class SpecialistsController < ApplicationController
 
   # Lista blanca explicita: no serializar el modelo completo; cualquier campo
   # nuevo se agrega aqui a proposito.
-  SPECIALIST_KEYS = %i[id name username].freeze
   SPECIALIST_PROFILE_KEYS = %i[bio specialty is_verified enarm_score].freeze
 
   # GET /specialists

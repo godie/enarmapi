@@ -54,6 +54,8 @@ class ApplicationController < ActionController::API
 
   rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
 
+  rescue_from ActiveRecord::ValueTooLong, with: :render_value_too_long
+
   rescue_from FrontendUrl::InvalidOrigin, with: :render_frontend_origin_unavailable
 
   # Los 500 deben devolver JSON: el frontend distingue el error del servidor
@@ -67,6 +69,14 @@ class ApplicationController < ActionController::API
   def render_not_found(exception)
     Rails.logger.warn("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
     render json: { error: "No se encontró el recurso solicitado.", error_code: "record_not_found" }, status: :not_found
+  end
+
+  def render_value_too_long(exception)
+    Rails.logger.warn("#{self.class}##{action_name}: #{exception.class} - #{exception.message}")
+    render json: {
+      error: "Uno de los campos excede la longitud máxima permitida.",
+      error_code: "validation_failed"
+    }, status: :unprocessable_content
   end
 
   def render_frontend_origin_unavailable(_exception)
@@ -83,11 +93,7 @@ class ApplicationController < ActionController::API
   def resolve_current_user!
     return @resolved_current_user if defined?(@resolved_current_user)
 
-    token = decoded_token
-    user_id = token[:user_id] || token[:player_id]
-    Current.user = nil
-    user = User.find_by(id: user_id) if user_id
-    Current.user = user if user && valid_token_version?(token, user)
+    Current.user = user_from_token
     @resolved_current_user = Current.user
   end
 
@@ -101,6 +107,13 @@ class ApplicationController < ActionController::API
   end
 
   private
+
+  def user_from_token
+    token = decoded_token
+    user_id = token[:user_id] || token[:player_id]
+    user = User.find_by(id: user_id) if user_id
+    user if user && valid_token_version?(token, user)
+  end
 
   # Tokens emitidos antes del deploy no traen 'ver': se aceptan mientras la
   # version del usuario siga en 0, y se rechazan tras cualquier incremento

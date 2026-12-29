@@ -5,10 +5,14 @@
 # (sin variables de entorno nuevas). Rotar secret_key_base obliga a reingresarla.
 # Precedencia: BD completa -> ENV (#223) -> sin configuracion (503).
 class AiSettings < ApplicationRecord
+  include EncryptableAttribute
+
   SINGLETON = 1
   ENCRYPTION_SALT = "ai-settings".freeze
   MAX_FIELD_LENGTH = 255
   MAX_API_KEY_LENGTH = 2048
+
+  encryptable_attribute :api_key, salt: ENCRYPTION_SALT
 
   validates :provider, inclusion: { in: AiProvider::PROVIDERS }, allow_blank: true
   validates :model, length: { maximum: MAX_FIELD_LENGTH }, allow_blank: true
@@ -19,25 +23,6 @@ class AiSettings < ApplicationRecord
 
   def self.instance
     find_or_initialize_by(singleton: SINGLETON)
-  end
-
-  def self.encryptor
-    ActiveSupport::MessageEncryptor.new(Rails.application.key_generator.generate_key(ENCRYPTION_SALT, 32))
-  end
-
-  # Devuelve nil si no hay clave o si no se puede descifrar (rotacion de secret).
-  def api_key
-    ciphertext = self[:api_key]
-    return nil if ciphertext.blank?
-
-    self.class.encryptor.decrypt_and_verify(ciphertext)
-  rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature
-    nil
-  end
-
-  def api_key=(value)
-    plain = value.to_s.strip
-    self[:api_key] = plain.present? ? self.class.encryptor.encrypt_and_sign(plain) : nil
   end
 
   def api_key_configured?

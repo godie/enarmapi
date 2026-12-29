@@ -58,16 +58,4 @@ class Flashcard < ApplicationRecord
       end
     end
   end
-
-  def visible_to?(user)
-    return false unless user
-    return true if user.admin?
-    return true if status == "published"
-
-    user_id == user.id && AUTHOR_VISIBLE_STATUSES.include?(status)
-  end
-
-  def tag_list
-    tags&.split(",")&.map(&:strip) || []
-  end
 end

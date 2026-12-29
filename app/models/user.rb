@@ -151,14 +151,6 @@ class User < ApplicationRecord
     achievement_points + correct_answer_points
   end
 
-  def answered?(question)
-    user_answers.exists?(question: question)
-  end
-
-  def answer_for(question)
-    user_answers.find_by(question: question)
-  end
-
   # preferences puede estar guardado como Hash, o como String JSON en filas
   # viejas (bug de strong params de #161). Devuelve siempre un Hash.
   def preferences_hash
@@ -205,18 +197,6 @@ class User < ApplicationRecord
 
   def answered_questions
     Question.joins(:user_answers).where(user_answers: { user_id: id })
-  end
-
-  # Para práctica - obtener preguntas no respondidas
-  def unanswered_questions
-    Question.visible_to_players.where.not(id: answered_questions.select(:id))
-  end
-
-  def questions_by_category
-    answered_questions
-      .joins(clinical_case: :category)
-      .group("categories.name")
-      .count
   end
 
   private

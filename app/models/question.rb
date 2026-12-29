@@ -71,10 +71,8 @@ class Question < ApplicationRecord
     end
   end
 
-  scope :with_clinical_case, -> { where.not(clinical_case_id: nil) }
   scope :visible_to_players, -> { published }
   scope :not_visible_to_players, -> { where(needs_review: true).or(where.not(status: :published)) }
-  scope :standalone, -> { where(clinical_case_id: nil) }
 
   scope :by_category, ->(category_id) {
     visible_to_players
@@ -83,14 +81,6 @@ class Question < ApplicationRecord
         "(questions.category_id = :category_id) OR (clinical_cases.category_id = :category_id)",
         category_id: category_id
       )
-  }
-
-  scope :by_clinical_case, ->(clinical_case_id) {
-    where(clinical_case_id: clinical_case_id)
-  }
-
-  scope :not_practiced_by, ->(user) {
-    where.not(id: user.practiced_questions.ids)
   }
 
   def effective_category

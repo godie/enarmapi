@@ -137,26 +137,6 @@ class QuestionTest < ActiveSupport::TestCase
     UserAnswer.create!(user: @player_scope, question: @q_cc_a1, answer: ans_for_practiced)
   end
 
-  test "with_clinical_case scope returns only questions associated with a clinical case" do
-    questions_with_case = Question.with_clinical_case
-    assert_includes questions_with_case, @q_cc_a1
-    assert_includes questions_with_case, @q_cc_a2
-    assert_includes questions_with_case, @q_cc_b1
-    assert_not_includes questions_with_case, @q_sa_a
-    assert_not_includes questions_with_case, @q_sa_b
-    assert_equal 3, questions_with_case.count
-  end
-
-  test "standalone scope returns only questions not associated with a clinical case (i.e., direct category)" do
-    standalone_questions = Question.standalone
-    assert_includes standalone_questions, @q_sa_a
-    assert_includes standalone_questions, @q_sa_b
-    assert_not_includes standalone_questions, @q_cc_a1
-    assert_not_includes standalone_questions, @q_cc_a2
-    assert_not_includes standalone_questions, @q_cc_b1
-    assert_equal 2, standalone_questions.count
-  end
-
   test "by_category scope filters questions by category_id (both via clinical_case and direct)" do
     questions_in_cat_a = Question.by_category(@cat_scope_a.id)
     assert_includes questions_in_cat_a, @q_cc_a1, "Should include Q from CC in Cat A"
@@ -172,27 +152,5 @@ class QuestionTest < ActiveSupport::TestCase
     assert_not_includes questions_in_cat_b, @q_cc_a1
     assert_not_includes questions_in_cat_b, @q_sa_a
     assert_equal 2, questions_in_cat_b.count
-  end
-
-  test "by_clinical_case scope filters questions by clinical_case_id" do
-    questions_in_cc_a1 = Question.by_clinical_case(@cc_scope_a1.id)
-    assert_includes questions_in_cc_a1, @q_cc_a1
-    assert_includes questions_in_cc_a1, @q_cc_a2
-    assert_not_includes questions_in_cc_a1, @q_cc_b1
-    assert_equal 2, questions_in_cc_a1.count
-  end
-
-  test "not_practiced_by scope returns questions not practiced by a given player" do
-    # @player_scope has practiced @q_cc_a1.
-    # Expected not practiced: @q_cc_a2, @q_cc_b1, @q_sa_a, @q_sa_b
-    not_practiced_list = Question.not_practiced_by(@player_scope)
-
-    assert_includes not_practiced_list, @q_cc_a2
-    assert_includes not_practiced_list, @q_cc_b1
-    assert_includes not_practiced_list, @q_sa_a
-    assert_includes not_practiced_list, @q_sa_b
-    assert_not_includes not_practiced_list, @q_cc_a1
-
-    assert_equal 4, not_practiced_list.count
   end
 end

@@ -16,10 +16,6 @@ class Exam < ApplicationRecord
   validate :active_requires_confirmed_keys
   validate :active_exam_requires_questions
 
-  def total_points
-    exam_questions.sum(:points)
-  end
-
   # Las preguntas del flujo de confirmacion (importadas) solo son utilizables
   # si no estan pendientes Y tienen EXACTAMENTE una respuesta correcta.
   # Lo usan la validacion de publicacion y el inicio/calificacion. Ver #232.

@@ -54,6 +54,14 @@ class UsersController < ApplicationController
   # GET /users
   def index
     users = User.order(id: :desc)
+    if params[:role].present?
+      role = params[:role].to_s.strip.downcase
+      unless User.roles.key?(role)
+        return render json: { error: "Rol inválido" }, status: :bad_request
+      end
+
+      users = users.where(role: role)
+    end
     if params[:q].present?
       query = "%#{params[:q].to_s.strip.downcase}%"
       users = users.where("LOWER(name) LIKE :q OR LOWER(email) LIKE :q OR LOWER(username) LIKE :q", q: query)
@@ -355,10 +363,8 @@ class UsersController < ApplicationController
   # Current.user nil, asi nadie se auto-asigna rol al registrarse.
   def set_current_user_if_present
     Current.user = nil
-    token = decoded_token
-    user_id = token[:user_id] || token[:player_id]
-    candidate = User.find_by(id: user_id) if user_id
-    Current.user = candidate if candidate&.admin? && valid_token_version?(token, candidate)
+    candidate = user_from_token
+    Current.user = candidate if candidate&.admin?
   end
 
   def set_user
@@ -421,6 +427,8 @@ class UsersController < ApplicationController
       email: user.email,
       username: user.username,
       role: user.role,
+      email_verified: user.email_verified?,
+      email_verified_at: user.email_verified_at,
       created_at: user.created_at
     }
   end

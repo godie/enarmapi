@@ -143,4 +143,15 @@ class AnswerTest < ActiveSupport::TestCase
     assert answer_with_nil_desc.save
     assert_nil answer_with_nil_desc.reload.description
   end
+
+  test "text attribute allows up to 255 characters and rejects 256 characters" do
+    question = Question.create!(text: "Q for Answer Length Test", clinical_case: @clinical_case_one)
+
+    valid_answer = Answer.new(question: question, text: "a" * 255, is_correct: true)
+    assert valid_answer.valid?, "Answer with 255-character text should be valid"
+
+    too_long_answer = Answer.new(question: question, text: "a" * 256, is_correct: false)
+    assert_not too_long_answer.valid?, "Answer with 256-character text should be invalid"
+    assert_not_empty too_long_answer.errors[:text]
+  end
 end

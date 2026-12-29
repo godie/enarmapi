@@ -276,4 +276,49 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal cat_priority.name, json.find { |u| u["id"] == @other_user.id }["specialty"]
     assert_equal cat_first.name, json.find { |u| u["id"] == peer.id }["specialty"]
   end
+
+  test "index orders conversations by latest message created_at desc and id desc before pagination" do
+    older_peer = @other_user
+    middle_peer = users(:player_one)
+    newest_peer = users(:player_two)
+
+    Message.create!(sender: @user, receiver: older_peer, content: "Viejo", created_at: 3.hours.ago)
+    Message.create!(sender: middle_peer, receiver: @user, content: "Intermedio", created_at: 2.hours.ago)
+    Message.create!(sender: @user, receiver: newest_peer, content: "Más reciente", created_at: 10.minutes.ago)
+
+    # First page (per_page: 2) must contain newest_peer then middle_peer, regardless of user IDs
+    get messages_url, params: { page: 1, per_page: 2 }, headers: @auth_headers
+    assert_response :success
+    page1 = JSON.parse(response.body)
+    assert_equal [ newest_peer.id, middle_peer.id ], page1.map { |u| u["id"] }
+    assert_equal "Más reciente", page1.first["last_message"]
+
+    # Second page contains the oldest conversation
+    get messages_url, params: { page: 2, per_page: 2 }, headers: @auth_headers
+    assert_response :success
+    page2 = JSON.parse(response.body)
+    assert_equal [ older_peer.id ], page2.map { |u| u["id"] }
+
+    # Sending a newer message to older_peer moves it to the top immediately
+    Message.create!(sender: older_peer, receiver: @user, content: "Ahora soy el más reciente", created_at: 1.minute.ago)
+    get messages_url, params: { page: 1, per_page: 3 }, headers: @auth_headers
+    assert_response :success
+    reordered = JSON.parse(response.body)
+    assert_equal [ older_peer.id, newest_peer.id, middle_peer.id ], reordered.map { |u| u["id"] }
+    assert_equal "Ahora soy el más reciente", reordered.first["last_message"]
+  end
+
+  test "index breaks equal timestamp ties by latest message id descending" do
+    shared_time = 15.minutes.ago.change(usec: 0)
+    first_peer = @other_user
+    second_peer = users(:player_one)
+
+    Message.create!(sender: @user, receiver: first_peer, content: "Empate 1", created_at: shared_time)
+    Message.create!(sender: @user, receiver: second_peer, content: "Empate 2", created_at: shared_time)
+
+    get messages_url, headers: @auth_headers
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal [ second_peer.id, first_peer.id ], json.first(2).map { |u| u["id"] }
+  end
 end

@@ -154,27 +154,6 @@ class ExamTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordNotFound) { ExamQuestion.find(eq_destroyed.id) }
   end
 
-  # Instance Method: total_points
-  test "total_points should calculate the sum of points from its exam_questions" do
-    exam = Exam.create!(name: "Points Summation Test Exam", category: categories(:one))
-    ExamQuestion.create!(exam: exam, question: @question1_fixture, position: 1, points: 10)
-    ExamQuestion.create!(exam: exam, question: @question2_fixture, position: 2, points: 7)
-    assert_equal 17, exam.total_points
-  end
-
-  test "total_points should return 0 if there are no exam_questions" do
-    exam = Exam.create!(name: "No EQs Exam - Points Test", category: categories(:one))
-    assert_equal 0, exam.total_points
-  end
-
-  test "total_points should return 0 if exam_questions have nil points" do
-    exam = Exam.create!(name: "Nil Points Exam - Points Test", category: categories(:one))
-    ExamQuestion.create!(exam: exam, question: @question1_fixture, position: 1, points: nil)
-    ExamQuestion.create!(exam: exam, question: @question2_fixture, position: 2, points: nil)
-    # SQL SUM of NULLs is typically 0 (or NULL, but Rails sum treats nil as 0).
-    assert_equal 0, exam.total_points
-  end
-
   test "removing the last question from an active exam is blocked" do
     exam = Exam.create!(name: "Activo con pregunta", category: categories(:one), active: false)
     exam_question = exam.exam_questions.create!(question: questions(:one), position: 1)
@@ -199,12 +178,5 @@ class ExamTest < ActiveSupport::TestCase
     exam.exam_questions.create!(question: questions(:one), position: 1)
     assert exam.update(active: true)
     assert exam.reload.active
-  end
-
-  test "total_points should correctly sum points when some are nil and others are not" do
-    exam = Exam.create!(name: "Mixed Nil/Value Points Exam", category: categories(:one))
-    ExamQuestion.create!(exam: exam, question: @question1_fixture, position: 1, points: 10)
-    ExamQuestion.create!(exam: exam, question: @question2_fixture, position: 2, points: nil) # This one has nil points
-    assert_equal 10, exam.total_points
   end
 end

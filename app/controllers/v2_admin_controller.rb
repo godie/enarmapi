@@ -115,8 +115,8 @@ class V2AdminController < ApplicationController
 
   # GET /v2/admin/flashcards/pending — flashcards generadas por IA en espera
   def pending_flashcards
-    cards = Flashcard.where(status: "waiting_approval").order(:created_at, :id)
-    render json: cards.map { |c| { id: c.id, front: c.front, back: c.back, status: c.status } }
+    cards = Flashcard.where(status: "waiting_approval").includes(:category, :user).order(:created_at, :id)
+    render json: cards.map { |c| pending_flashcard_json(c) }
   end
 
   # POST /v2/admin/flashcards/:id/approve|reject
@@ -166,6 +166,14 @@ class V2AdminController < ApplicationController
     end
   end
 
+  # GET /v2/admin/question_contributions/pending — preguntas enviadas por jugadores en espera
+  def pending_question_contributions
+    questions = Question.pending
+                        .includes(:answers, :user, :category, clinical_case: :category)
+                        .order(:created_at, :id)
+    render json: questions.map { |q| pending_question_contribution_json(q) }
+  end
+
   def approve_question_contribution
     moderate_question_contribution("published")
   end
@@ -196,6 +204,49 @@ class V2AdminController < ApplicationController
 
   def flashcard_json(card)
     { id: card.id, front: card.front, back: card.back, category_id: card.category_id, status: card.status, tags: card.tags }
+  end
+
+  def pending_flashcard_json(card)
+    {
+      id: card.id,
+      front: card.front,
+      back: card.back,
+      status: card.status,
+      category_id: card.category_id,
+      category_name: card.category&.name,
+      author: author_json(card.user),
+      tags: card.tags,
+      created_at: card.created_at
+    }
+  end
+
+  def pending_question_contribution_json(question)
+    category = question.effective_category
+    {
+      id: question.id,
+      text: question.text,
+      status: question.status,
+      created_at: question.created_at,
+      clinical_case_id: question.clinical_case_id,
+      clinical_case_name: question.clinical_case&.name,
+      category_id: category&.id,
+      category_name: category&.name,
+      author: author_json(question.user),
+      answers: question.answers.sort_by(&:id).map do |answer|
+        {
+          id: answer.id,
+          text: answer.text,
+          description: answer.description,
+          is_correct: answer.is_correct
+        }
+      end
+    }
+  end
+
+  def author_json(user)
+    return nil unless user
+
+    { id: user.id, name: user.name, username: user.username }
   end
 
   def moderate_flashcard(status)

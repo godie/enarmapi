@@ -9,6 +9,8 @@ class StripeService
   class InvalidCoupon < StandardError; end
 
   DEFAULT_APP_URL = FrontendUrl::DEFAULT_ORIGIN
+  DEFAULT_INVOICE_LIMIT = 12
+  MAX_INVOICE_LIMIT = 12
 
   # Precios del servidor: el cliente nunca manda el monto.
   PLANS = {
@@ -77,69 +79,56 @@ class StripeService
       # No se habilita la entrada libre de codigos promocionales: solo
       # descuentos vinculados a una asignacion local verificada.
       reservation_token = nil
-      previous_session_id = nil
-      previous_token = nil
       if coupon_result
-        previous_session_id = coupon_result.user_coupon.stripe_checkout_session_id
-        previous_token = coupon_result.user_coupon.reservation_token
-        reservation_token = SecureRandom.hex(16)
-        unless CouponRedemptionService.reserve!(user_coupon: coupon_result.user_coupon, token: reservation_token)
-          raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
-        end
-
-        expires_at = (Time.current + CouponRedemptionService::RESERVATION_TTL).to_i
-        metadata["reservation_token"] = reservation_token
-        params[:subscription_data][:metadata] = metadata
-        params[:discounts] = [ coupon_result.stripe_discount ]
-        params[:expires_at] = expires_at
-      end
-
-      keep_previous_session_id = previous_session_id.present?
-      lock_restored = false
-      begin
-        if coupon_result && previous_session_id.present?
-          expire_previous_checkout_session!(
-            previous_session_id,
-            user_coupon: coupon_result.user_coupon,
-            previous_token: previous_token
-          )
-          CouponRedemptionService.record_checkout_session!(
-            user_coupon: coupon_result.user_coupon,
-            token: reservation_token,
-            session_id: nil
-          )
-          keep_previous_session_id = false
-        end
-
-        session = if reservation_token
-          idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
-          Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+        user_coupon = coupon_result.user_coupon
+        now = Time.current
+        # Si existe una reserva viva (p. ej. resultado indeterminado del
+        # proveedor), se reutilizan sus parametros exactos y su token para
+        # conservar la misma clave de idempotencia en el reintento.
+        active_token = user_coupon.reservation_token if user_coupon.reserved_at && user_coupon.reserved_at > now - CouponRedemptionService::RESERVATION_TTL
+        if active_token.present?
+          stored_params = user_coupon.checkout_params
+          retry_params = stored_params.present? ? JSON.parse(stored_params) : nil
+          remaining = retry_params && retry_params["expires_at"].to_i - now.to_i
+          if remaining.nil? || remaining < CouponRedemptionService::MIN_RETRY_EXPIRY_WINDOW.to_i ||
+             retry_params.dig("metadata", "plan") != plan_id
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
+          reservation_token = active_token
+          params = retry_params
         else
-          Stripe::Checkout::Session.create(params)
-        end
-
-        if coupon_result && session.respond_to?(:id) && session.id.present?
-          CouponRedemptionService.record_checkout_session!(
-            user_coupon: coupon_result.user_coupon,
-            token: reservation_token,
-            session_id: session.id
+          reservation_token = SecureRandom.hex(16)
+          metadata["reservation_token"] = reservation_token
+          params[:subscription_data][:metadata] = metadata
+          params[:discounts] = [ coupon_result.stripe_discount ]
+          params[:expires_at] = (now + CouponRedemptionService::CHECKOUT_EXPIRES_IN).to_i
+          unless CouponRedemptionService.reserve!(
+            user_coupon: user_coupon, token: reservation_token, now: now,
+            checkout_params: JSON.generate(params)
           )
+            raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
+          end
         end
-
-        session
-      rescue InvalidCoupon
-        lock_restored = true
-        raise
-      rescue StandardError
-        if coupon_result && !lock_restored
-          CouponRedemptionService.release!(
-            user_coupon: coupon_result.user_coupon,
-            token: reservation_token,
-            clear_session_id: !keep_previous_session_id
-          )
-        end
-        raise
       end
+
+      # Ante un error o timeout del proveedor NO se libera la reserva: el
+      # resultado puede ser indeterminado y el reintento debe usar la misma
+      # clave de idempotencia. Solo se vincula la sesion tras exito confirmado.
+      session = if reservation_token
+        idempotency_key = "coupon-#{coupon_result.user_coupon.id}-#{reservation_token}"
+        Stripe::Checkout::Session.create(params, { idempotency_key: idempotency_key })
+      else
+        Stripe::Checkout::Session.create(params)
+      end
+
+      if coupon_result
+        linked = CouponRedemptionService.record_checkout_session!(
+          user_coupon: coupon_result.user_coupon, token: reservation_token, session_id: session.id
+        )
+        raise InvalidCoupon, "Este cupón ya tiene un pago en curso" unless linked
+      end
+
+      session
     end
 
     def cancel_subscription_at_period_end(stripe_subscription_id)
@@ -149,9 +138,23 @@ class StripeService
       Stripe::Subscription.update(stripe_subscription_id, { cancel_at_period_end: true })
     end
 
-    def plan_price(plan_id)
-      plan = PLANS[plan_id]
-      plan && { amount_cents: plan[:amount_cents], currency: plan[:currency] }
+    def create_billing_portal_session(customer_id:, return_url:)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      validated_return_url = validate_redirect_url!(return_url)
+      Stripe.api_key = secret_key
+      Stripe::BillingPortal::Session.create(
+        customer: customer_id,
+        return_url: validated_return_url
+      )
+    end
+
+    def list_invoices(customer_id:, limit: DEFAULT_INVOICE_LIMIT)
+      raise NotConfigured, "STRIPE_SECRET_KEY no configurada" unless configured?
+
+      capped_limit = [ [ limit.to_i, 1 ].max, MAX_INVOICE_LIMIT ].min
+      Stripe.api_key = secret_key
+      Stripe::Invoice.list(customer: customer_id, limit: capped_limit)
     end
 
     # Monto en la unidad mayor (para mostrar). 0 si el plan no existe.
@@ -185,42 +188,6 @@ class StripeService
         metadata["coupon_code"] = coupon_result.coupon.code
       end
       metadata
-    end
-
-    def expire_previous_checkout_session!(session_id, user_coupon:, previous_token:)
-      expired_session = Stripe::Checkout::Session.expire(session_id)
-      if expired_session.respond_to?(:status) && expired_session.status == "complete"
-        abort_completed_previous_session!(user_coupon: user_coupon, previous_token: previous_token, session_id: session_id)
-      end
-    rescue Stripe::InvalidRequestError => e
-      handle_expire_invalid_request!(e, session_id: session_id, user_coupon: user_coupon, previous_token: previous_token)
-    end
-
-    def handle_expire_invalid_request!(error, session_id:, user_coupon:, previous_token:)
-      message = error.message.to_s
-      if error.code == "resource_missing" || error.http_status == 404 || message.match?(/expired/i)
-        Rails.logger.info("Previous checkout session #{session_id} already expired or missing")
-        return
-      end
-
-      if message.match?(/complete/i)
-        abort_completed_previous_session!(user_coupon: user_coupon, previous_token: previous_token, session_id: session_id)
-      end
-
-      existing = Stripe::Checkout::Session.retrieve(session_id)
-      status = existing.respond_to?(:status) ? existing.status : nil
-      return if status == "expired"
-
-      abort_completed_previous_session!(user_coupon: user_coupon, previous_token: previous_token, session_id: session_id)
-    end
-
-    def abort_completed_previous_session!(user_coupon:, previous_token:, session_id:)
-      CouponRedemptionService.mark_payment_pending!(
-        user_coupon_id: user_coupon.id,
-        token: previous_token,
-        session_id: session_id
-      )
-      raise InvalidCoupon, "Este cupón ya tiene un pago en curso"
     end
 
     def validate_redirect_url!(url)
