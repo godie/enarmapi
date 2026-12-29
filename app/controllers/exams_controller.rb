@@ -15,12 +15,7 @@ class ExamsController < ApplicationController
     # front). Con ?page devuelve el objeto paginado del resto del proyecto.
     if params[:page].present?
       page = @exams.paginate(pagination_params(default_per_page: 20))
-      return render json: {
-        current_page: page.current_page,
-        per_page: page.per_page,
-        total_entries: page.total_entries,
-        exams: serialize_exams_index(page)
-      }
+      return render json: paginated_json(page, :exams, serialize_exams_index(page))
     end
 
     render json: serialize_exams_index(@exams)

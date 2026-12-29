@@ -68,12 +68,7 @@ class UsersController < ApplicationController
     end
     users = users.paginate(pagination_params(default_per_page: 20))
 
-    render json: {
-      current_page: users.current_page,
-      per_page: users.per_page,
-      total_entries: users.total_entries,
-      users: users.map { |user| public_user_json(user) }
-    }
+    render json: paginated_json(users, :users, users.map { |user| public_user_json(user) })
   end
 
   # GET /users/1

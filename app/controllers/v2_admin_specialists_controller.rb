@@ -3,7 +3,8 @@
 # Endpoints de administracion del programa de especialistas, ocultos tras el
 # flag 'specialists' (default OFF): sin flag responden 404 neutral.
 class V2AdminSpecialistsController < ApplicationController
-  before_action :require_specialists_enabled!
+  include SpecialistsFeatureGate
+
   before_action :authenticate_admin!
 
   # Registrado despues de authenticate_admin!: el limite es por admin autenticado.
@@ -13,9 +14,6 @@ class V2AdminSpecialistsController < ApplicationController
     by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
 
   INVITATION_TTL = 7.days
-  NOT_FOUND_RESPONSE = {
-    error: "No se encontró el especialista solicitado.", error_code: "record_not_found"
-  }.freeze
 
   # GET /v2/admin/specialists/invitations
   def invitations
@@ -42,7 +40,7 @@ class V2AdminSpecialistsController < ApplicationController
   # GET /v2/admin/specialists/applications/:id
   def show_application
     application = SpecialistApplication.find_by(id: params[:id])
-    return render json: NOT_FOUND_RESPONSE, status: :not_found unless application
+    return render_specialist_not_found unless application
 
     render json: { application: application_json(application) }
   end
@@ -66,13 +64,6 @@ class V2AdminSpecialistsController < ApplicationController
   end
 
   private
-
-  def require_specialists_enabled!
-    resolve_current_user!
-    return if FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user)
-
-    render json: NOT_FOUND_RESPONSE, status: :not_found
-  end
 
   # Transicion atomica con bloqueo de fila por usuario (orden estable usuario ->
   # solicitud) y auditoria separada de aprobacion y decision mas reciente.
@@ -118,7 +109,7 @@ class V2AdminSpecialistsController < ApplicationController
 
     case result
     when :not_found
-      render json: NOT_FOUND_RESPONSE, status: :not_found
+      render_specialist_not_found
     when :conflict
       render json: { error: "El usuario no puede aprobarse con su rol actual o ya tiene una aprobación vigente" }, status: :conflict
     else
