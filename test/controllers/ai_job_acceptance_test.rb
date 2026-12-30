@@ -77,6 +77,19 @@ class AiJobAcceptanceTest < ActionDispatch::IntegrationTest
     assert_response :bad_gateway
   end
 
+  test "enqueue failure in v2 generate flashcards rolls back and returns 502" do
+    AiGenerateFlashcardsJob.stubs(:perform_later).raises(ActiveJob::EnqueueError.new("cola indisponible"))
+
+    assert_no_difference("AiJob.count") do
+      post "/v2/ai/generate-flashcards",
+           params: { topic: "Tema sensible", count: 1 },
+           headers: player_auth_headers(users(:player_one))
+    end
+    assert_response :bad_gateway
+    assert_equal({ "error" => "No se pudo iniciar la generación" }, json_response)
+    assert_not_includes response.body, "Tema sensible"
+  end
+
   test "durable acceptance with real Solid Queue and readable attachment" do
     ActiveJob::Base.queue_adapter = :solid_queue
     admin = users(:admin)

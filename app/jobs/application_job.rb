@@ -23,4 +23,19 @@ class ApplicationJob < ActiveJob::Base
   def ai_job_input(ai_job, key, default = nil)
     ai_job.input_payload.is_a?(Hash) ? ai_job.input_payload[key] : default
   end
+
+  def perform_prompt_ai_job(ai_job_id, expected_kind:)
+    ai_job = claim_ai_job(ai_job_id, expected_kind: expected_kind)
+    return unless ai_job
+
+    response = yield(ai_job_input(ai_job, "prompt").to_s)
+    ai_job.mark_completed!(response)
+  rescue GenerativeAiService::NotConfigured => e
+    ai_job&.mark_failed!(e.message, error_status: 503)
+  rescue GenerativeAiService::ParseFailed => e
+    ai_job&.mark_failed!(e.message, error_status: 422)
+  rescue StandardError => e
+    Rails.logger.error("#{self.class.name}(#{ai_job_id}) failed (#{e.class})")
+    ai_job&.mark_failed!(GenerativeAiService::GENERATION_ERROR_MESSAGE, error_status: 422)
+  end
 end
