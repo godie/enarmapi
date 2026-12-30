@@ -77,6 +77,24 @@ class MessagesController < ApplicationController
     }
   end
 
+  # GET /messages/unread_summary
+  # Lightweight unread counts for navigation badge and dashboard cue
+  def unread_summary
+    total_unread, unread_conversations_count, latest_message_at =
+      Message.where(receiver_id: Current.user.id, read_at: nil)
+             .pick(
+               Arel.sql("COUNT(*)"),
+               Arel.sql("COUNT(DISTINCT sender_id)"),
+               Arel.sql("MAX(created_at)")
+             )
+
+    render json: {
+      total_unread: total_unread.to_i,
+      unread_conversations_count: unread_conversations_count.to_i,
+      latest_message_at: latest_message_at.respond_to?(:iso8601) ? latest_message_at.iso8601 : latest_message_at
+    }
+  end
+
   # GET /messages/:user_id
   # History with a specific user
   def show

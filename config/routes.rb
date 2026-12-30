@@ -97,7 +97,11 @@ Rails.application.routes.draw do
   resources :flashcards, only: [ :index, :show ]
 
   resources :specialists, only: [ :index, :show ]
-  resources :messages, only: [ :index, :show, :create ]
+  resources :messages, only: [ :index, :show, :create ] do
+    collection do
+      get :unread_summary
+    end
+  end
 
   # Respuestas (unificadas)
   post "player_answers", to: "user_answers#create" # Mantenemos el nombre de la ruta para el frontend
