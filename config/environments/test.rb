@@ -36,6 +36,10 @@ Rails.application.configure do
   # ActionMailer::Base.deliveries array.
   config.action_mailer.delivery_method = :test
 
+  # Use Solid Queue adapter when running under Puma with SOLID_QUEUE_IN_PUMA=1
+  config.active_job.queue_adapter = :solid_queue if ENV["SOLID_QUEUE_IN_PUMA"]
+  ActiveJob::Base.queue_adapter = :solid_queue if ENV["SOLID_QUEUE_IN_PUMA"]
+
   # Set host to be used by links generated in mailer templates.
   config.action_mailer.default_url_options = { host: "example.com" }
 
