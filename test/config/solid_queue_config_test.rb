@@ -55,6 +55,7 @@ class SolidQueueConfigTest < ActiveSupport::TestCase
       "SOLID_QUEUE_IN_PUMA" => "1",
       "RAILS_ENV" => "test",
       "SECRET_KEY_BASE" => "synthetic-test-secret-key-base",
+      "DATABASE_URL" => "mysql2://#{URI.encode_www_form_component(db[:username].to_s)}:#{URI.encode_www_form_component(db[:password].to_s)}@#{db[:host]}:#{db[:port]}/#{db[:database]}",
       "DATABASE_HOST" => db[:host],
       "DATABASE_PORT" => db[:port].to_s,
       "DATABASE_USER" => db[:username],
@@ -85,7 +86,7 @@ class SolidQueueConfigTest < ActiveSupport::TestCase
         sleep 3
 
         # Verify the Solid Queue supervisor started by checking for registered processes
-        assert_operator SolidQueue::Process.count, :>, 0,
+        assert_operator SolidQueue::Process.uncached { SolidQueue::Process.count }, :>, 0,
           "El supervisor async no registro procesos tras arrancar Puma: #{File.read(log.path)}"
 
         # Enqueue canary after Puma is up and verify the supervisor consumes it
@@ -97,8 +98,10 @@ class SolidQueueConfigTest < ActiveSupport::TestCase
           if Process.waitpid(pid, Process::WNOHANG)
             flunk "Puma termino antes de consumir el canario: #{File.read(log.path)}"
           end
-          sj = SolidQueue::Job.find_by(active_job_id: canary.job_id)
-          if sj&.finished? && !SolidQueue::FailedExecution.exists?(job_id: sj.id)
+          # The test executor enables the query cache: without uncached the
+          # first read would be replayed until the deadline.
+          sj = SolidQueue::Job.uncached { SolidQueue::Job.find_by(active_job_id: canary.job_id) }
+          if sj&.finished? && !SolidQueue::FailedExecution.uncached { SolidQueue::FailedExecution.exists?(job_id: sj.id) }
             finished = true
             break
           end
