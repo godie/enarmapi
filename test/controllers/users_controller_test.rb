@@ -455,9 +455,51 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       post users_url, params: { user: @invalid_user_attrs }, headers: @auth_headers, as: :json
     end
     assert_response :unprocessable_content
-    # Optionally, check the error messages in the response body
-    # response_json = JSON.parse(response.body)
-    # assert_not_nil response_json["errors"]["email"]
+    response_json = JSON.parse(response.body)
+    assert_equal "email_invalid", response_json["error_code"]
+    assert_equal({ "email" => "email_invalid" }, response_json["field_errors"])
+    assert response_json["errors"]["email"].present?
+  end
+
+  test "POST /users returns structured error_code and field_errors for username, email, and password validation" do
+    existing = User.create!(
+      username: "drgarcia",
+      email: "existing_signup@example.com",
+      password: "password123"
+    )
+
+    post users_url,
+         params: { user: @valid_user_attrs.merge(username: existing.username, email: "other1@example.com") },
+         as: :json
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal "username_taken", body["error_code"]
+    assert_equal({ "username" => "username_taken" }, body["field_errors"])
+    assert body["errors"].present?
+
+    post users_url,
+         params: { user: @valid_user_attrs.merge(username: "ab", email: "other2@example.com") },
+         as: :json
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal "username_invalid", body["error_code"]
+    assert_equal({ "username" => "username_invalid" }, body["field_errors"])
+
+    post users_url,
+         params: { user: @valid_user_attrs.merge(username: "shortpassuser", email: "other3@example.com", password: "1234", password_confirmation: "1234") },
+         as: :json
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal "password_too_short", body["error_code"]
+    assert_equal({ "password" => "password_too_short" }, body["field_errors"])
+
+    post users_url,
+         params: { user: @valid_user_attrs.merge(username: existing.username, email: "other4@example.com", password: "1234", password_confirmation: "1234") },
+         as: :json
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal "validation_failed", body["error_code"]
+    assert_equal({ "username" => "username_taken", "password" => "password_too_short" }, body["field_errors"])
   end
 
   test "POST /users rejects omitted, empty, whitespace-only, non-string, and NUL-byte passwords with 422" do
