@@ -11,7 +11,6 @@ class AiController < ApplicationController
     before_action :authenticate_admin!
     before_action :ensure_ai_available
 
-    rescue_from GenerativeAiService::NotConfigured, with: :render_not_configured
     rescue_from AiJobAcceptance::EnqueueUnavailable, with: :render_enqueue_unavailable
 
     def generate_question
@@ -78,10 +77,6 @@ class AiController < ApplicationController
 
     def render_enqueue_unavailable
       render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-    end
-
-    def render_not_configured
-        render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
     end
 
     # Sin proveedor configurado la IA no esta disponible: 503 generico (#137/#223).
