@@ -190,17 +190,6 @@ class User < ApplicationRecord
     end
   end
 
-  def calculate_accuracy
-    total, correct = user_answers.pick(
-      Arel.sql("COUNT(*)"),
-      Arel.sql("COALESCE(SUM(CASE WHEN user_answers.is_correct = TRUE THEN 1 ELSE 0 END), 0)")
-    )
-    total = total.to_i
-    return 0 if total.zero?
-
-    ((correct.to_i.to_f / total) * 100).round(2)
-  end
-
   def total_points
     achievement_points = achievements.sum(:points) || 0
     correct_answer_points = user_answers.correct.distinct.count(:question_id)
@@ -249,10 +238,6 @@ class User < ApplicationRecord
     priority_id = positive_integer_id(prefs["priority_category_id"])
     first_specialty_id = prefs["specialties"].is_a?(Array) ? positive_integer_id(prefs["specialties"].first) : nil
     [ priority_id, first_specialty_id ].compact.uniq
-  end
-
-  def answered_questions
-    Question.joins(:user_answers).where(user_answers: { user_id: id })
   end
 
   private
