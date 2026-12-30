@@ -362,6 +362,33 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "billing portal session returns 400 when StripeService rejects an invalid redirect url" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_invalid_redirect_portal", stripe_customer_id: "cus_invalid_redirect_portal"
+    )
+    StripeService.stubs(:create_billing_portal_session).raises(StripeService::InvalidRedirectUrl)
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :bad_request
+    assert_equal "URL de redirección inválida", json_response["error"]
+  end
+
+  test "billing portal session returns 503 when stripe is not configured" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "past_due",
+      stripe_subscription_id: "sub_not_configured_portal", stripe_customer_id: "cus_not_configured_portal"
+    )
+    StripeService.stubs(:create_billing_portal_session).raises(StripeService::NotConfigured)
+
+    post "/v2/payments/billing-portal-session", headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal "Los pagos todavía no están disponibles", json_response["error"]
+    assert_equal false, json_response["available"]
+  end
+
   test "billing portal session returns 502 without leaking Stripe error details on StripeError" do
     Subscription.create!(
       user: @user, plan: "premium_monthly", status: "past_due",
@@ -488,6 +515,20 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "cus_multi_new"
     assert_not_includes response.body, "cus_multi_old"
     assert_not_includes response.body, "cus_multi_other"
+  end
+
+  test "invoices returns 503 when stripe is not configured" do
+    Subscription.create!(
+      user: @user, plan: "premium_monthly", status: "active",
+      stripe_subscription_id: "sub_inv_not_configured", stripe_customer_id: "cus_inv_not_configured"
+    )
+    StripeService.stubs(:list_invoices).raises(StripeService::NotConfigured)
+
+    get "/v2/payments/invoices", headers: player_auth_headers(@user)
+
+    assert_response :service_unavailable
+    assert_equal "Los pagos todavía no están disponibles", json_response["error"]
+    assert_equal false, json_response["available"]
   end
 
   test "invoices returns 502 on StripeError without leaking raw error" do
