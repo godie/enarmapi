@@ -156,10 +156,14 @@ class UsersController < ApplicationController
     render json: Current.user.stats.merge(total_points: Current.user.total_points)
   end
 
-  # GET /users/me/contributions - clinical cases contributed by the current user
+  # GET /users/me/contributions - clinical cases and questions contributed by the current user
   def contributions
-    cases = Current.user.clinical_cases.includes(:category).order(created_at: :desc)
-    questions = Question.where(user_id: Current.user.id).order(created_at: :desc)
+    cases = Current.user.clinical_cases
+      .includes(:category, { image_attachment: :blob }, { questions: :answers })
+      .order(created_at: :desc)
+    questions = Question.where(user_id: Current.user.id)
+      .includes(:clinical_case, :answers)
+      .order(created_at: :desc)
     render json: {
       contributions: cases.map { |c|
         {
@@ -167,7 +171,25 @@ class UsersController < ApplicationController
           name: c.name,
           description: c.description,
           status: c.status,
+          category_id: c.category_id,
           category_name: c.category&.name,
+          image_url: c.image.attached? ? api_blob_url(c.image) : nil,
+          # El autor ve sus preguntas, respuestas y perlas para poder corregir
+          # y reenviar casos rechazados sin perder su trabajo.
+          questions: c.questions.sort_by(&:id).map { |q|
+            {
+              id: q.id,
+              text: q.text,
+              answers: q.answers.sort_by(&:id).map { |a|
+                {
+                  id: a.id,
+                  text: a.text,
+                  is_correct: a.is_correct,
+                  description: a.description
+                }
+              }
+            }
+          },
           # El autor ve por que se rechazo su contribucion (ver enarmapi#190).
           rejection_reason: c.rejection_reason,
           created_at: c.created_at
@@ -178,6 +200,8 @@ class UsersController < ApplicationController
           id: q.id,
           question_text: q.text,
           clinical_case_id: q.clinical_case_id,
+          clinical_case_name: q.clinical_case&.name,
+          answers: q.answers.sort_by(&:id).map(&:text),
           status: q.status,
           rejection_reason: q.rejection_reason,
           created_at: q.created_at
