@@ -1433,4 +1433,35 @@ class ClinicalCasesControllerTest < ActionDispatch::IntegrationTest
       assert_equal true, a1.reload.is_correct
     end
   end
+
+  test "admin can save edits to an already pending case when status pending is sent" do
+    cc, = case_with_questions(status: :pending)
+
+    [ "pending", 0 ].each_with_index do |requested_status, idx|
+      put clinical_case_url(cc),
+          params: { clinical_case: { name: "Borrador editado #{idx}", status: requested_status } },
+          headers: @auth_headers, as: :json
+
+      assert_response :success
+      body = JSON.parse(response.body)
+      assert_equal "pending", body["status"]
+      assert_equal "Borrador editado #{idx}", body["name"]
+      cc.reload
+      assert_equal "pending", cc.status
+      assert_equal "Borrador editado #{idx}", cc.name
+    end
+  end
+
+  test "admin can save edits to a pending case when status is omitted" do
+    cc, = case_with_questions(status: :pending)
+
+    put clinical_case_url(cc),
+        params: { clinical_case: { name: "Borrador sin status" } },
+        headers: @auth_headers, as: :json
+
+    assert_response :success
+    cc.reload
+    assert_equal "pending", cc.status
+    assert_equal "Borrador sin status", cc.name
+  end
 end
