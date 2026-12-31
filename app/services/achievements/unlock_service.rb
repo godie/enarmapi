@@ -2,16 +2,11 @@
 
 module Achievements
   class UnlockService
-    def initialize(user, criteria_types: nil, category_ids: nil)
+    def initialize(user)
       @user = user
-      @criteria_types = criteria_types.nil? ? nil : Array(criteria_types).map(&:to_s)
-      @category_ids = category_ids.nil? ? nil : Array(category_ids).map(&:to_i).uniq
     end
 
     def call
-      return [] if @criteria_types&.empty?
-      return [] if @criteria_types == [ "category_accuracy" ] && @category_ids&.empty?
-
       candidates = load_unearned_candidates
       return [] if candidates.empty?
 
@@ -29,22 +24,10 @@ module Achievements
     private
 
     def load_unearned_candidates
-      unearned_achievements = Achievement
+      Achievement
         .where.not(id: @user.user_achievements.select(:achievement_id))
         .order(:id)
         .to_a
-
-      unearned_achievements.select { |achievement| matches_filters?(achievement) }
-    end
-
-    def matches_filters?(achievement)
-      criteria = achievement.criteria.with_indifferent_access
-      type = criteria[:type].to_s
-
-      return false if @criteria_types && !@criteria_types.include?(type)
-      return false if type == "category_accuracy" && @category_ids && !@category_ids.include?(criteria[:category_id].to_i)
-
-      true
     end
 
     def preload_category_accuracy_data(candidates)

@@ -429,56 +429,17 @@ module Achievements
       assert_equal queries_before.size, queries_after.size, "SQL query count should stay constant as achievement count grows"
     end
 
-    test "scopes checks by criteria_types and category_ids and short-circuits when empty" do
-      other_category = Category.create!(name: "Neurologia Scope Test")
-      other_ach = Achievement.create!(
-        name: "Maestro de Neurologia Scope",
-        description: "Precisión 80% en Neurología",
-        criteria: { type: "category_accuracy", category_id: other_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
-      )
-
-      2.times do |i|
-        exam = Exam.create!(name: "Urgencias Scope Exam #{i + 1}", category: @urgencias_category)
-        UserExam.create!(user: @player, exam: exam, status: "completed", score: 90, completed_at: Time.current)
-      end
-      other_exam = Exam.create!(name: "Neuro Scope Exam 1", category: other_category)
-      UserExam.create!(user: @player, exam: other_exam, status: "completed", score: 90, completed_at: Time.current)
-
-      q_urg = Question.create!(
-        clinical_case: ClinicalCase.create!(name: "Case Scope Urg", category: @urgencias_category, description: "Desc"),
-        text: "Scope Urg Q?"
-      )
-      a_urg = Answer.create!(question: q_urg, text: "Correct", is_correct: true)
-      UserAnswer.create!(user: @player, question: q_urg, answer: a_urg, is_correct: true)
-
-      q_neuro = Question.create!(category: other_category, text: "Scope Neuro Q?")
-      a_neuro = Answer.create!(question: q_neuro, text: "Correct", is_correct: true)
-      UserAnswer.create!(user: @player, question: q_neuro, answer: a_neuro, is_correct: true)
-
-      empty_queries = capture_sql_queries do
-        unlocked_empty = Achievements::UnlockService.new(
-          @player,
-          criteria_types: [ "category_accuracy" ],
-          category_ids: []
-        ).call
-        assert_empty unlocked_empty
-      end
-      assert_equal 0, empty_queries.size, "Empty category_ids for category_accuracy should short-circuit with 0 queries"
-
-      unlocked = nil
-      scoped_queries = capture_sql_queries do
-        unlocked = Achievements::UnlockService.new(
-          @player,
-          criteria_types: [ "category_accuracy" ],
-          category_ids: [ @urgencias_category.id ]
-        ).call
+    test "short-circuits with a single query when all achievements are already earned" do
+      Achievement.find_each do |achievement|
+        UserAchievement.find_or_create_by!(user: @player, achievement: achievement)
       end
 
-      assert_equal [ @ach_urgencias_expert ], unlocked
-      assert_not @player.achievements.exists?(@ach_exams_1.id), "Should skip exams_completed when scoped to category_accuracy"
-      assert_not @player.achievements.exists?(other_ach.id), "Should skip unrelated categories"
-      assert scoped_queries.none? { |sql| sql.include?("SELECT COUNT(*) FROM `user_exams`") },
-             "Should not query total completed exams when exams_completed is filtered out"
+      queries = capture_sql_queries do
+        unlocked = Achievements::UnlockService.new(@player).call
+        assert_empty unlocked
+      end
+
+      assert_equal 1, queries.size, "Expected a single query when no unearned achievements remain, got:\n#{queries.join("\n")}"
     end
 
     test "handles standalone questions and skips ROW_NUMBER window scan when min_exams_in_category is not met" do
@@ -489,6 +450,9 @@ module Achievements
         criteria: { type: "category_accuracy", category_id: standalone_category.id, accuracy_threshold: 80, min_exams_in_category: 2 }
       )
 
+      # Pre-award @ach_exams_1 so we isolate the category_accuracy checks
+      UserAchievement.create!(user: @player, achievement: @ach_exams_1)
+
       exam_1 = Exam.create!(name: "Pediatria Exam 1", category: standalone_category)
       UserExam.create!(user: @player, exam: exam_1, status: "completed", score: 90, completed_at: Time.current)
 
@@ -497,11 +461,7 @@ module Achievements
       UserAnswer.create!(user: @player, question: q_standalone, answer: a_correct, is_correct: true)
 
       queries_insufficient = capture_sql_queries do
-        unlocked = Achievements::UnlockService.new(
-          @player,
-          criteria_types: [ "category_accuracy" ],
-          category_ids: [ standalone_category.id ]
-        ).call
+        unlocked = Achievements::UnlockService.new(@player).call
         assert_empty unlocked
       end
       assert queries_insufficient.none? { |sql| sql.include?("ROW_NUMBER()") },
@@ -510,11 +470,7 @@ module Achievements
       exam_2 = Exam.create!(name: "Pediatria Exam 2", category: standalone_category)
       UserExam.create!(user: @player, exam: exam_2, status: "completed", score: 90, completed_at: Time.current)
 
-      unlocked = Achievements::UnlockService.new(
-        @player,
-        criteria_types: [ "category_accuracy" ],
-        category_ids: [ standalone_category.id ]
-      ).call
+      unlocked = Achievements::UnlockService.new(@player).call
       assert_equal [ standalone_ach ], unlocked
     end
 

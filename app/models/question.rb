@@ -101,10 +101,6 @@ class Question < ApplicationRecord
     category || clinical_case&.category
   end
 
-  def effective_category_id
-    category_id || clinical_case&.category_id
-  end
-
   def published_for_practice?
     published? && (clinical_case.nil? || clinical_case.published?)
   end

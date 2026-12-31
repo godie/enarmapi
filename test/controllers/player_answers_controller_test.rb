@@ -362,35 +362,35 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "POST /user_answers scopes achievement checks to answered categories and skips exams_completed" do
-    answered_category = Category.create!(name: "Ginecologia Scoped")
-    unrelated_category = Category.create!(name: "Traumatologia Unrelated")
+  test "POST /user_answers evaluates all pending achievements including exams_completed and other categories" do
+    answered_category = Category.create!(name: "Ginecologia Practice")
+    other_category = Category.create!(name: "Traumatologia Pending")
 
     exams_ach = Achievement.create!(
-      name: "Scoped First Exam",
+      name: "Pending First Exam",
       description: "Complete 1 exam",
       criteria: { type: "exams_completed", count: 1 }
     )
     answered_cat_ach = Achievement.create!(
-      name: "Scoped Ginecologia Master",
+      name: "Pending Ginecologia Master",
       description: "80% accuracy in Ginecologia",
       criteria: { type: "category_accuracy", category_id: answered_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
     )
-    unrelated_cat_ach = Achievement.create!(
-      name: "Scoped Traumatologia Master",
+    other_cat_ach = Achievement.create!(
+      name: "Pending Traumatologia Master",
       description: "80% accuracy in Traumatologia",
-      criteria: { type: "category_accuracy", category_id: unrelated_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
+      criteria: { type: "category_accuracy", category_id: other_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
     )
 
     exam_answered = Exam.create!(name: "Gine Exam", category: answered_category, active: true)
     UserExam.create!(user: @player_one, exam: exam_answered, status: "completed", score: 90, completed_at: Time.current)
 
-    exam_unrelated = Exam.create!(name: "Trauma Exam", category: unrelated_category, active: true)
-    UserExam.create!(user: @player_one, exam: exam_unrelated, status: "completed", score: 90, completed_at: Time.current)
+    exam_other = Exam.create!(name: "Trauma Exam", category: other_category, active: true)
+    UserExam.create!(user: @player_one, exam: exam_other, status: "completed", score: 90, completed_at: Time.current)
 
-    unrelated_q = Question.create!(category: unrelated_category, text: "Unrelated Q?", status: :published)
-    unrelated_a = Answer.create!(question: unrelated_q, text: "Correct", is_correct: true)
-    UserAnswer.create!(user: @player_one, question: unrelated_q, answer: unrelated_a, is_correct: true)
+    other_q = Question.create!(category: other_category, text: "Other Q?", status: :published)
+    other_a = Answer.create!(question: other_q, text: "Correct", is_correct: true)
+    UserAnswer.create!(user: @player_one, question: other_q, answer: other_a, is_correct: true)
 
     clinical_case = ClinicalCase.create!(
       name: "Gine Case",
@@ -408,22 +408,29 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
     }.to_json
     headers_with_auth = @auth_headers.merge(@json_headers)
 
-    queries = capture_sql_queries do
-      post player_answers_url, params: payload, headers: headers_with_auth
-    end
+    post player_answers_url, params: payload, headers: headers_with_auth
 
     assert_response :created
     unlocked_ids = JSON.parse(response.body)["unlocked_achievements"].map { |a| a["id"] }
-    assert_equal [ answered_cat_ach.id ], unlocked_ids
-    assert_not @player_one.achievements.exists?(exams_ach.id), "POST /user_answers should not evaluate exams_completed achievements"
-    assert_not @player_one.achievements.exists?(unrelated_cat_ach.id), "POST /user_answers should not evaluate unrelated categories"
-    assert queries.none? { |sql| sql.include?("SELECT COUNT(*) FROM `user_exams`") },
-           "POST /user_answers should skip exams_completed count queries"
-    assert queries.none? { |sql| sql.include?(unrelated_category.id.to_s) },
-           "POST /user_answers should not scan unrelated category IDs"
+    assert_equal [ exams_ach.id, answered_cat_ach.id, other_cat_ach.id ], unlocked_ids
+    assert @player_one.achievements.exists?(exams_ach.id)
+    assert @player_one.achievements.exists?(answered_cat_ach.id)
+    assert @player_one.achievements.exists?(other_cat_ach.id)
   end
 
-  test "POST /user_answers keeps SQL query count constant as unrelated achievements grow" do
+  test "POST /user_answers keeps SQL query count constant as unearned achievements grow" do
+    baseline_cat = Category.create!(name: "Controller Baseline Cat")
+    Achievement.create!(
+      name: "Controller Baseline Exams",
+      description: "Complete exams",
+      criteria: { type: "exams_completed", count: 50 }
+    )
+    Achievement.create!(
+      name: "Controller Baseline Cat Acc",
+      description: "Accuracy",
+      criteria: { type: "category_accuracy", category_id: baseline_cat.id, accuracy_threshold: 90, min_exams_in_category: 1 }
+    )
+
     headers_with_auth = @auth_headers.merge(@json_headers)
     payload = {
       user_answers: [
@@ -440,7 +447,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       Achievement.create!(
         name: "Controller Extra Exams #{i + 1}",
         description: "Complete exams",
-        criteria: { type: "exams_completed", count: 10 + i }
+        criteria: { type: "exams_completed", count: 60 + i }
       )
       cat = Category.create!(name: "Controller Extra Cat #{i + 1}")
       Achievement.create!(
@@ -456,7 +463,7 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
 
     assert_equal queries_before.size, queries_after.size,
-                 "POST /user_answers SQL query count should remain constant as unrelated achievements grow.\nBefore (#{queries_before.size}):\n#{queries_before.join("\n")}\n\nAfter (#{queries_after.size}):\n#{queries_after.join("\n")}"
+                 "POST /user_answers SQL query count should remain constant as unearned achievements grow.\nBefore (#{queries_before.size}):\n#{queries_before.join("\n")}\n\nAfter (#{queries_after.size}):\n#{queries_after.join("\n")}"
   end
 
   private
