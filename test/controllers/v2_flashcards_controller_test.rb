@@ -426,6 +426,159 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
   end
 
+  test "batch rejects non-existent top-level specialty_id without persisting any flashcards" do
+    non_existent_id = Category.maximum(:id).to_i + 10_000
+
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: non_existent_id,
+            flashcards: [
+              { front: "Valid Q1", back: "Valid A1" },
+              { front: "Valid Q2", back: "Valid A2" }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal V2FlashcardsController::INVALID_CATEGORY_MESSAGE, body["error"]
+  end
+
+  test "batch rejects non-existent per-card specialty_id atomically without persisting partial records" do
+    non_existent_id = Category.maximum(:id).to_i + 10_000
+
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            flashcards: [
+              { front: "Valid Q1", back: "Valid A1", specialty_id: @category.id },
+              { front: "Valid Q2", back: "Valid A2", specialty_id: non_existent_id }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert_equal V2FlashcardsController::INVALID_CATEGORY_MESSAGE, body["error"]
+  end
+
+  test "batch rejects malformed specialty_id without persisting any flashcards" do
+    [ "invalid", 0, -1 ].each do |bad_id|
+      assert_no_difference("Flashcard.count") do
+        assert_no_difference("UserFlashcard.count") do
+          post "/v2/flashcards/batch",
+            params: {
+              specialty_id: bad_id,
+              flashcards: [ { front: "Valid Q", back: "Valid A" } ]
+            },
+            headers: player_auth_headers(@user),
+            as: :json
+        end
+      end
+
+      assert_response :unprocessable_content
+      assert_equal V2FlashcardsController::INVALID_CATEGORY_MESSAGE, JSON.parse(response.body)["error"]
+    end
+  end
+
+  test "batch accepts front, back, and tags at exact maximum lengths" do
+    max_front = "f" * Flashcard::MAX_TEXT_LENGTH
+    max_back = "b" * Flashcard::MAX_TEXT_LENGTH
+    max_tags = "t" * Flashcard::MAX_TAGS_LENGTH
+
+    assert_difference("Flashcard.count", 1) do
+      assert_difference("UserFlashcard.count", 1) do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: max_front, back: max_back, tags: max_tags }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :created
+    created = Flashcard.last
+    assert_equal Flashcard::MAX_TEXT_LENGTH, created.front.length
+    assert_equal Flashcard::MAX_TEXT_LENGTH, created.back.length
+    assert_equal Flashcard::MAX_TAGS_LENGTH, created.tags.length
+  end
+
+  test "batch rejects front exceeding maximum length without persisting any flashcards" do
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Valid Q", back: "Valid A" },
+              { front: "f" * (Flashcard::MAX_TEXT_LENGTH + 1), back: "Valid A2" }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert body["errors"].any? { |msg| msg.include?(Flashcard::MAX_TEXT_LENGTH.to_s) }
+  end
+
+  test "batch rejects back exceeding maximum length without persisting any flashcards" do
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Valid Q", back: "Valid A" },
+              { front: "Valid Q2", back: "b" * (Flashcard::MAX_TEXT_LENGTH + 1) }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert body["errors"].any? { |msg| msg.include?(Flashcard::MAX_TEXT_LENGTH.to_s) }
+  end
+
+  test "batch rejects tags exceeding maximum length without persisting any flashcards" do
+    assert_no_difference("Flashcard.count") do
+      assert_no_difference("UserFlashcard.count") do
+        post "/v2/flashcards/batch",
+          params: {
+            specialty_id: @category.id,
+            flashcards: [
+              { front: "Valid Q", back: "Valid A", tags: "cardio" },
+              { front: "Valid Q2", back: "Valid A2", tags: "t" * (Flashcard::MAX_TAGS_LENGTH + 1) }
+            ]
+          },
+          headers: player_auth_headers(@user),
+          as: :json
+      end
+    end
+
+    assert_response :unprocessable_content
+    body = JSON.parse(response.body)
+    assert body["errors"].any? { |msg| msg.include?(Flashcard::MAX_TAGS_LENGTH.to_s) }
+  end
+
   test "batch requires authentication" do
     post "/v2/flashcards/batch",
       params: { flashcards: [ { front: "Q", back: "A" } ] },

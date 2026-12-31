@@ -1,7 +1,7 @@
 class AiGenerateFlashcardsJob < ApplicationJob
   queue_as :ai
 
-  MAX_FLASHCARD_TEXT_LENGTH = 2000
+  MAX_FLASHCARD_TEXT_LENGTH = Flashcard::MAX_TEXT_LENGTH
 
   class InvalidGeneratedFlashcards < StandardError; end
 
