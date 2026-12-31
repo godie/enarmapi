@@ -89,14 +89,24 @@ class UsersController < ApplicationController
 
     attrs = user_params
 
-    unless valid_registration_password_input?(params.dig(:user, :password), params.dig(:user, :password_confirmation))
-      render json: { error: "La contraseña es obligatoria y debe ser un texto válido" }, status: :unprocessable_content
+    raw_password = params.dig(:user, :password)
+    raw_confirmation = params.dig(:user, :password_confirmation)
+    unless valid_registration_password_input?(raw_password, raw_confirmation)
+      render json: {
+        error: "La contraseña es obligatoria y debe ser un texto válido",
+        error_code: "validation_failed",
+        field_errors: registration_password_field_errors(raw_password, raw_confirmation)
+      }, status: :unprocessable_content
       return
     end
 
     normalized_email = attrs[:email].to_s.strip.downcase
     if normalized_email.present? && User.where("lower(email) = ?", normalized_email).exists?
-      render json: { error: "Ese correo ya está registrado", error_code: "email_taken" }, status: :conflict
+      render json: {
+        error: "Ese correo ya está registrado",
+        error_code: "email_taken",
+        field_errors: { email: "email_taken" }
+      }, status: :conflict
       return
     end
 
@@ -105,7 +115,12 @@ class UsersController < ApplicationController
     if @user.save
       render json: user_json(@user, include_token: Current.user.nil?), status: :created
     else
-      render json: @user.errors, status: :unprocessable_content
+      field_errors = build_field_errors(@user.errors)
+      render json: @user.errors.as_json.merge(
+        errors: @user.errors.as_json,
+        error_code: primary_error_code(field_errors),
+        field_errors: field_errors
+      ), status: :unprocessable_content
     end
   end
 
@@ -229,17 +244,43 @@ class UsersController < ApplicationController
     unless current_password.is_a?(String) && new_password.is_a?(String) &&
            (confirmation.nil? || confirmation.is_a?(String)) &&
            inputs.none? { |value| value.include?("\0") }
-      return render json: { error: "Datos de contrasena invalidos" }, status: :unprocessable_content
+      invalid_fields = {}
+      unless current_password.is_a?(String) && !current_password.include?("\0")
+        invalid_fields[:current_password] = "current_password_invalid"
+      end
+      unless new_password.is_a?(String) && !new_password.include?("\0")
+        invalid_fields[:password] = "password_invalid"
+      end
+      if !confirmation.nil? && (!confirmation.is_a?(String) || confirmation.include?("\0"))
+        invalid_fields[:password_confirmation] = "password_invalid"
+      end
+      return render json: {
+        error: "Datos de contrasena invalidos",
+        error_code: "validation_failed",
+        field_errors: invalid_fields
+      }, status: :unprocessable_content
     end
     if new_password.blank?
-      return render json: { error: "La nueva contrasena es obligatoria" }, status: :unprocessable_content
+      return render json: {
+        error: "La nueva contrasena es obligatoria",
+        error_code: "validation_failed",
+        field_errors: { password: "password_required" }
+      }, status: :unprocessable_content
     end
     unless confirmation == new_password
-      return render json: { errors: { password_confirmation: [ "no coincide" ] } }, status: :unprocessable_content
+      return render json: {
+        errors: { password_confirmation: [ "no coincide" ] },
+        error_code: "validation_failed",
+        field_errors: { password_confirmation: "password_confirmation_mismatch" }
+      }, status: :unprocessable_content
     end
     # bcrypt solo usa los primeros 72 bytes; rechazar entradas mas largas.
     if new_password.bytesize > 72
-      return render json: { error: "La contrasena no puede superar los 72 bytes" }, status: :unprocessable_content
+      return render json: {
+        error: "La contrasena no puede superar los 72 bytes",
+        error_code: "validation_failed",
+        field_errors: { password: "password_too_long" }
+      }, status: :unprocessable_content
     end
 
     result = nil
@@ -247,11 +288,25 @@ class UsersController < ApplicationController
       # Recargar dentro de la transaccion: otra peticion pudo cambiar la clave.
       Current.user.reload
       unless Current.user.authenticate(current_password)
-        result = { status: :forbidden, body: { error: "La contrasena actual no es correcta" } }
+        result = {
+          status: :forbidden,
+          body: {
+            error: "La contrasena actual no es correcta",
+            error_code: "current_password_incorrect",
+            field_errors: { current_password: "current_password_incorrect" }
+          }
+        }
         next
       end
       if new_password == current_password
-        result = { status: :unprocessable_content, body: { error: "La nueva contrasena debe ser distinta de la actual" } }
+        result = {
+          status: :unprocessable_content,
+          body: {
+            error: "La nueva contrasena debe ser distinta de la actual",
+            error_code: "password_same_as_current",
+            field_errors: { password: "password_same_as_current" }
+          }
+        }
         next
       end
 
@@ -265,7 +320,14 @@ class UsersController < ApplicationController
         )
         result = { status: :ok, body: { message: "Contrasena actualizada", token: fresh_token } }
       else
-        result = { status: :unprocessable_content, body: { errors: Current.user.errors.full_messages } }
+        result = {
+          status: :unprocessable_content,
+          body: {
+            errors: Current.user.errors.full_messages,
+            error_code: "validation_failed",
+            field_errors: build_field_errors(Current.user.errors)
+          }
+        }
       end
     end
     render json: result[:body], status: result[:status]
@@ -276,13 +338,19 @@ class UsersController < ApplicationController
   def change_username
     requested = params[:username]
     unless requested.is_a?(String)
-      return render json: { error: "Username invalido" }, status: :unprocessable_content
+      return render json: {
+        error: "Username invalido",
+        error_code: "username_invalid",
+        field_errors: { username: "username_invalid" }
+      }, status: :unprocessable_content
     end
     username = requested.strip
 
     unless User::USERNAME_REGEX.match?(username)
       return render json: {
-        errors: { username: [ "debe tener entre 3 y 30 caracteres (letras, numeros, _ y .)" ] }
+        errors: { username: [ "debe tener entre 3 y 30 caracteres (letras, numeros, _ y .)" ] },
+        error_code: "username_invalid",
+        field_errors: { username: "username_invalid" }
       }, status: :unprocessable_content
     end
 
@@ -300,19 +368,36 @@ class UsersController < ApplicationController
           status: :unprocessable_content,
           body: {
             error: "El username solo se puede cambiar cada 30 dias",
-            next_change_at: Current.user.username_changeable_at.iso8601
+            error_code: "username_cooldown",
+            next_change_at: Current.user.username_changeable_at.iso8601,
+            field_errors: { username: "username_cooldown" }
           }
         }
         next
       end
       Current.user.username = username
       Current.user.username_changed_at = Time.current
-      result = Current.user.save ? { status: :ok, body: username_response } :
-                                   { status: :unprocessable_content, body: { errors: Current.user.errors.full_messages } }
+      if Current.user.save
+        result = { status: :ok, body: username_response }
+      else
+        field_errors = build_field_errors(Current.user.errors)
+        result = {
+          status: :unprocessable_content,
+          body: {
+            errors: Current.user.errors.full_messages,
+            error_code: primary_error_code(field_errors),
+            field_errors: field_errors
+          }
+        }
+      end
     end
     render json: result[:body], status: result[:status]
   rescue ActiveRecord::RecordNotUnique
-    render json: { errors: { username: [ "ya esta en uso" ] } }, status: :unprocessable_content
+    render json: {
+      errors: { username: [ "ya esta en uso" ] },
+      error_code: "username_taken",
+      field_errors: { username: "username_taken" }
+    }, status: :unprocessable_content
   end
 
   # POST /google_login
@@ -371,6 +456,65 @@ class UsersController < ApplicationController
     return false unless confirmation.nil? || (confirmation.is_a?(String) && !confirmation.include?("\0"))
 
     true
+  end
+
+  def registration_password_field_errors(password, confirmation)
+    invalid_fields = {}
+    if password.nil? || (password.is_a?(String) && password.blank?)
+      invalid_fields[:password] = "password_required"
+    elsif !password.is_a?(String) || password.include?("\0")
+      invalid_fields[:password] = "password_invalid"
+    end
+
+    if !confirmation.nil? && (!confirmation.is_a?(String) || confirmation.include?("\0"))
+      invalid_fields[:password_confirmation] = "password_invalid"
+    end
+
+    invalid_fields
+  end
+
+  PRIMARY_ERROR_CODES = %w[
+    username_taken
+    username_invalid
+    email_taken
+    email_invalid
+    password_too_short
+  ].freeze
+
+  def build_field_errors(errors)
+    errors.attribute_names.each_with_object({}) do |attribute, mapped|
+      mapped[attribute.to_s] = field_error_code_for(attribute, errors)
+    end
+  end
+
+  def field_error_code_for(attribute, errors)
+    case attribute.to_sym
+    when :username
+      errors.of_kind?(:username, :taken) ? "username_taken" : "username_invalid"
+    when :email
+      errors.of_kind?(:email, :taken) ? "email_taken" : "email_invalid"
+    when :password
+      if errors.of_kind?(:password, :too_short)
+        "password_too_short"
+      elsif errors.of_kind?(:password, :blank)
+        "password_required"
+      elsif errors.where(:password).any? { |err| err.type == :too_long || err.message.to_s.include?("72 bytes") }
+        "password_too_long"
+      else
+        "password_invalid"
+      end
+    when :password_confirmation
+      "password_confirmation_mismatch"
+    else
+      "validation_failed"
+    end
+  end
+
+  def primary_error_code(field_errors)
+    codes = field_errors.values.uniq
+    return codes.first if codes.size == 1 && PRIMARY_ERROR_CODES.include?(codes.first)
+
+    "validation_failed"
   end
 
   def username_response
