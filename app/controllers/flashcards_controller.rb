@@ -46,16 +46,8 @@ class FlashcardsController < ApplicationController
 
   # POST /flashcards/:id/enroll
   def enroll
-    existing = Current.user.user_flashcards.find_by(flashcard_id: @flashcard.id)
-    if existing
-      return render json: {
-        enrolled: true,
-        already_enrolled: true,
-        flashcard_id: @flashcard.id,
-        review_status: existing.status,
-        user_flashcard: existing
-      }
-    end
+    existing = existing_enrollment
+    return render_existing_enrollment(existing) if existing
 
     user_flashcard = Current.user.user_flashcards.create!(
       flashcard: @flashcard,
@@ -70,22 +62,18 @@ class FlashcardsController < ApplicationController
       review_status: user_flashcard.status,
       user_flashcard: user_flashcard
     }, status: :created
-  rescue ActiveRecord::RecordNotUnique
-    existing = Current.user.user_flashcards.find_by!(flashcard_id: @flashcard.id)
-    render json: {
-      enrolled: true,
-      already_enrolled: true,
-      flashcard_id: @flashcard.id,
-      review_status: existing.status,
-      user_flashcard: existing
-    }
+  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+    existing = Current.user.user_flashcards.find_by(flashcard_id: @flashcard.id)
+    raise unless existing
+
+    render_existing_enrollment(existing)
   end
 
   # POST /flashcards/enroll_deck
   def enroll_deck
-    category_id = params[:category_id]
-    if category_id.blank?
-      return render json: { error: "Debes especificar una especialidad (category_id)." }, status: :unprocessable_content
+    category_id = parse_category_id(params[:category_id])
+    if category_id.nil?
+      return render json: { error: "Debes especificar una especialidad válida (category_id)." }, status: :unprocessable_content
     end
 
     visible_scope = Flashcard.visible_to(Current.user).where(category_id: category_id)
@@ -97,11 +85,11 @@ class FlashcardsController < ApplicationController
     missing_ids = visible_scope
                   .where.not(id: Current.user.user_flashcards.select(:flashcard_id))
                   .order(:id)
-                  .limit(DECK_ENROLL_MAX_CARDS)
+                  .limit(deck_enroll_max_cards)
                   .pluck(:id)
 
     now = Time.current
-    missing_ids.each_slice(DECK_ENROLL_BATCH_SIZE) do |batch_ids|
+    missing_ids.each_slice(deck_enroll_batch_size) do |batch_ids|
       rows = batch_ids.map do |flashcard_id|
         {
           user_id: Current.user.id,
@@ -123,7 +111,7 @@ class FlashcardsController < ApplicationController
     remaining_unenrolled_count = [ total_visible_count - after_count, 0 ].max
 
     render json: {
-      category_id: category_id.to_i,
+      category_id: category_id,
       enrolled_count: enrolled_count,
       total_visible_count: total_visible_count,
       enrolled_total_count: after_count,
@@ -144,6 +132,41 @@ class FlashcardsController < ApplicationController
   end
 
   private
+
+  def existing_enrollment
+    Current.user.user_flashcards.find_by(flashcard_id: @flashcard.id)
+  end
+
+  def render_existing_enrollment(existing)
+    render json: {
+      enrolled: true,
+      already_enrolled: true,
+      flashcard_id: @flashcard.id,
+      review_status: existing.status,
+      user_flashcard: existing
+    }
+  end
+
+  def parse_category_id(raw_value)
+    case raw_value
+    when Integer
+      raw_value.positive? ? raw_value : nil
+    when String
+      return nil unless raw_value.match?(/\A[1-9]\d*\z/)
+
+      raw_value.to_i
+    else
+      nil
+    end
+  end
+
+  def deck_enroll_max_cards
+    DECK_ENROLL_MAX_CARDS
+  end
+
+  def deck_enroll_batch_size
+    DECK_ENROLL_BATCH_SIZE
+  end
 
   def set_flashcard
     @flashcard = Flashcard.visible_to(Current.user).find(params[:id])

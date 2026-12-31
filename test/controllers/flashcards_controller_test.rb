@@ -475,4 +475,163 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     post "/flashcards/enroll_deck", headers: player_auth_headers(@other_player), as: :json
     assert_response :unprocessable_content
   end
+
+  test "single-card enroll returns existing enrollment and preserves progress on concurrent validation duplicate" do
+    future_time = 5.days.from_now.change(usec: 0)
+    existing = UserFlashcard.create!(
+      user: @other_player,
+      flashcard: @flashcard,
+      status: "reviewing",
+      repetitions: 3,
+      interval: 10,
+      ease_factor: 2.6,
+      next_review: future_time
+    )
+
+    # Simulate a concurrent request where the initial lookup misses and create! hits
+    # ActiveRecord uniqueness validation (ActiveRecord::RecordInvalid).
+    FlashcardsController.any_instance.stubs(:existing_enrollment).returns(nil)
+
+    assert_no_difference("UserFlashcard.count") do
+      post "/flashcards/#{@flashcard.id}/enroll", headers: player_auth_headers(@other_player), as: :json
+    end
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal true, json["enrolled"]
+    assert_equal true, json["already_enrolled"]
+    assert_equal @flashcard.id, json["flashcard_id"]
+    assert_equal "reviewing", json["review_status"]
+    assert_equal existing.id, json.dig("user_flashcard", "id")
+
+    existing.reload
+    assert_equal "reviewing", existing.status
+    assert_equal 3, existing.repetitions
+    assert_equal 10, existing.interval
+    assert_in_delta 2.6, existing.ease_factor, 0.001
+    assert_equal future_time, existing.next_review
+  end
+
+  test "enroll_deck rejects invalid category_id formats with unprocessable_content and no changes" do
+    other_category = categories(:two)
+    invalid_values = [
+      "",
+      "   ",
+      "abc",
+      "0",
+      0,
+      -1,
+      "-1",
+      "1.5",
+      1.5,
+      "#{@category.id},#{other_category.id}",
+      [ @category.id ],
+      [ @category.id, other_category.id ],
+      { id: @category.id },
+      true
+    ]
+
+    Flashcard.expects(:visible_to).never
+
+    invalid_values.each do |invalid_value|
+      assert_no_difference("UserFlashcard.count") do
+        post "/flashcards/enroll_deck",
+          params: { category_id: invalid_value },
+          headers: player_auth_headers(@other_player),
+          as: :json
+      end
+      assert_response :unprocessable_content, "Expected 422 for category_id=#{invalid_value.inspect}"
+    end
+  end
+
+  test "enroll_deck exceeding per-request limit enrolls remaining cards on second call without resetting progress" do
+    card_2 = Flashcard.create!(
+      front: "Deck Cap Q2",
+      back: "Deck Cap A2",
+      category_id: @category.id,
+      status: "published",
+      user: @author
+    )
+    card_3 = Flashcard.create!(
+      front: "Deck Cap Q3",
+      back: "Deck Cap A3",
+      category_id: @category.id,
+      status: "published",
+      user: @author
+    )
+    card_4 = Flashcard.create!(
+      front: "Deck Cap Q4",
+      back: "Deck Cap A4",
+      category_id: @category.id,
+      status: "published",
+      user: @author
+    )
+
+    pre_existing_next_review = 7.days.from_now.change(usec: 0)
+    pre_existing = UserFlashcard.create!(
+      user: @other_player,
+      flashcard: @flashcard,
+      status: "reviewing",
+      repetitions: 2,
+      interval: 6,
+      next_review: pre_existing_next_review
+    )
+
+    FlashcardsController.any_instance.stubs(:deck_enroll_max_cards).returns(2)
+    FlashcardsController.any_instance.stubs(:deck_enroll_batch_size).returns(1)
+
+    assert_difference("UserFlashcard.count", 2) do
+      post "/flashcards/enroll_deck",
+        params: { category_id: @category.id.to_s },
+        headers: player_auth_headers(@other_player),
+        as: :json
+    end
+    assert_response :success
+
+    first_json = JSON.parse(response.body)
+    assert_equal @category.id, first_json["category_id"]
+    assert_equal 2, first_json["enrolled_count"]
+    assert_equal 4, first_json["total_visible_count"]
+    assert_equal 3, first_json["enrolled_total_count"]
+    assert_equal 1, first_json["remaining_unenrolled_count"]
+
+    assert UserFlashcard.exists?(user: @other_player, flashcard: card_2, status: "new", next_review: nil)
+    assert UserFlashcard.exists?(user: @other_player, flashcard: card_3, status: "new", next_review: nil)
+    assert_not UserFlashcard.exists?(user: @other_player, flashcard: card_4)
+
+    # Advance progress on a card enrolled in the first batch before the second call
+    card_2_next_review = 3.days.from_now.change(usec: 0)
+    card_2_enrollment = UserFlashcard.find_by!(user: @other_player, flashcard: card_2)
+    card_2_enrollment.update!(status: "reviewing", repetitions: 1, interval: 3, next_review: card_2_next_review)
+
+    assert_difference("UserFlashcard.count", 1) do
+      post "/flashcards/enroll_deck",
+        params: { category_id: @category.id },
+        headers: player_auth_headers(@other_player),
+        as: :json
+    end
+    assert_response :success
+
+    second_json = JSON.parse(response.body)
+    assert_equal @category.id, second_json["category_id"]
+    assert_equal 1, second_json["enrolled_count"]
+    assert_equal 4, second_json["total_visible_count"]
+    assert_equal 4, second_json["enrolled_total_count"]
+    assert_equal 0, second_json["remaining_unenrolled_count"]
+
+    assert UserFlashcard.exists?(user: @other_player, flashcard: card_4, status: "new", next_review: nil)
+
+    # Progress on previously enrolled and already-reviewed cards is preserved
+    pre_existing.reload
+    assert_equal "reviewing", pre_existing.status
+    assert_equal 2, pre_existing.repetitions
+    assert_equal 6, pre_existing.interval
+    assert_equal pre_existing_next_review, pre_existing.next_review
+
+    card_2_enrollment.reload
+    assert_equal "reviewing", card_2_enrollment.status
+    assert_equal 1, card_2_enrollment.repetitions
+    assert_equal 3, card_2_enrollment.interval
+    assert_equal card_2_next_review, card_2_enrollment.next_review
+  end
 end
