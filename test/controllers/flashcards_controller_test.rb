@@ -304,4 +304,175 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     get "/flashcards/#{card.id}", headers: admin_auth_headers(@admin), as: :json
     assert_response :success
   end
+
+  test "index includes enrolled boolean and review_status for current user" do
+    second_card = Flashcard.create!(
+      front: "Front 2",
+      back: "Back 2",
+      category_id: @category.id,
+      status: "published",
+      user: @author
+    )
+    UserFlashcard.create!(user: @other_player, flashcard: @flashcard, status: "reviewing")
+
+    get "/flashcards", headers: player_auth_headers(@other_player), as: :json
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    first_entry = json.find { |c| c["id"] == @flashcard.id }
+    second_entry = json.find { |c| c["id"] == second_card.id }
+
+    assert_equal true, first_entry["enrolled"]
+    assert_equal "reviewing", first_entry["review_status"]
+    assert_equal false, second_entry["enrolled"]
+    assert_nil second_entry["review_status"]
+  end
+
+  test "non-author can idempotently enroll a published flashcard and see it in due" do
+    assert_difference("UserFlashcard.count", 1) do
+      post "/flashcards/#{@flashcard.id}/enroll", headers: player_auth_headers(@other_player), as: :json
+    end
+    assert_response :created
+    json = JSON.parse(response.body)
+    assert_equal true, json["enrolled"]
+    assert_equal false, json["already_enrolled"]
+    assert_equal "new", json["review_status"]
+
+    uf = UserFlashcard.find_by!(user: @other_player, flashcard: @flashcard)
+    assert_equal "new", uf.status
+    assert_nil uf.next_review
+
+    # Calling enroll again is idempotent and preserves existing progress
+    future_time = 5.days.from_now.change(usec: 0)
+    uf.update!(status: "reviewing", repetitions: 2, interval: 5, next_review: future_time)
+
+    assert_no_difference("UserFlashcard.count") do
+      post "/flashcards/#{@flashcard.id}/enroll", headers: player_auth_headers(@other_player), as: :json
+    end
+    assert_response :success
+    repeat_json = JSON.parse(response.body)
+    assert_equal true, repeat_json["already_enrolled"]
+    assert_equal "reviewing", repeat_json["review_status"]
+    assert_equal future_time, uf.reload.next_review
+  end
+
+  test "single-card enroll enforces visibility and rejects hidden cards" do
+    pending_card = Flashcard.create!(
+      front: "Pending Q",
+      back: "Pending A",
+      category_id: @category.id,
+      status: "waiting_approval",
+      user: @author
+    )
+    rejected_card = Flashcard.create!(
+      front: "Rejected Q",
+      back: "Rejected A",
+      category_id: @category.id,
+      status: "not_approved",
+      user: @author
+    )
+    deleted_card = Flashcard.create!(
+      front: "Deleted Q",
+      back: "Deleted A",
+      category_id: @category.id,
+      status: "deleted",
+      user: @author
+    )
+
+    [ pending_card, rejected_card, deleted_card ].each do |hidden_card|
+      assert_no_difference("UserFlashcard.count") do
+        post "/flashcards/#{hidden_card.id}/enroll", headers: player_auth_headers(@other_player), as: :json
+      end
+      assert_response :not_found
+    end
+  end
+
+  test "enroll_deck enrolls visible specialty cards idempotently and excludes hidden cards" do
+    other_category = categories(:two)
+    second_published = Flashcard.create!(
+      front: "Cardio Q2",
+      back: "Cardio A2",
+      category_id: @category.id,
+      status: "published",
+      user: @author
+    )
+    other_cat_card = Flashcard.create!(
+      front: "Other Cat Q",
+      back: "Other Cat A",
+      category_id: other_category.id,
+      status: "published",
+      user: @author
+    )
+    other_user_pending = Flashcard.create!(
+      front: "Other Pending Q",
+      back: "Other Pending A",
+      category_id: @category.id,
+      status: "waiting_approval",
+      user: @author
+    )
+    rejected_card = Flashcard.create!(
+      front: "Rejected Q",
+      back: "Rejected A",
+      category_id: @category.id,
+      status: "not_approved",
+      user: @author
+    )
+    deleted_card = Flashcard.create!(
+      front: "Deleted Q",
+      back: "Deleted A",
+      category_id: @category.id,
+      status: "deleted",
+      user: @author
+    )
+
+    # Pre-enroll @flashcard so enroll_deck only inserts missing rows
+    existing = UserFlashcard.create!(user: @other_player, flashcard: @flashcard, status: "reviewing", interval: 4)
+
+    assert_difference("UserFlashcard.count", 1) do
+      post "/flashcards/enroll_deck",
+        params: { category_id: @category.id },
+        headers: player_auth_headers(@other_player),
+        as: :json
+    end
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 1, json["enrolled_count"]
+    assert_equal 2, json["total_visible_count"]
+    assert_equal 2, json["enrolled_total_count"]
+    assert_equal 0, json["remaining_unenrolled_count"]
+
+    assert UserFlashcard.exists?(user: @other_player, flashcard: second_published, status: "new", next_review: nil)
+    assert_equal "reviewing", existing.reload.status
+    assert_equal 4, existing.interval
+    assert_not UserFlashcard.exists?(user: @other_player, flashcard: other_cat_card)
+    assert_not UserFlashcard.exists?(user: @other_player, flashcard: other_user_pending)
+    assert_not UserFlashcard.exists?(user: @other_player, flashcard: rejected_card)
+    assert_not UserFlashcard.exists?(user: @other_player, flashcard: deleted_card)
+
+    # Newly enrolled card appears in GET /flashcards/due with interval_previews
+    get "/flashcards/due", params: { category_id: @category.id }, headers: player_auth_headers(@other_player)
+    assert_response :success
+    due_json = JSON.parse(response.body)
+    enrolled_due = due_json.find { |uf| uf["flashcard_id"] == second_published.id }
+    assert_not_nil enrolled_due
+    assert_equal "En esta sesión", enrolled_due.dig("interval_previews", "1", "label")
+    assert_equal "1 día", enrolled_due.dig("interval_previews", "3", "label")
+    assert_equal "3 días", enrolled_due.dig("interval_previews", "4", "label")
+    assert_equal "6 días", enrolled_due.dig("interval_previews", "5", "label")
+
+    # Second call is idempotent
+    assert_no_difference("UserFlashcard.count") do
+      post "/flashcards/enroll_deck",
+        params: { category_id: @category.id },
+        headers: player_auth_headers(@other_player),
+        as: :json
+    end
+    assert_response :success
+    assert_equal 0, JSON.parse(response.body)["enrolled_count"]
+  end
+
+  test "enroll_deck returns unprocessable_content when category_id is missing" do
+    post "/flashcards/enroll_deck", headers: player_auth_headers(@other_player), as: :json
+    assert_response :unprocessable_content
+  end
 end

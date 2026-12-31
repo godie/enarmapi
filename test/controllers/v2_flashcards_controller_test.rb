@@ -257,6 +257,27 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unprocessable_content
   end
+
+  test "v2 review includes server-computed interval_previews for each due card" do
+    card = Flashcard.create!(
+      front: "Preview Q",
+      back: "Preview A",
+      category_id: @category.id,
+      status: "published",
+      user: @user
+    )
+    UserFlashcard.create!(user: @user, flashcard: card)
+
+    get "/v2/flashcards/review", headers: player_auth_headers(@user)
+    assert_response :success
+
+    entry = JSON.parse(response.body)["flashcards"].find { |c| c["id"] == card.id }
+    assert_not_nil entry
+    assert_equal "En esta sesión", entry.dig("interval_previews", "1", "label")
+    assert_equal "1 día", entry.dig("interval_previews", "3", "label")
+    assert_equal "3 días", entry.dig("interval_previews", "4", "label")
+    assert_equal "6 días", entry.dig("interval_previews", "5", "label")
+  end
 end
 
 class V2FlashcardsControllerConcurrencyTest < ActionDispatch::IntegrationTest

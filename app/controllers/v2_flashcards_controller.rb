@@ -38,7 +38,8 @@ class V2FlashcardsController < ApplicationController
           id: uf.flashcard.id,
           front: uf.flashcard.front,
           back: uf.flashcard.back,
-          category: uf.flashcard.category&.name || "General"
+          category: uf.flashcard.category&.name || "General",
+          interval_previews: uf.preview_intervals
         }
       }
     }
