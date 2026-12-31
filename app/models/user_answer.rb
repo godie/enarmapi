@@ -17,8 +17,6 @@ class UserAnswer < ApplicationRecord
   # Scopes
   scope :correct, -> { where(is_correct: true) }
   scope :incorrect, -> { where(is_correct: false) }
-  scope :recent, -> { order(created_at: :desc) }
-  scope :by_question, ->(question_id) { where(question_id: question_id) }
 
   private
 

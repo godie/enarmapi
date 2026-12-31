@@ -260,7 +260,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "rejects persisting when user reaches pending flashcard cap" do
-    V2AiController::MAX_PENDING_FLASHCARDS_PER_USER.times do |i|
+    Flashcard::MAX_PENDING_PER_USER.times do |i|
       Flashcard.create!(front: "Q#{i}", back: "A#{i}", status: "waiting_approval", user: @user)
     end
 
@@ -275,11 +275,11 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :unprocessable_content
-    assert_includes json_response["error"], V2AiController::MAX_PENDING_FLASHCARDS_PER_USER.to_s
+    assert_includes json_response["error"], Flashcard::MAX_PENDING_PER_USER.to_s
   end
 
   test "allows save=false drafts even when user reaches pending flashcard cap" do
-    V2AiController::MAX_PENDING_FLASHCARDS_PER_USER.times do |i|
+    Flashcard::MAX_PENDING_PER_USER.times do |i|
       Flashcard.create!(front: "Q#{i}", back: "A#{i}", status: "waiting_approval", user: @user)
     end
 
@@ -355,7 +355,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
 
   test "marks job failed without persisting when AI returns oversized flashcard text" do
     GenerativeAiService.stubs(:generate_flashcards).returns([
-      { "front" => "x" * (V2AiController::MAX_FLASHCARD_TEXT_LENGTH + 1), "back" => "Valid back" }
+      { "front" => "x" * (AiGenerateFlashcardsJob::MAX_FLASHCARD_TEXT_LENGTH + 1), "back" => "Valid back" }
     ])
 
     job = nil
@@ -467,7 +467,7 @@ class V2AiControllerConcurrencyTest < ActionDispatch::IntegrationTest
   end
 
   test "concurrent background jobs enforce pending flashcard cap atomically" do
-    existing_count = V2AiController::MAX_PENDING_FLASHCARDS_PER_USER - 2
+    existing_count = Flashcard::MAX_PENDING_PER_USER - 2
     existing_count.times do |i|
       Flashcard.create!(front: "Seed Q#{i}", back: "Seed A#{i}", status: "waiting_approval", user: @user)
     end
@@ -516,7 +516,7 @@ class V2AiControllerConcurrencyTest < ActionDispatch::IntegrationTest
     reloaded = jobs.map(&:reload)
     assert_equal 1, reloaded.count { |j| j.status == "completed" }
     assert_equal thread_count - 1, reloaded.count { |j| j.status == "failed" }
-    assert_equal V2AiController::MAX_PENDING_FLASHCARDS_PER_USER,
+    assert_equal Flashcard::MAX_PENDING_PER_USER,
       Flashcard.where(user: @user, status: "waiting_approval").count
   end
 end
