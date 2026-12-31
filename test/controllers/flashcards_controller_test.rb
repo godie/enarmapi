@@ -48,6 +48,23 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_includes json.map { |uf| uf["flashcard_id"] }, @flashcard.id
   end
 
+  test "nested due payload never exposes rejection_reason even when set on the card" do
+    # Se asigna el motivo directamente (evitando callbacks/validaciones) para
+    # simular una tarjeta ya rechazada cuyo motivo persiste en la base de datos.
+    @flashcard.update_columns(rejection_reason: "motivo interno de rechazo")
+    UserFlashcard.create!(user: @author, flashcard: @flashcard)
+
+    get "/flashcards/due", headers: player_auth_headers(@author), as: :json
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_kind_of Array, json
+    entry = json.find { |uf| uf["flashcard_id"] == @flashcard.id }
+    assert_not_nil entry, "la tarjeta del autor debe aparecer en /flashcards/due"
+    nested = entry["flashcard"]
+    assert_not_nil nested, "el payload anidado debe incluir la tarjeta"
+    assert_not nested.key?("rejection_reason"), "el motivo de rechazo no debe filtrarse en la serializacion anidada"
+  end
+
   test "should filter due flashcards by category_id while preserving visibility rules" do
     other_category = categories(:two)
     other_card = Flashcard.create!(
@@ -233,7 +250,10 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     UserFlashcard.create!(user: @admin, flashcard: card)
 
     # Admin rejects
-    post "/v2/admin/flashcards/#{card.id}/reject", headers: admin_auth_headers(@admin), as: :json
+    post "/v2/admin/flashcards/#{card.id}/reject",
+      params: { rejection_reason: "Contenido incompleto" },
+      headers: admin_auth_headers(@admin),
+      as: :json
     assert_response :success
     assert_equal "not_approved", card.reload.status
 
@@ -382,6 +402,7 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
       back: "Rejected A",
       category_id: @category.id,
       status: "not_approved",
+      rejection_reason: "Contenido incompleto",
       user: @author
     )
     deleted_card = Flashcard.create!(
@@ -428,6 +449,7 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
       back: "Rejected A",
       category_id: @category.id,
       status: "not_approved",
+      rejection_reason: "Contenido incompleto",
       user: @author
     )
     deleted_card = Flashcard.create!(
@@ -876,5 +898,60 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
       store.clear
       ApplicationController.rate_limit_store = nil
     end
+  end
+
+  test "shared flashcard serialization never exposes rejection_reason" do
+    card = Flashcard.create!(
+      front: "Q", back: "A", category_id: @category.id, status: "published", user: @author
+    )
+    # Motivo interno asignado directamente (evitando callbacks): la serializacion
+    # compartida nunca debe devolverlo.
+    card.update_columns(rejection_reason: "motivo interno")
+    get "/flashcards/#{card.id}", headers: player_auth_headers(@author), as: :json
+    assert_response :success
+    assert_not JSON.parse(response.body).key?("rejection_reason")
+  end
+
+  test "rejection_reason is cleared when a rejected flashcard is published" do
+    post "/v2/flashcards",
+      params: { front: "Q", back: "A", specialty_id: @category.id },
+      headers: player_auth_headers(@author), as: :json
+    card = Flashcard.last
+    post "/v2/admin/flashcards/#{card.id}/reject",
+      params: { rejection_reason: "Contenido incompleto" },
+      headers: admin_auth_headers(@admin), as: :json
+    assert_response :success
+    assert_equal "not_approved", card.reload.status
+    assert_equal "Contenido incompleto", card.rejection_reason
+
+    put "/v2/admin/flashcards/#{card.id}",
+      params: { flashcard: { status: "published" } },
+      headers: admin_auth_headers(@admin), as: :json
+    assert_response :success
+    card.reload
+    assert_equal "published", card.status
+    assert_nil card.rejection_reason
+    assert_nil JSON.parse(response.body)["rejection_reason"]
+  end
+
+  test "admin flashcard_json exposes rejection_reason while the card is rejected" do
+    post "/v2/flashcards",
+      params: { front: "Q", back: "A", specialty_id: @category.id },
+      headers: player_auth_headers(@author), as: :json
+    card = Flashcard.last
+    post "/v2/admin/flashcards/#{card.id}/reject",
+      params: { rejection_reason: "Contenido incompleto" },
+      headers: admin_auth_headers(@admin), as: :json
+    assert_response :success
+
+    put "/v2/admin/flashcards/#{card.id}",
+      params: { flashcard: { front: "Frente editado" } },
+      headers: admin_auth_headers(@admin), as: :json
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal "Contenido incompleto", body["rejection_reason"]
+    card.reload
+    assert_equal "not_approved", card.status
+    assert_equal "Contenido incompleto", card.rejection_reason
   end
 end

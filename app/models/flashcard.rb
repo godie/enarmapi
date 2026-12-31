@@ -20,6 +20,29 @@ class Flashcard < ApplicationRecord
   class PendingCapExceeded < StandardError; end
 
   validates :status, inclusion: { in: STATUSES }, allow_nil: true
+  before_validation :strip_rejection_reason
+  # Al publicar o restaurar una tarjeta rechazada se limpia el motivo: una vez
+  # visible a otros jugadores no debe seguir exponiendo por que se rechazo.
+  before_save :clear_rejection_reason_when_leaving_not_approved
+  # Rechazar exige motivo de texto no vacio, pero solo al cambiar a not_approved:
+  # asi las flashcards ya rechazadas antes de esta columna (motivo NULL) se pueden
+  # seguir editando.
+  validate :rejection_reason_must_be_valid
+
+  # Serializacion compartida (index/show/due): el motivo de rechazo nunca se
+  # expone a traves de ella. Solo se lee por la ruta de admin (flashcard_json)
+  # o por el camino del autor (users/me/contributions). Ver enarmapi#379.
+  # `as_json` es suficiente para rutas directas, pero Rails serializa las
+  # asociaciones anidadas (p. ej. `include: :flashcard` en GET /flashcards/due)
+  # a traves de `serializable_hash`, que no invoca `as_json`. Por eso se omite
+  # el campo en ambas capas.
+  def as_json(options = {})
+    super(options).except("rejection_reason")
+  end
+
+  def serializable_hash(options = nil)
+    super(options).except("rejection_reason")
+  end
 
   # Moderation-state visibility policy:
   # - Admins can access flashcards in any moderation state.
@@ -62,5 +85,32 @@ class Flashcard < ApplicationRecord
         flashcard
       end
     end
+  end
+
+  private
+
+  def strip_rejection_reason
+    raw = rejection_reason_before_type_cast
+    self.rejection_reason = raw.strip if raw.is_a?(String)
+  end
+
+  def rejection_reason_must_be_valid
+    raw = rejection_reason_before_type_cast
+    if !raw.nil? && !raw.is_a?(String)
+      errors.add(:rejection_reason, "debe ser texto")
+      return
+    end
+
+    return unless status == "not_approved" && will_save_change_to_status?
+
+    if !raw.is_a?(String) || raw.strip.blank?
+      errors.add(:rejection_reason, "es obligatorio")
+    end
+  end
+
+  def clear_rejection_reason_when_leaving_not_approved
+    return unless will_save_change_to_status? && status_was == "not_approved" && status != "not_approved"
+
+    self.rejection_reason = nil
   end
 end

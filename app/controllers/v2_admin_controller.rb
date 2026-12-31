@@ -152,6 +152,14 @@ class V2AdminController < ApplicationController
     card = Flashcard.find_by(id: params[:id])
     return render json: { error: "Flashcard no encontrada" }, status: :not_found unless card
 
+    raw_flashcard = params[:flashcard]
+    if raw_flashcard.respond_to?(:key?) && raw_flashcard.key?(:rejection_reason)
+      raw_reason = raw_flashcard[:rejection_reason]
+      if !raw_reason.nil? && !raw_reason.is_a?(String)
+        return render json: { errors: [ "El motivo de rechazo debe ser texto" ] }, status: :unprocessable_content
+      end
+    end
+
     if card.update(flashcard_params)
       render json: flashcard_json(card)
     else
@@ -207,11 +215,19 @@ class V2AdminController < ApplicationController
   end
 
   def flashcard_params
-    params.require(:flashcard).permit(:front, :back, :category_id, :status, :tags)
+    params.require(:flashcard).permit(:front, :back, :category_id, :status, :tags, :rejection_reason)
   end
 
   def flashcard_json(card)
-    { id: card.id, front: card.front, back: card.back, category_id: card.category_id, status: card.status, tags: card.tags }
+    {
+      id: card.id,
+      front: card.front,
+      back: card.back,
+      category_id: card.category_id,
+      status: card.status,
+      tags: card.tags,
+      rejection_reason: card.rejection_reason
+    }
   end
 
   def pending_flashcard_json(card)
@@ -258,11 +274,41 @@ class V2AdminController < ApplicationController
   end
 
   def moderate_flashcard(status)
-    card = Flashcard.find_by(id: params[:id], status: "waiting_approval")
-    return render(json: { error: "Flashcard no encontrada o ya moderada" }, status: :not_found) unless card
+    result = nil
+    Flashcard.transaction do
+      card = Flashcard.lock.find_by(id: params[:id], status: "waiting_approval")
+      if card.nil?
+        result = :not_found
+        next
+      end
 
-    card.update!(status: status)
-    render json: { id: card.id, status: card.status }
+      attrs = { status: status }
+      if status == "not_approved"
+        raw_reason = params[:rejection_reason]
+        unless raw_reason.is_a?(String) && raw_reason.strip.present?
+          result = :missing_reason
+          raise ActiveRecord::Rollback
+        end
+        attrs[:rejection_reason] = raw_reason.strip
+      end
+
+      if card.update(attrs)
+        result = { id: card.id, status: card.status }
+      else
+        result = :invalid
+      end
+    end
+
+    case result
+    when :not_found
+      render json: { error: "Flashcard no encontrada o ya moderada" }, status: :not_found
+    when :missing_reason
+      render json: { error: "El motivo de rechazo es obligatorio" }, status: :unprocessable_content
+    when :invalid
+      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
+    else
+      render json: result
+    end
   end
 
   def moderate_question_contribution(status)

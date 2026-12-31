@@ -172,6 +172,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_000001) do
     t.datetime "updated_at", null: false
     t.string "status"
     t.string "tags"
+    t.text "rejection_reason"
     t.index ["category_id"], name: "index_flashcards_on_category_id"
     t.index ["user_id"], name: "index_flashcards_on_user_id"
   end
