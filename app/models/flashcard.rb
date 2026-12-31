@@ -32,7 +32,15 @@ class Flashcard < ApplicationRecord
   # Serializacion compartida (index/show/due): el motivo de rechazo nunca se
   # expone a traves de ella. Solo se lee por la ruta de admin (flashcard_json)
   # o por el camino del autor (users/me/contributions). Ver enarmapi#379.
+  # `as_json` es suficiente para rutas directas, pero Rails serializa las
+  # asociaciones anidadas (p. ej. `include: :flashcard` en GET /flashcards/due)
+  # a traves de `serializable_hash`, que no invoca `as_json`. Por eso se omite
+  # el campo en ambas capas.
   def as_json(options = {})
+    super(options).except("rejection_reason")
+  end
+
+  def serializable_hash(options = nil)
     super(options).except("rejection_reason")
   end
 

@@ -48,6 +48,23 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_includes json.map { |uf| uf["flashcard_id"] }, @flashcard.id
   end
 
+  test "nested due payload never exposes rejection_reason even when set on the card" do
+    # Se asigna el motivo directamente (evitando callbacks/validaciones) para
+    # simular una tarjeta ya rechazada cuyo motivo persiste en la base de datos.
+    @flashcard.update_columns(rejection_reason: "motivo interno de rechazo")
+    UserFlashcard.create!(user: @author, flashcard: @flashcard)
+
+    get "/flashcards/due", headers: player_auth_headers(@author), as: :json
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_kind_of Array, json
+    entry = json.find { |uf| uf["flashcard_id"] == @flashcard.id }
+    assert_not_nil entry, "la tarjeta del autor debe aparecer en /flashcards/due"
+    nested = entry["flashcard"]
+    assert_not_nil nested, "el payload anidado debe incluir la tarjeta"
+    assert_not nested.key?("rejection_reason"), "el motivo de rechazo no debe filtrarse en la serializacion anidada"
+  end
+
   test "should filter due flashcards by category_id while preserving visibility rules" do
     other_category = categories(:two)
     other_card = Flashcard.create!(
