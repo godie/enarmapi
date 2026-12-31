@@ -392,6 +392,125 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     assert_operator large_queries, :<=, 7
   end
 
+  test "GET /user_exams/:id includes clinical_case with image_url without moderation fields and keeps answers hidden while in_progress" do
+    player = users(:player_one)
+    category = categories(:one)
+    case_with_image = ClinicalCase.create!(
+      name: "Neumonía adquirida en la comunidad",
+      description: "Paciente masculino de 64 años con fiebre y tos productiva.",
+      category: category,
+      status: :published,
+      user: users(:admin),
+      moderation_notes: "Nota interna de moderación",
+      rejection_reason: "Motivo interno"
+    )
+    case_with_image.image.attach(io: StringIO.new("PNGDATA"), filename: "rx-torax.png", content_type: "image/png")
+
+    case_without_image = ClinicalCase.create!(
+      name: "Caso sin imagen",
+      description: "Descripción clínica sin radiografía.",
+      category: category,
+      status: :published
+    )
+
+    q_with_image = Question.create!(text: "¿Diagnóstico más probable?", clinical_case: case_with_image, status: :published)
+    Answer.create!(question: q_with_image, text: "Neumonía", is_correct: true, description: "Explicación secreta")
+    Answer.create!(question: q_with_image, text: "Bronquitis", is_correct: false, description: "Incorrecta")
+
+    q_without_image = Question.create!(text: "¿Conducta inicial?", clinical_case: case_without_image, status: :published)
+    Answer.create!(question: q_without_image, text: "Hidratación", is_correct: true, description: "Expl")
+
+    q_standalone = Question.create!(text: "Pregunta independiente", category: category, status: :published)
+    Answer.create!(question: q_standalone, text: "Opción única", is_correct: true, description: "Expl")
+
+    exam = Exam.create!(name: "Simulacro con viñetas", category: category, active: true)
+    ExamQuestion.create!(exam: exam, question: q_with_image, points: 1, position: 1)
+    ExamQuestion.create!(exam: exam, question: q_without_image, points: 1, position: 2)
+    ExamQuestion.create!(exam: exam, question: q_standalone, points: 1, position: 3)
+
+    user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+
+    get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
+    assert_response :success
+
+    exam_questions = json_response.dig("exam", "exam_questions").sort_by { |eq| eq["position"] }
+    assert_equal 3, exam_questions.size
+
+    first_case = exam_questions[0].dig("question", "clinical_case")
+    assert_equal %w[description id image_url name], first_case.keys.sort
+    assert_equal case_with_image.id, first_case["id"]
+    assert_equal "Neumonía adquirida en la comunidad", first_case["name"]
+    assert_equal "Paciente masculino de 64 años con fiebre y tos productiva.", first_case["description"]
+    assert_match %r{\Ahttps?://}, first_case["image_url"]
+    assert_not first_case.key?("moderation_notes")
+    assert_not first_case.key?("rejection_reason")
+    assert_not first_case.key?("author")
+
+    second_case = exam_questions[1].dig("question", "clinical_case")
+    assert_equal case_without_image.id, second_case["id"]
+    assert_equal "Caso sin imagen", second_case["name"]
+    assert_nil second_case["image_url"]
+
+    assert_nil exam_questions[2].dig("question", "clinical_case")
+
+    exam_questions.flat_map { |eq| eq.dig("question", "answers") }.each do |answer|
+      assert_not answer.key?("is_correct")
+      assert_not answer.key?("description")
+    end
+  end
+
+  test "player does not see another author's pending or rejected clinical_case in user_exam show" do
+    player = users(:player_one)
+    other = users(:admin)
+    category = categories(:one)
+
+    [ :pending, :rejected ].each do |status|
+      clinical_case = ClinicalCase.create!(
+        name: "Caso ajeno #{status}",
+        description: "Viñeta de otro autor no visible",
+        category: category,
+        status: status,
+        user: other,
+        rejection_reason: status == :rejected ? "No cumple criterios" : nil
+      )
+      question = Question.create!(text: "Pregunta del caso #{status}", clinical_case: clinical_case, status: :published)
+      Answer.create!(question: question, text: "Respuesta", is_correct: true)
+      exam = Exam.create!(name: "Examen caso ajeno #{status}", category: category, active: true)
+      ExamQuestion.create!(exam: exam, question: question, points: 1, position: 1)
+      user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+
+      get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
+      assert_response :success, "fallo para caso #{status}"
+
+      assert_nil json_response.dig("exam", "exam_questions", 0, "question", "clinical_case"),
+                 "el caso #{status} de otro autor no debe exponerse en el intento del jugador"
+    end
+  end
+
+  test "GET /user_exams/:id executes constant SQL queries when questions include clinical_cases with attached images" do
+    player = users(:player_one)
+    headers = player_auth_headers(player)
+
+    small_exam = build_exam_with_case_questions(3, player: player)
+    large_exam = build_exam_with_case_questions(12, player: player)
+
+    small_queries = count_sql_queries do
+      get "/user_exams/#{small_exam.id}", headers: headers, as: :json
+    end
+    assert_response :success
+    assert_equal 3, json_response.dig("exam", "exam_questions").size
+    assert json_response.dig("exam", "exam_questions").all? { |eq| eq.dig("question", "clinical_case", "image_url").present? }
+
+    large_queries = count_sql_queries do
+      get "/user_exams/#{large_exam.id}", headers: headers, as: :json
+    end
+    assert_response :success
+    assert_equal 12, json_response.dig("exam", "exam_questions").size
+    assert json_response.dig("exam", "exam_questions").all? { |eq| eq.dig("question", "clinical_case", "image_url").present? }
+
+    assert_equal small_queries, large_queries, "Expected constant SQL query count with clinical_case images"
+  end
+
   test "PATCH /user_exams/:id executes a constant number of SQL queries regardless of answer count" do
     player = users(:player_one)
     headers = player_auth_headers(player)
@@ -454,6 +573,26 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     exam.update!(active: true)
     user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
     [ user_exam, payload ]
+  end
+
+  def build_exam_with_case_questions(count, player:)
+    category = categories(:one)
+    exam = Exam.create!(name: "Case Query Count Exam #{count}", category: category, active: false)
+    count.times do |i|
+      clinical_case = ClinicalCase.create!(
+        name: "Caso #{count}-#{i}",
+        description: "Viñeta #{count}-#{i}",
+        category: category,
+        status: :published
+      )
+      clinical_case.image.attach(io: StringIO.new("PNGDATA-#{i}"), filename: "case-#{i}.png", content_type: "image/png")
+      question = Question.create!(text: "Case Question #{count}-#{i}", clinical_case: clinical_case, status: :published)
+      Answer.create!(question: question, text: "Correct #{i}", is_correct: true, description: "Expl")
+      Answer.create!(question: question, text: "Wrong #{i}", is_correct: false, description: "Expl")
+      ExamQuestion.create!(exam: exam, question: question, points: 1, position: i + 1)
+    end
+    exam.update!(active: true)
+    UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
   end
 
   def count_sql_queries(&block)

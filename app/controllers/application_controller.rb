@@ -1,6 +1,4 @@
 class ApplicationController < ActionController::API
-  include SetCurrentRequestDetails
-
   class RateLimitStoreProxy
     def initialize(controller_class)
       @controller_class = controller_class

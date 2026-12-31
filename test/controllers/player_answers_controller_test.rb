@@ -361,4 +361,124 @@ class PlayerAnswersControllerTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_content, "Expected 422 for alternate duplicate question_id #{alt_id.inspect}"
     end
   end
+
+  test "POST /user_answers evaluates all pending achievements including exams_completed and other categories" do
+    answered_category = Category.create!(name: "Ginecologia Practice")
+    other_category = Category.create!(name: "Traumatologia Pending")
+
+    exams_ach = Achievement.create!(
+      name: "Pending First Exam",
+      description: "Complete 1 exam",
+      criteria: { type: "exams_completed", count: 1 }
+    )
+    answered_cat_ach = Achievement.create!(
+      name: "Pending Ginecologia Master",
+      description: "80% accuracy in Ginecologia",
+      criteria: { type: "category_accuracy", category_id: answered_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
+    )
+    other_cat_ach = Achievement.create!(
+      name: "Pending Traumatologia Master",
+      description: "80% accuracy in Traumatologia",
+      criteria: { type: "category_accuracy", category_id: other_category.id, accuracy_threshold: 80, min_exams_in_category: 1 }
+    )
+
+    exam_answered = Exam.create!(name: "Gine Exam", category: answered_category, active: true)
+    UserExam.create!(user: @player_one, exam: exam_answered, status: "completed", score: 90, completed_at: Time.current)
+
+    exam_other = Exam.create!(name: "Trauma Exam", category: other_category, active: true)
+    UserExam.create!(user: @player_one, exam: exam_other, status: "completed", score: 90, completed_at: Time.current)
+
+    other_q = Question.create!(category: other_category, text: "Other Q?", status: :published)
+    other_a = Answer.create!(question: other_q, text: "Correct", is_correct: true)
+    UserAnswer.create!(user: @player_one, question: other_q, answer: other_a, is_correct: true)
+
+    clinical_case = ClinicalCase.create!(
+      name: "Gine Case",
+      description: "Desc",
+      category: answered_category,
+      status: :published
+    )
+    answered_q = Question.create!(clinical_case: clinical_case, text: "Gine Q?", status: :published)
+    answered_a = Answer.create!(question: answered_q, text: "Correct", is_correct: true)
+
+    payload = {
+      user_answers: [
+        { question_id: answered_q.id, answer_id: answered_a.id }
+      ]
+    }.to_json
+    headers_with_auth = @auth_headers.merge(@json_headers)
+
+    post player_answers_url, params: payload, headers: headers_with_auth
+
+    assert_response :created
+    unlocked_ids = JSON.parse(response.body)["unlocked_achievements"].map { |a| a["id"] }
+    assert_equal [ exams_ach.id, answered_cat_ach.id, other_cat_ach.id ], unlocked_ids
+    assert @player_one.achievements.exists?(exams_ach.id)
+    assert @player_one.achievements.exists?(answered_cat_ach.id)
+    assert @player_one.achievements.exists?(other_cat_ach.id)
+  end
+
+  test "POST /user_answers keeps SQL query count constant as unearned achievements grow" do
+    baseline_cat = Category.create!(name: "Controller Baseline Cat")
+    Achievement.create!(
+      name: "Controller Baseline Exams",
+      description: "Complete exams",
+      criteria: { type: "exams_completed", count: 50 }
+    )
+    Achievement.create!(
+      name: "Controller Baseline Cat Acc",
+      description: "Accuracy",
+      criteria: { type: "category_accuracy", category_id: baseline_cat.id, accuracy_threshold: 90, min_exams_in_category: 1 }
+    )
+
+    headers_with_auth = @auth_headers.merge(@json_headers)
+    payload = {
+      user_answers: [
+        { question_id: @question_one.id, answer_id: @answer_one.id }
+      ]
+    }.to_json
+
+    queries_before = capture_sql_queries do
+      post player_answers_url, params: payload, headers: headers_with_auth
+    end
+    assert_response :created
+
+    5.times do |i|
+      Achievement.create!(
+        name: "Controller Extra Exams #{i + 1}",
+        description: "Complete exams",
+        criteria: { type: "exams_completed", count: 60 + i }
+      )
+      cat = Category.create!(name: "Controller Extra Cat #{i + 1}")
+      Achievement.create!(
+        name: "Controller Extra Cat Acc #{i + 1}",
+        description: "Accuracy",
+        criteria: { type: "category_accuracy", category_id: cat.id, accuracy_threshold: 90, min_exams_in_category: 1 }
+      )
+    end
+
+    queries_after = capture_sql_queries do
+      post player_answers_url, params: payload, headers: headers_with_auth
+    end
+    assert_response :created
+
+    assert_equal queries_before.size, queries_after.size,
+                 "POST /user_answers SQL query count should remain constant as unearned achievements grow.\nBefore (#{queries_before.size}):\n#{queries_before.join("\n")}\n\nAfter (#{queries_after.size}):\n#{queries_after.join("\n")}"
+  end
+
+  private
+
+  def capture_sql_queries(&block)
+    queries = []
+    callback = lambda do |_name, _start, _finish, _id, payload|
+      next if payload[:name] == "SCHEMA" || payload[:cached]
+      next if payload[:sql].match?(/\A\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i)
+
+      queries << payload[:sql]
+    end
+
+    ActiveRecord::Base.connection.clear_query_cache
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &block)
+    queries
+  end
 end

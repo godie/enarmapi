@@ -59,7 +59,17 @@ class AiQueueCheckTest < ActiveSupport::TestCase
         raise "fallo sintetico"
       end
     end
-    error = assert_raises(RuntimeError) { result = verify_and_consume; raise result if result.is_a?(Exception) }
+    # El canario falla intencionalmente y su hilo muere reportando por stderr;
+    # capturamos y silenciamos ese ruido sin cambiar el comportamiento de produccion.
+    capture = StringIO.new
+    prev_stderr = $stderr
+    $stderr = capture
+    begin
+      error = assert_raises(RuntimeError) { verify_and_consume }
+    ensure
+      $stderr = prev_stderr
+    end
+    assert_includes capture.string, "El trabajo canario fallo"
     assert_includes error.message, "fallo durante su ejecucion"
   end
 end

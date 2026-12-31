@@ -8,6 +8,7 @@ Rails.application.routes.draw do
   get "v2/flashcards/review", to: "v2_flashcards#review"
   post "v2/flashcards/review/:id/answer", to: "v2_flashcards#answer"
   post "v2/flashcards", to: "v2_flashcards#create"
+  post "v2/flashcards/batch", to: "v2_flashcards#batch"
   get "v2/knowledge-base", to: "v2_knowledge_base#index"
   get "v2/knowledge-base/articles/:id", to: "v2_knowledge_base#show_article"
   get "v2/errors/summary", to: "v2_errors#summary"
@@ -93,6 +94,7 @@ Rails.application.routes.draw do
   resources :user_exams, only: [ :index, :show, :create, :update ]
 
   get "flashcards/due", to: "flashcards#due"
+  get "flashcards/due_summary", to: "flashcards#due_summary"
   post "flashcards/:id/review", to: "flashcards#review"
   resources :flashcards, only: [ :index, :show ]
 

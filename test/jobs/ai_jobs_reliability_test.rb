@@ -100,4 +100,48 @@ class AiJobsReliabilityTest < ActiveJob::TestCase
     end
     assert_not_equal "completed", job.reload.status
   end
+
+  test "prompt job marks failed with 503 on NotConfigured" do
+    job = AiJob.create!(user: @admin, kind: "generate_question", status: "queued",
+                        input_payload: { "prompt" => "Pregunta" })
+    GenerativeAiService.stubs(:generate_question).raises(GenerativeAiService::NotConfigured, "IA no configurada")
+
+    AiGenerateQuestionJob.perform_now(job.id)
+
+    assert_equal "failed", job.reload.status
+    assert_equal 503, job.error_status
+    assert_equal "IA no configurada", job.error_message
+  end
+
+  test "prompt job marks failed with 422 on ParseFailed" do
+    job = AiJob.create!(user: @admin, kind: "generate_clinical_case", status: "queued",
+                        input_payload: { "prompt" => "Caso clinico" })
+    GenerativeAiService.stubs(:generate_clinical_case).raises(GenerativeAiService::ParseFailed, "Respuesta invalida")
+
+    AiGenerateClinicalCaseJob.perform_now(job.id)
+
+    assert_equal "failed", job.reload.status
+    assert_equal 422, job.error_status
+    assert_equal "Respuesta invalida", job.error_message
+  end
+
+  test "prompt job marks failed with 422 and logs class name on StandardError" do
+    question_job = AiJob.create!(user: @admin, kind: "generate_question", status: "queued",
+                                 input_payload: { "prompt" => "Pregunta" })
+    case_job = AiJob.create!(user: @admin, kind: "generate_clinical_case", status: "queued",
+                             input_payload: { "prompt" => "Caso" })
+    GenerativeAiService.stubs(:generate_question).raises(RuntimeError, "fallo inesperado")
+    GenerativeAiService.stubs(:generate_clinical_case).raises(RuntimeError, "fallo inesperado")
+    Rails.logger.expects(:error).with("AiGenerateQuestionJob(#{question_job.id}) failed (RuntimeError)")
+    Rails.logger.expects(:error).with("AiGenerateClinicalCaseJob(#{case_job.id}) failed (RuntimeError)")
+
+    AiGenerateQuestionJob.perform_now(question_job.id)
+    AiGenerateClinicalCaseJob.perform_now(case_job.id)
+
+    [ question_job, case_job ].each do |job|
+      assert_equal "failed", job.reload.status
+      assert_equal 422, job.error_status
+      assert_equal GenerativeAiService::GENERATION_ERROR_MESSAGE, job.error_message
+    end
+  end
 end
