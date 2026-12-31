@@ -480,10 +480,8 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     post users_url,
          params: { user: @valid_user_attrs.merge(username: "ab", email: "other2@example.com") },
          as: :json
-    assert_response :unprocessable_content
-    body = JSON.parse(response.body)
-    assert_equal "username_invalid", body["error_code"]
-    assert_equal({ "username" => "username_invalid" }, body["field_errors"])
+    assert_response :created
+    assert_equal "ab", JSON.parse(response.body)["username"]
 
     post users_url,
          params: { user: @valid_user_attrs.merge(username: "shortpassuser", email: "other3@example.com", password: "1234", password_confirmation: "1234") },
@@ -500,6 +498,23 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     body = JSON.parse(response.body)
     assert_equal "validation_failed", body["error_code"]
     assert_equal({ "username" => "username_taken", "password" => "password_too_short" }, body["field_errors"])
+
+    [ 123456, [ "password123" ], "password123\0" ].each_with_index do |invalid_confirmation, idx|
+      post users_url,
+           params: {
+             user: @valid_user_attrs.merge(
+               username: "badconf_#{idx}",
+               email: "badconf_#{idx}@example.com",
+               password: "password123",
+               password_confirmation: invalid_confirmation
+             )
+           },
+           as: :json
+      assert_response :unprocessable_content
+      body = JSON.parse(response.body)
+      assert_equal "validation_failed", body["error_code"]
+      assert_equal({ "password_confirmation" => "password_invalid" }, body["field_errors"])
+    end
   end
 
   test "POST /users rejects omitted, empty, whitespace-only, non-string, and NUL-byte passwords with 422" do

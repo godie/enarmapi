@@ -219,6 +219,17 @@ class ProfileAccountTest < ActionDispatch::IntegrationTest
     [ 123456, [ "password123" ], { "password" => "password123" } ].each do |bad|
       post me_password_users_url, params: { current_password: "password123", password: bad, password_confirmation: bad }, headers: @headers, as: :json
       assert_response :unprocessable_content
+      body = JSON.parse(response.body)
+      assert_equal "validation_failed", body["error_code"]
+      assert_equal({ "password" => "password_invalid", "password_confirmation" => "password_invalid" }, body["field_errors"])
+    end
+
+    [ 123456, [ "password123" ], "password123\0" ].each do |bad_confirmation|
+      post me_password_users_url, params: { current_password: "password123", password: "nuevaclave", password_confirmation: bad_confirmation }, headers: @headers, as: :json
+      assert_response :unprocessable_content
+      body = JSON.parse(response.body)
+      assert_equal "validation_failed", body["error_code"]
+      assert_equal({ "password_confirmation" => "password_invalid" }, body["field_errors"])
     end
     assert @user.reload.authenticate("password123")
   end

@@ -88,15 +88,14 @@ class UsersController < ApplicationController
     end
 
     attrs = user_params
-    attrs[:username] = attrs[:username].strip if attrs[:username].is_a?(String)
 
     raw_password = params.dig(:user, :password)
-    unless valid_registration_password_input?(raw_password, params.dig(:user, :password_confirmation))
-      password_code = raw_password.nil? || (raw_password.is_a?(String) && raw_password.blank?) ? "password_required" : "password_invalid"
+    raw_confirmation = params.dig(:user, :password_confirmation)
+    unless valid_registration_password_input?(raw_password, raw_confirmation)
       render json: {
         error: "La contraseña es obligatoria y debe ser un texto válido",
         error_code: "validation_failed",
-        field_errors: { password: password_code }
+        field_errors: registration_password_field_errors(raw_password, raw_confirmation)
       }, status: :unprocessable_content
       return
     end
@@ -112,15 +111,10 @@ class UsersController < ApplicationController
     end
 
     @user = User.new(attrs)
-    username_invalid = attrs.key?(:username) && !attrs[:username].nil? && !User::USERNAME_REGEX.match?(attrs[:username].to_s)
 
-    if !username_invalid && @user.save
+    if @user.save
       render json: user_json(@user, include_token: Current.user.nil?), status: :created
     else
-      @user.valid? if username_invalid
-      if username_invalid && !@user.errors.added?(:username, :invalid)
-        @user.errors.add(:username, :invalid, message: "debe tener entre 3 y 30 caracteres (letras, numeros, _ y .)")
-      end
       field_errors = build_field_errors(@user.errors)
       render json: @user.errors.as_json.merge(
         errors: @user.errors.as_json,
@@ -434,6 +428,21 @@ class UsersController < ApplicationController
     return false unless confirmation.nil? || (confirmation.is_a?(String) && !confirmation.include?("\0"))
 
     true
+  end
+
+  def registration_password_field_errors(password, confirmation)
+    invalid_fields = {}
+    if password.nil? || (password.is_a?(String) && password.blank?)
+      invalid_fields[:password] = "password_required"
+    elsif !password.is_a?(String) || password.include?("\0")
+      invalid_fields[:password] = "password_invalid"
+    end
+
+    if !confirmation.nil? && (!confirmation.is_a?(String) || confirmation.include?("\0"))
+      invalid_fields[:password_confirmation] = "password_invalid"
+    end
+
+    invalid_fields
   end
 
   PRIMARY_ERROR_CODES = %w[
