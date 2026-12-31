@@ -63,6 +63,39 @@ SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 5;
 La versión más reciente debe coincidir con `ActiveRecord::Schema.define(version:)`
 en `db/schema.rb`.
 
+### Índice compuesto de mensajes no leídos (`GET /messages/unread_summary`)
+
+Como el despliegue en Render (plan free) no ejecuta migraciones automáticamente,
+**antes** de desplegar o habilitar en `enarmweb` las consultas periódicas a
+`GET /messages/unread_summary` se debe aplicar y verificar el índice compuesto
+`index_messages_on_receiver_id_and_read_at` sobre `messages(receiver_id, read_at)`
+(migración `20261230000001_add_index_on_messages_receiver_id_and_read_at.rb`):
+
+1. **Aplicar la migración en producción** (con las variables de entorno de producción en consola, sin escribirlas en el repo ni en logs):
+   ```bash
+   RAILS_ENV=production bin/rails db:migrate
+   ```
+2. **Reiniciar el servicio** de la API en Render si la migración se aplicó manualmente fuera del deploy.
+3. **Verificar el estado de la migración**:
+   ```bash
+   RAILS_ENV=production bin/rails db:migrate:status | tail
+   ```
+   Confirmar que aparece `up` para `20261230000001`.
+4. **Verificar que el índice compuesto existe en MySQL y lo usa la consulta**:
+   ```sql
+   SHOW INDEX FROM messages WHERE Key_name = 'index_messages_on_receiver_id_and_read_at';
+   ```
+   Confirmar 2 filas: `Seq_in_index = 1` en `receiver_id` y `Seq_in_index = 2` en `read_at`.
+
+   Comprobar el plan de ejecución de `GET /messages/unread_summary`:
+   ```sql
+   EXPLAIN SELECT COUNT(*), COUNT(DISTINCT sender_id), MAX(created_at)
+   FROM messages
+   WHERE receiver_id = 1 AND read_at IS NULL;
+   ```
+   Confirmar que el plan usa `key = index_messages_on_receiver_id_and_read_at` (evitando barridos completos sobre `messages`).
+5. **Confirmar `GET /messages/unread_summary`** (con un token válido debe responder `200` con `{ total_unread, unread_conversations_count, latest_message_at }`) y **solo entonces** habilitar/desplegar las consultas periódicas desde la web (`enarmweb`).
+
 ## Pre-Deploy Command (solo planes de pago)
 
 En **planes de pago** Render ofrece *Settings → Deploy → Pre-Deploy Command*;

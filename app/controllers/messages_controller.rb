@@ -4,8 +4,16 @@ class MessagesController < ApplicationController
   before_action :authenticate_user!
 
   # Registrado DESPUES de authenticate_user!: Current.user ya esta cargado y
-  # el limite de envio se aplica por usuario autenticado.
+  # el limite se aplica por usuario autenticado.
   rate_limit to: 30, within: 1.minute, only: :create, name: "create_message",
+    store: RATE_LIMIT_STORE_PROXY, by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
+
+  # GET /messages/unread_summary es un endpoint de polling ligero (contador de no
+  # leídos). Límite por usuario autenticado sobre el store compartido para contener
+  # la carga de sondeo frecuente sin bloquear a otros usuarios.
+  UNREAD_SUMMARY_RATE_LIMIT = 60
+  UNREAD_SUMMARY_WINDOW = 1.minute
+  rate_limit to: UNREAD_SUMMARY_RATE_LIMIT, within: UNREAD_SUMMARY_WINDOW, only: :unread_summary,
     store: RATE_LIMIT_STORE_PROXY, by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
 
   # GET /messages
@@ -74,6 +82,24 @@ class MessagesController < ApplicationController
         last_message_time: last_msg&.created_at,
         unread_count: unread_counts[u.id] || 0
       }
+    }
+  end
+
+  # GET /messages/unread_summary
+  # Lightweight unread counts for navigation badge and dashboard cue
+  def unread_summary
+    total_unread, unread_conversations_count, latest_message_at =
+      Message.where(receiver_id: Current.user.id, read_at: nil)
+             .pick(
+               Arel.sql("COUNT(*)"),
+               Arel.sql("COUNT(DISTINCT sender_id)"),
+               Arel.sql("MAX(created_at)")
+             )
+
+    render json: {
+      total_unread: total_unread.to_i,
+      unread_conversations_count: unread_conversations_count.to_i,
+      latest_message_at: latest_message_at.respond_to?(:iso8601) ? latest_message_at.iso8601 : latest_message_at
     }
   end
 

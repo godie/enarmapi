@@ -321,4 +321,85 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     json = JSON.parse(response.body)
     assert_equal [ second_peer.id, first_peer.id ], json.first(2).map { |u| u["id"] }
   end
+
+  test "unread_summary requires authentication" do
+    get unread_summary_messages_url, as: :json
+    assert_response :unauthorized
+  end
+
+  test "unread_summary returns zeros and nil latest_message_at when there are no unread messages" do
+    Message.create!(sender: @user, receiver: @other_user, content: "Enviado por mi", read_at: nil)
+    Message.create!(sender: @other_user, receiver: @user, content: "Ya leido", read_at: 5.minutes.ago)
+
+    get unread_summary_messages_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal 0, json["total_unread"]
+    assert_equal 0, json["unread_conversations_count"]
+    assert_nil json["latest_message_at"]
+  end
+
+  test "unread_summary returns accurate totals across multiple peers and updates after reading" do
+    second_peer = users(:player_one)
+    earlier_time = 20.minutes.ago.change(usec: 0)
+    latest_time = 2.minutes.ago.change(usec: 0)
+
+    Message.create!(sender: @other_user, receiver: @user, content: "No leido 1", read_at: nil, created_at: earlier_time)
+    Message.create!(sender: @other_user, receiver: @user, content: "No leido 2", read_at: nil, created_at: 10.minutes.ago.change(usec: 0))
+    Message.create!(sender: second_peer, receiver: @user, content: "No leido otro", read_at: nil, created_at: latest_time)
+    Message.create!(sender: second_peer, receiver: @user, content: "Ya leido", read_at: 1.hour.ago, created_at: 1.hour.ago)
+    Message.create!(sender: @user, receiver: @other_user, content: "Propio", read_at: nil, created_at: 1.minute.ago)
+
+    get unread_summary_messages_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal 3, json["total_unread"]
+    assert_equal 2, json["unread_conversations_count"]
+    assert_equal latest_time.iso8601, Time.zone.parse(json["latest_message_at"]).iso8601
+
+    # Opening the conversation with @other_user marks those 2 messages as read
+    get message_url(@other_user), headers: @auth_headers, as: :json
+    assert_response :success
+
+    get unread_summary_messages_url, headers: @auth_headers, as: :json
+    assert_response :success
+
+    refreshed = JSON.parse(response.body)
+    assert_equal 1, refreshed["total_unread"]
+    assert_equal 1, refreshed["unread_conversations_count"]
+    assert_equal latest_time.iso8601, Time.zone.parse(refreshed["latest_message_at"]).iso8601
+  end
+
+  test "unread_summary enforces per-user rate limit and returns 429 with Retry-After" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+    limit = MessagesController::UNREAD_SUMMARY_RATE_LIMIT
+    other_headers = admin_auth_headers(@other_user)
+
+    begin
+      limit.times do |i|
+        get unread_summary_messages_url, headers: @auth_headers, as: :json
+        assert_response :success, "Request #{i} should succeed before hitting the limit"
+      end
+
+      get unread_summary_messages_url, headers: @auth_headers, as: :json
+      assert_response :too_many_requests
+      assert_equal "60", response.headers["Retry-After"]
+
+      # Otro usuario autenticado no es throttled por el límite del primero
+      get unread_summary_messages_url, headers: other_headers, as: :json
+      assert_response :success
+
+      # Límite se reajusta tras la ventana
+      travel 61.seconds do
+        get unread_summary_messages_url, headers: @auth_headers, as: :json
+        assert_response :success
+      end
+    ensure
+      store.clear
+      ApplicationController.rate_limit_store = nil
+    end
+  end
 end
