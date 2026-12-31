@@ -355,7 +355,7 @@ class V2AiControllerTest < ActionDispatch::IntegrationTest
 
   test "marks job failed without persisting when AI returns oversized flashcard text" do
     GenerativeAiService.stubs(:generate_flashcards).returns([
-      { "front" => "x" * (V2AiController::MAX_FLASHCARD_TEXT_LENGTH + 1), "back" => "Valid back" }
+      { "front" => "x" * (AiGenerateFlashcardsJob::MAX_FLASHCARD_TEXT_LENGTH + 1), "back" => "Valid back" }
     ])
 
     job = nil

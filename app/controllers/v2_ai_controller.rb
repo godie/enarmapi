@@ -3,7 +3,6 @@ class V2AiController < ApplicationController
 
   MAX_FLASHCARDS = 20
   MAX_TOPIC_LENGTH = 200
-  MAX_FLASHCARD_TEXT_LENGTH = 2000
   RATE_LIMIT_REQUESTS = 10
   RATE_LIMIT_WINDOW = 1.minute
 
@@ -14,9 +13,6 @@ class V2AiController < ApplicationController
     "dificil" => "difícil",
     "difícil" => "difícil"
   }.freeze
-
-  PendingCapExceeded = Flashcard::PendingCapExceeded
-  class InvalidGeneratedFlashcards < StandardError; end
 
   before_action :authenticate_user!
   rescue_from AiJobAcceptance::EnqueueUnavailable, with: :render_enqueue_unavailable
