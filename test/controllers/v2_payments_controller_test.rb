@@ -544,4 +544,22 @@ class V2PaymentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "No se pudo cargar el historial de facturas", json_response["error"]
     assert_not_includes response.body, "cus_inv_err"
   end
+
+  test "raw provider exception message never reaches logs or the client response" do
+    marker = "SENSITIVE-STRIPE-MARKER-7F3"
+    StripeService.stubs(:create_checkout_session).raises(Stripe::StripeError.new("provider said: #{marker}"))
+    logged = []
+    Rails.logger.stubs(:error).with { |message| logged << message.to_s; true }
+
+    post "/v2/payments/create-checkout-session",
+      params: { planId: "premium_monthly" },
+      headers: player_auth_headers(@user),
+      as: :json
+
+    assert_response :bad_gateway
+    assert_equal "No se pudo iniciar el pago", json_response["error"]
+    refute_includes @response.body, marker
+    refute_includes logged.join, marker
+    assert_includes logged.join, "create_checkout_session"
+  end
 end
