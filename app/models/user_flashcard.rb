@@ -77,11 +77,10 @@ class UserFlashcard < ApplicationRecord
 
   def next_interval_for_pass(quality, current_reps, current_interval, current_ef)
     if current_reps == 0
-      return case quality
-      when 3 then 1
-      when 4 then 3
-      else 6
-      end
+      return 1 if quality == 3
+      return 3 if quality == 4
+
+      return 6
     end
 
     base = [ current_interval, 1 ].max
