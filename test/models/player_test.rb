@@ -125,22 +125,6 @@ class PlayerTest < ActiveSupport::TestCase
     assert_nil stats[:last_activity]
   end
 
-  test "#calculate_accuracy returns correct percentage" do
-    setup_for_instance_methods
-    UserAnswer.create!(user: @player_for_methods, question: @q1_methods, answer: @ans_q1_correct) # Correct
-    UserAnswer.create!(user: @player_for_methods, question: @q2_methods, answer: @ans_q2_incorrect) # Incorrect
-    @player_for_methods.reload
-
-    assert_equal 2, @player_for_methods.user_answers.count
-    assert_equal 1, @player_for_methods.user_answers.correct.count
-    assert_equal 50.0, @player_for_methods.calculate_accuracy
-  end
-
-  test "#calculate_accuracy returns 0 if no answers" do
-    new_player_no_accuracy = User.create!(facebook_id: "fb_calc_acc_no_ans_#{SecureRandom.hex(4)}", email: "noacc@example.com", role: :player)
-    assert_equal 0, new_player_no_accuracy.calculate_accuracy
-  end
-
   test "#stats preserves Time type for last_activity, handles nullable is_correct, and supports include_progress_by_specialty: false" do
     setup_for_instance_methods
     standalone_cat = Category.create!(name: "Standalone Stats #{SecureRandom.hex(3)}")
@@ -258,26 +242,6 @@ class PlayerTest < ActiveSupport::TestCase
     assert_equal 0, entry_b[:total_questions]
     assert_equal 100.0, entry_b[:accuracy]
     assert_equal 0.0, entry_b[:progress]
-  end
-
-  test "#calculate_accuracy runs a single SQL query" do
-    setup_for_instance_methods
-    UserAnswer.create!(user: @player_for_methods, question: @q1_methods, answer: @ans_q1_correct)
-    UserAnswer.create!(user: @player_for_methods, question: @q2_methods, answer: @ans_q2_incorrect)
-
-    queries = 0
-    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
-      next if payload[:name] == "SCHEMA"
-      queries += 1
-    end
-    begin
-      accuracy = @player_for_methods.calculate_accuracy
-    ensure
-      ActiveSupport::Notifications.unsubscribe(subscriber)
-    end
-
-    assert_equal 50.0, accuracy
-    assert_equal 1, queries, "calculate_accuracy must execute a single SQL query"
   end
 
   # General validity test

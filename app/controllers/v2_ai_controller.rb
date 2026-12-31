@@ -3,8 +3,6 @@ class V2AiController < ApplicationController
 
   MAX_FLASHCARDS = 20
   MAX_TOPIC_LENGTH = 200
-  MAX_FLASHCARD_TEXT_LENGTH = 2000
-  MAX_PENDING_FLASHCARDS_PER_USER = Flashcard::MAX_PENDING_PER_USER
   RATE_LIMIT_REQUESTS = 10
   RATE_LIMIT_WINDOW = 1.minute
 
@@ -15,9 +13,6 @@ class V2AiController < ApplicationController
     "dificil" => "difícil",
     "difícil" => "difícil"
   }.freeze
-
-  PendingCapExceeded = Flashcard::PendingCapExceeded
-  class InvalidGeneratedFlashcards < StandardError; end
 
   before_action :authenticate_user!
 

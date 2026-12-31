@@ -7,6 +7,4 @@ class Subscription < ApplicationRecord
   validates :status, inclusion: { in: STATUSES }
   validates :plan, presence: true
   validates :stripe_subscription_id, uniqueness: true, allow_nil: true
-
-  scope :active, -> { where(status: "active") }
 end

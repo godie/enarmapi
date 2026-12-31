@@ -221,6 +221,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
 
     assert_response :success
+    assert_equal({ "id" => contribution.id, "status" => "published" }, JSON.parse(response.body))
     assert_equal "published", contribution.reload.status
   end
 
@@ -232,6 +233,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
          params: { rejection_reason: "Contenido duplicado" }, headers: @admin_headers, as: :json
 
     assert_response :success
+    assert_equal({ "id" => contribution.id, "status" => "rejected" }, JSON.parse(response.body))
     assert_equal "rejected", contribution.reload.status
     assert_equal "Contenido duplicado", contribution.rejection_reason
   end
@@ -243,6 +245,7 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
 
     assert_response :unprocessable_content
+    assert_equal({ "errors" => [ "No se pudo completar la moderación" ] }, JSON.parse(response.body))
     assert_equal "pending", contribution.reload.status
   end
 
@@ -252,10 +255,12 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
 
     post "/v2/admin/contributions/#{contribution.id}/approve", headers: @admin_headers, as: :json
     assert_response :not_found
+    assert_equal({ "error" => "Contribución no encontrada" }, JSON.parse(response.body))
     assert_not_includes response.body, "Contribucion"
 
     post "/v2/admin/contributions/#{contribution.id}/reject", headers: @admin_headers, as: :json
     assert_response :not_found
+    assert_equal({ "error" => "Contribución no encontrada" }, JSON.parse(response.body))
   end
 
   test "players and anonymous users cannot moderate contributions" do
@@ -278,6 +283,8 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
                                         category: categories(:one), status: :pending)
     post "/v2/admin/contributions/#{no_questions.id}/approve", headers: @admin_headers, as: :json
     assert_response :unprocessable_content
+    assert_equal({ "error" => "La contribución no tiene una clave de respuesta válida", "error_code" => "invalid_key" },
+                 JSON.parse(response.body))
     assert_equal "pending", no_questions.reload.status
 
     pending = ClinicalCase.create!(name: "Pendiente", description: "Descripcion",
@@ -286,6 +293,8 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     question.answers.create!(text: "Opcion", is_correct: true)
     post "/v2/admin/contributions/#{pending.id}/approve", headers: @admin_headers, as: :json
     assert_response :unprocessable_content
+    assert_equal({ "error" => "La contribución no tiene una clave de respuesta válida", "error_code" => "invalid_key" },
+                 JSON.parse(response.body))
     assert_equal "pending", pending.reload.status
 
     [ 0, 2 ].each do |correct_count|
@@ -295,6 +304,8 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
       4.times { |i| q.answers.create!(text: "Opcion #{i}", is_correct: i < correct_count) }
       post "/v2/admin/contributions/#{record.id}/approve", headers: @admin_headers, as: :json
       assert_response :unprocessable_content, "con #{correct_count} correctas"
+      assert_equal({ "error" => "La contribución no tiene una clave de respuesta válida", "error_code" => "invalid_key" },
+                   JSON.parse(response.body))
       assert_equal "pending", record.reload.status
     end
   end

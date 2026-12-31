@@ -66,7 +66,7 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
   # unsetenv_others: no hereda R2_*, DATABASE_URL ni perfiles AWS del padre.
   # En CI database.yml solo define "test" (no "production"): el hijo necesita
   # un DATABASE_URL explicito, construido desde la conexion de test actual.
-  def test_database_url
+  def database_url
     c = ActiveRecord::Base.connection_db_config.configuration_hash
     credentials = [ c[:username], c[:password] ].map { |v| URI.encode_www_form_component(v.to_s) }.join(":")
     "mysql2://#{credentials}@#{c[:host]}:#{c[:port]}/#{c[:database]}"
@@ -78,7 +78,7 @@ class StorageServiceSelectionTest < ActiveSupport::TestCase
       "RBENV_VERSION" => ENV["RBENV_VERSION"], "HOME" => ENV["HOME"],
       "RAILS_ENV" => "production",
       "SECRET_KEY_BASE" => "a" * 64,
-      "DATABASE_URL" => test_database_url,
+      "DATABASE_URL" => database_url,
       "AWS_CONFIG_FILE" => "/dev/null", "AWS_SHARED_CREDENTIALS_FILE" => "/dev/null"
     }
     # Con parent_r2 se simula que el padre tiene R2 reales: no deben filtrarse.
