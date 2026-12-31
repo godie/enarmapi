@@ -12,6 +12,9 @@ class V2PaymentsController < ApplicationController
   before_action :require_stripe_enabled!, only: [ :create_checkout_session, :create_billing_portal_session, :invoices ]
   before_action :reject_coupons_when_disabled!, only: [ :create_checkout_session ]
 
+  rescue_from StripeService::NotConfigured, with: :render_payments_unavailable
+  rescue_from StripeService::InvalidRedirectUrl, with: :render_invalid_redirect_url
+
   # GET /v2/payments/subscription
   # Suscripcion priorizada del usuario (active/trialing primero, luego mora/pausa,
   # y por ultimo el registro mas reciente finalizado o incompleto).
@@ -60,10 +63,8 @@ class V2PaymentsController < ApplicationController
       has_subscription: true,
       subscription: serialize_subscription(subscription)
     }, status: :ok
-  rescue StripeService::NotConfigured
-    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
-    Rails.logger.error("Stripe cancel error: #{e.message}")
+    log_provider_error("cancel_subscription", e)
     render json: { error: "No se pudo cancelar la suscripción" }, status: :bad_gateway
   end
 
@@ -101,14 +102,10 @@ class V2PaymentsController < ApplicationController
     render json: { url: session.url, session_id: session.id }
   rescue StripeService::UnknownPlan
     render json: { error: "Plan desconocido" }, status: :bad_request
-  rescue StripeService::InvalidRedirectUrl
-    render json: { error: "URL de redirección inválida" }, status: :bad_request
   rescue StripeService::InvalidCoupon => e
     render json: { error: e.message }, status: :unprocessable_content
-  rescue StripeService::NotConfigured
-    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
-    Rails.logger.error("Stripe checkout error: #{e.message}")
+    log_provider_error("create_checkout_session", e)
     render json: { error: "No se pudo iniciar el pago" }, status: :bad_gateway
   end
 
@@ -126,12 +123,8 @@ class V2PaymentsController < ApplicationController
     )
 
     render json: { url: session.url }
-  rescue StripeService::InvalidRedirectUrl
-    render json: { error: "URL de redirección inválida" }, status: :bad_request
-  rescue StripeService::NotConfigured
-    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
-    Rails.logger.error("Stripe billing portal error: #{e.message}")
+    log_provider_error("create_billing_portal_session", e)
     render json: { error: "No se pudo abrir el portal de facturación" }, status: :bad_gateway
   end
 
@@ -159,10 +152,8 @@ class V2PaymentsController < ApplicationController
     render json: {
       invoices: raw_invoices.map { |invoice| serialize_invoice(invoice) }
     }, status: :ok
-  rescue StripeService::NotConfigured
-    render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
   rescue Stripe::StripeError => e
-    Rails.logger.error("Stripe invoices error: #{e.message}")
+    log_provider_error("invoices", e)
     render json: { error: "No se pudo cargar el historial de facturas" }, status: :bad_gateway
   end
 
@@ -188,10 +179,10 @@ class V2PaymentsController < ApplicationController
 
     render json: { received: true }, status: :ok
   rescue JSON::ParserError, Stripe::SignatureVerificationError => e
-    Rails.logger.warn("Webhook invalido: #{e.message}")
+    log_provider_error("webhook", e)
     render json: { error: "Payload invalido" }, status: :bad_request
   rescue Stripe::StripeError => e
-    Rails.logger.error("Webhook error: #{e.message}")
+    log_provider_error("webhook", e)
     render json: { error: "Error del proveedor" }, status: :bad_gateway
   end
 
@@ -200,7 +191,23 @@ class V2PaymentsController < ApplicationController
   def require_stripe_enabled!
     return if FeatureFlags.enabled?(FeatureFlags::STRIPE, user: Current.user)
 
+    render_payments_unavailable
+  end
+
+  def render_payments_unavailable
     render json: { error: "Los pagos todavía no están disponibles", available: false }, status: :service_unavailable
+  end
+
+  def render_invalid_redirect_url
+    render json: { error: "URL de redirección inválida" }, status: :bad_request
+  end
+
+  # Nunca registrar el mensaje bruto del proveedor: puede contener datos del
+  # cliente o detalles internos de Stripe. Solo se anota la operación, la clase
+  # del error y el usuario autenticado (metadatos aprobados). La respuesta al
+  # cliente se deja intacta.
+  def log_provider_error(operation, error)
+    Rails.logger.error("[Stripe] #{operation} failed for user #{Current.user&.id}: #{error.class}")
   end
 
   # Con la bandera 'coupons' OFF no se crea descuento ni reserva: se rechaza

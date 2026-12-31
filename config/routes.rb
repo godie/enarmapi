@@ -95,11 +95,17 @@ Rails.application.routes.draw do
 
   get "flashcards/due", to: "flashcards#due"
   get "flashcards/due_summary", to: "flashcards#due_summary"
+  post "flashcards/enroll_deck", to: "flashcards#enroll_deck"
+  post "flashcards/:id/enroll", to: "flashcards#enroll"
   post "flashcards/:id/review", to: "flashcards#review"
   resources :flashcards, only: [ :index, :show ]
 
   resources :specialists, only: [ :index, :show ]
-  resources :messages, only: [ :index, :show, :create ]
+  resources :messages, only: [ :index, :show, :create ] do
+    collection do
+      get :unread_summary
+    end
+  end
 
   # Respuestas (unificadas)
   post "player_answers", to: "user_answers#create" # Mantenemos el nombre de la ruta para el frontend
