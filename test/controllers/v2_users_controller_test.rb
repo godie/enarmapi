@@ -40,9 +40,19 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     achievement = Achievement.create!(name: "Logro", description: "d", criteria: { "any" => true }, points: 10)
     UserAchievement.create!(user: @user, achievement: achievement, progress: { "p" => 1 })
 
-    specialist = User.create!(email: "spec-verified@example.com", password: "password123", username: "spec_verified")
+    specialist = User.create!(
+      email: "spec-verified@example.com",
+      password: "password123",
+      username: "spec_verified",
+      role: :specialist
+    )
     specialist.create_specialist_profile!(specialty: "Cardiología", bio: "Bio", is_verified: true)
-    unverified_specialist = User.create!(email: "spec-unverified@example.com", password: "password123", username: "spec_unverified")
+    unverified_specialist = User.create!(
+      email: "spec-unverified@example.com",
+      password: "password123",
+      username: "spec_unverified",
+      role: :specialist
+    )
     unverified_specialist.create_specialist_profile!(specialty: "Cardiología", bio: "Bio", is_verified: false)
 
     ENV["FEATURE_SPECIALISTS"] = "false"
