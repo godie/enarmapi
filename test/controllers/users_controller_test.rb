@@ -991,6 +991,151 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Falta caso clinico", row["rejection_reason"]
   end
 
+  test "GET me/contributions returns full draft payload for author clinical cases and question contributions" do
+    author = users(:user_one)
+    other_user = users(:user_two)
+    category = Category.create!(name: "Draft Cat #{SecureRandom.hex(3)}")
+
+    authored_case = ClinicalCase.create!(
+      name: "Cetoacidosis en adolescente",
+      description: "Paciente de 16 anos con poliuria y polidipsia.",
+      category: category,
+      status: :rejected,
+      user: author,
+      rejection_reason: "Falta especificar dosis de insulina.",
+      questions_attributes: [
+        {
+          text: "¿Cual es el manejo inicial prioritario?",
+          answers_attributes: [
+            { text: "Bicarbonato IV", is_correct: false, description: "" },
+            { text: "Solucion salina e insulina IV", is_correct: true, description: "Expandir volumen primero." }
+          ]
+        }
+      ]
+    )
+    png_bytes = Base64.decode64(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    authored_case.image.attach(
+      io: StringIO.new(png_bytes),
+      filename: "ecg.png",
+      content_type: "image/png"
+    )
+
+    other_case = ClinicalCase.create!(
+      name: "Caso de otro autor",
+      description: "Caso ajeno.",
+      category: category,
+      status: :published,
+      user: other_user,
+      questions_attributes: [
+        {
+          text: "Pregunta ajena",
+          answers_attributes: [
+            { text: "Clave secreta", is_correct: true, description: "Perla privada" }
+          ]
+        }
+      ]
+    )
+
+    contributed_question = other_case.questions.create!(
+      text: "¿Que estudio de imagen solicitar?",
+      user: author,
+      status: :rejected,
+      needs_review: true,
+      key_confirmation_required: true,
+      rejection_reason: "Agregar mas contexto clinico.",
+      answers_attributes: [
+        { text: "Radiografia", is_correct: false },
+        { text: "Tomografia", is_correct: false }
+      ]
+    )
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    case_row = body["contributions"].find { |c| c["id"] == authored_case.id }
+    assert_not_nil case_row
+    assert_equal category.id, case_row["category_id"]
+    assert_equal category.name, case_row["category_name"]
+    assert_not_nil case_row["image_url"]
+    assert_equal 1, case_row["questions"].size
+    assert_equal "¿Cual es el manejo inicial prioritario?", case_row["questions"][0]["text"]
+    assert_equal 2, case_row["questions"][0]["answers"].size
+    assert_equal false, case_row["questions"][0]["answers"][0]["is_correct"]
+    assert_equal true, case_row["questions"][0]["answers"][1]["is_correct"]
+    assert_equal "Expandir volumen primero.", case_row["questions"][0]["answers"][1]["description"]
+
+    # No se exponen casos ni claves de otros autores.
+    assert_nil body["contributions"].find { |c| c["id"] == other_case.id }
+
+    question_row = body["question_contributions"].find { |q| q["id"] == contributed_question.id }
+    assert_not_nil question_row
+    assert_equal other_case.id, question_row["clinical_case_id"]
+    assert_equal "Caso de otro autor", question_row["clinical_case_name"]
+    assert_equal [ "Radiografia", "Tomografia" ], question_row["answers"]
+    assert_equal "Agregar mas contexto clinico.", question_row["rejection_reason"]
+  end
+
+  test "GET me/contributions excludes foreign-authored questions nested under the author's case" do
+    author = users(:user_one)
+    foreign = users(:user_two)
+    category = Category.create!(name: "Nested #{SecureRandom.hex(3)}")
+
+    owned_case = ClinicalCase.create!(
+      name: "Caso del autor",
+      description: "Viñeta propia",
+      category: category,
+      status: :published,
+      user: author
+    )
+    own_question = owned_case.questions.create!(text: "Pregunta propia", status: :published)
+    legacy_question = owned_case.questions.create!(text: "Pregunta sin autor", status: :published)
+    legacy_question.update_column(:user_id, nil)
+    foreign_question = owned_case.questions.create!(
+      text: "Pregunta ajena",
+      user: foreign,
+      status: :published
+    )
+    foreign_question.answers.create!(text: "Respuesta ajena", is_correct: true, description: "Perla ajena")
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    row = body["contributions"].find { |c| c["id"] == owned_case.id }
+    assert_not_nil row
+
+    texts = row["questions"].map { |q| q["text"] }
+    assert_includes texts, "Pregunta propia"
+    assert_includes texts, "Pregunta sin autor"
+    assert_not_includes texts, "Pregunta ajena"
+  end
+
+  test "GET me/contributions hides the parent case title when the case is no longer visible" do
+    author = users(:user_one)
+    owner = users(:user_two)
+    category = Category.create!(name: "Padre #{SecureRandom.hex(3)}")
+
+    parent = ClinicalCase.create!(name: "Caso padre", description: "d", category: category, status: :published, user: owner)
+    contribution = parent.questions.create!(text: "Pregunta aportada", user: author, status: :published)
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+    assert_equal "Caso padre", JSON.parse(response.body)["question_contributions"].find { |q| q["id"] == contribution.id }["clinical_case_name"]
+
+    # El dueño rechaza el caso: quien aportó la pregunta deja de ver el titulo.
+    parent.update!(status: :rejected, rejection_reason: "Ya no corresponde")
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+    row = JSON.parse(response.body)["question_contributions"].find { |q| q["id"] == contribution.id }
+    assert_not_nil row
+    assert_equal parent.id, row["clinical_case_id"]
+    assert_nil row["clinical_case_name"]
+  end
+
   test "a password user with unverified email recovers via password reset and then links OAuth" do
     user = User.create!(username: "recover217", email: "recover217@example.com",
                         password: "password123", password_confirmation: "password123")

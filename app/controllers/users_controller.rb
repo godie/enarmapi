@@ -156,10 +156,14 @@ class UsersController < ApplicationController
     render json: Current.user.stats.merge(total_points: Current.user.total_points)
   end
 
-  # GET /users/me/contributions - clinical cases contributed by the current user
+  # GET /users/me/contributions - clinical cases and questions contributed by the current user
   def contributions
-    cases = Current.user.clinical_cases.includes(:category).order(created_at: :desc)
-    questions = Question.where(user_id: Current.user.id).order(created_at: :desc)
+    cases = Current.user.clinical_cases
+      .includes(:category, { image_attachment: :blob }, { questions: :answers })
+      .order(created_at: :desc)
+    questions = Question.where(user_id: Current.user.id)
+      .includes(:clinical_case, :answers)
+      .order(created_at: :desc)
     render json: {
       contributions: cases.map { |c|
         {
@@ -167,7 +171,27 @@ class UsersController < ApplicationController
           name: c.name,
           description: c.description,
           status: c.status,
+          category_id: c.category_id,
           category_name: c.category&.name,
+          image_url: c.image.attached? ? api_blob_url(c.image) : nil,
+          # El autor ve sus preguntas, respuestas y perlas para poder corregir
+          # y reenviar casos rechazados sin perder su trabajo. Las preguntas
+          # aportadas por otros usuarios al caso no se exponen aqui; las
+          # preguntas originales sin autor registrado (casos antiguos) sí.
+          questions: c.questions.sort_by(&:id).select { |q| q.user_id == Current.user.id || q.user_id.nil? }.map { |q|
+            {
+              id: q.id,
+              text: q.text,
+              answers: q.answers.sort_by(&:id).map { |a|
+                {
+                  id: a.id,
+                  text: a.text,
+                  is_correct: a.is_correct,
+                  description: a.description
+                }
+              }
+            }
+          },
           # El autor ve por que se rechazo su contribucion (ver enarmapi#190).
           rejection_reason: c.rejection_reason,
           created_at: c.created_at
@@ -178,6 +202,10 @@ class UsersController < ApplicationController
           id: q.id,
           question_text: q.text,
           clinical_case_id: q.clinical_case_id,
+          # La propiedad de una pregunta no autoriza leer el titulo del caso
+          # padre: solo cuando el caso es visible (publicado o propio).
+          clinical_case_name: q.clinical_case && visible_to_current_user?(q.clinical_case) ? q.clinical_case.name : nil,
+          answers: q.answers.sort_by(&:id).map(&:text),
           status: q.status,
           rejection_reason: q.rejection_reason,
           created_at: q.created_at
@@ -351,6 +379,13 @@ class UsersController < ApplicationController
       username_changed_at: Current.user.username_changed_at&.iso8601,
       username_changeable_at: Current.user.username_changeable_at&.iso8601
     }
+  end
+
+  # El jugador solo ve un caso si esta publicado o es el autor; el admin ve todos.
+  def visible_to_current_user?(clinical_case)
+    return true if Current.user.admin?
+
+    clinical_case.published? || clinical_case.user_id == Current.user.id
   end
 
   # Carga Current.user solo si el token es valido; nunca corta la peticion
