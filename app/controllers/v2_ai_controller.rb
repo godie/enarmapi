@@ -1,8 +1,8 @@
 class V2AiController < ApplicationController
+  include AiJobAcceptance
+
   MAX_FLASHCARDS = 20
   MAX_TOPIC_LENGTH = 200
-  MAX_FLASHCARD_TEXT_LENGTH = 2000
-  MAX_PENDING_FLASHCARDS_PER_USER = Flashcard::MAX_PENDING_PER_USER
   RATE_LIMIT_REQUESTS = 10
   RATE_LIMIT_WINDOW = 1.minute
 
@@ -14,9 +14,6 @@ class V2AiController < ApplicationController
     "difícil" => "difícil"
   }.freeze
 
-  PendingCapExceeded = Flashcard::PendingCapExceeded
-  class InvalidGeneratedFlashcards < StandardError; end
-
   before_action :authenticate_user!
 
   rate_limit to: RATE_LIMIT_REQUESTS,
@@ -27,17 +24,15 @@ class V2AiController < ApplicationController
     with: -> { render json: { error: "Demasiadas solicitudes de generación. Intenta de nuevo más tarde." }, status: :too_many_requests }
 
   # POST /v2/ai/generate-flashcards
-  # Genera flashcards con IA a partir de { topic, count, difficulty, save, specialty_id / specialtyId }.
+  # Valida entradas sincronamente, encola AiGenerateFlashcardsJob y responde 202
+  # con { job_id, status }. El resultado se consulta en GET /v2/ai/jobs/:id.
   #
   # Contrato (b) de enarmapi#128: el frontend ya NO vuelve a guardar con
   # POST /v2/flashcards lo que este endpoint devuelve.
-  #   save=true  (default) -> el backend guarda con status "waiting_approval"
-  #                          y devuelve las flashcards ya guardadas.
-  #   save=false -> devuelve sugerencias sin persistir, para que el usuario
+  #   save=true  (default) -> el worker guarda con status "waiting_approval"
+  #                          y entrega las flashcards ya guardadas.
+  #   save=false -> entrega sugerencias sin persistir, para que el usuario
   #                 las edite antes de guardarlas desde el formulario.
-  #
-  # Rol: cualquier usuario autenticado. Las tarjetas generadas quedan en
-  # "waiting_approval" para revision por un admin.
   def generate_flashcards
     topic = params[:topic].to_s.strip
     return render json: { error: "El tema es obligatorio" }, status: :bad_request if topic.blank?
@@ -63,22 +58,20 @@ class V2AiController < ApplicationController
       return render json: { error: pending_cap_error_message }, status: :unprocessable_content
     end
 
-    raw_suggestions = GenerativeAiService.generate_flashcards(topic, count, difficulty)
-    suggestions = validate_and_bound_suggestions(raw_suggestions, count)
+    unless GenerativeAiService.configured?
+      Rails.logger.info("generate_flashcards: servicio de IA no configurado")
+      return render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
+    end
 
-    render json: (persist? ? save_flashcards(suggestions, category_id: category&.id) : suggestions)
-  rescue PendingCapExceeded
-    render json: { error: pending_cap_error_message }, status: :unprocessable_content
-  rescue InvalidGeneratedFlashcards => e
-    Rails.logger.warn("generate_flashcards: invalid AI output - #{e.message}")
-    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
-  rescue GenerativeAiService::NotConfigured => e
-    Rails.logger.info("generate_flashcards: servicio de IA no configurado")
-    render json: { error: e.message, available: false }, status: :service_unavailable
-  rescue StandardError => e
-    # No filtrar e.message al cliente: puede incluir rutas o URLs del proveedor.
-    Rails.logger.error("generate_flashcards: #{e.class} - #{e.message}")
-    render json: { error: "No se pudieron generar las flashcards" }, status: :unprocessable_content
+    ai_job = accept_ai_job(
+      kind: "generate_flashcards",
+      input_payload: {
+        "topic" => topic, "count" => count, "difficulty" => difficulty,
+        "save" => persist?, "category_id" => category&.id
+      },
+      job_class: AiGenerateFlashcardsJob
+    )
+    render_ai_acceptance(ai_job)
   end
 
   private
@@ -98,32 +91,6 @@ class V2AiController < ApplicationController
     Flashcard.pending_cap_error_message
   end
 
-  def validate_and_bound_suggestions(raw_suggestions, max_count)
-    raise InvalidGeneratedFlashcards, "expected non-empty array" unless raw_suggestions.is_a?(Array) && raw_suggestions.any?
-
-    raw_suggestions.first(max_count).map do |item|
-      raise InvalidGeneratedFlashcards, "expected hash item" unless item.is_a?(Hash)
-
-      front = item["front"]
-      back = item["back"]
-      unless front.is_a?(String) && back.is_a?(String)
-        raise InvalidGeneratedFlashcards, "expected string front and back"
-      end
-
-      front = front.strip
-      back = back.strip
-      if front.blank? || back.blank?
-        raise InvalidGeneratedFlashcards, "blank front or back"
-      end
-
-      if front.length > MAX_FLASHCARD_TEXT_LENGTH || back.length > MAX_FLASHCARD_TEXT_LENGTH
-        raise InvalidGeneratedFlashcards, "flashcard text exceeds #{MAX_FLASHCARD_TEXT_LENGTH} characters"
-      end
-
-      { "front" => front, "back" => back }
-    end
-  end
-
   def resolve_category(raw_specialty_id)
     return nil if raw_specialty_id.blank?
 
@@ -137,22 +104,5 @@ class V2AiController < ApplicationController
 
   def persist?
     params[:save].to_s != "false"
-  end
-
-  def save_flashcards(suggestions, category_id: nil)
-    attributes_list = suggestions.map do |s|
-      {
-        front: s["front"],
-        back: s["back"],
-        category_id: category_id,
-        status: "waiting_approval"
-      }
-    end
-
-    Flashcard.create_for_user!(
-      user: Current.user,
-      attributes_list: attributes_list,
-      enforce_pending_cap: true
-    )
   end
 end

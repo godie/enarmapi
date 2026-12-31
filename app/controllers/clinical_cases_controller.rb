@@ -46,7 +46,7 @@ class ClinicalCasesController < ApplicationController
        .merge(admin_only_fields(c))
     end
 
-    render json: { current_page: @cases.current_page, per_page: @cases.per_page, total_entries: @cases.total_entries, clinical_cases: cases_json }
+    render json: paginated_json(@cases, :clinical_cases, cases_json)
   end
 
   def show
@@ -195,10 +195,11 @@ class ClinicalCasesController < ApplicationController
     reopen_invalid = false
     publish_invalid = false
     updated = @clinical_case.with_lock do
-      # Reabrir solo desde rejected: una vista desactualizada no puede devolver
-      # a pending un caso ya republicado. El enum admite nombre o valor entero.
+      # Reabrir solo desde rejected (o guardar cambios en un caso ya pending):
+      # una vista desactualizada no puede devolver a pending un caso ya publicado.
+      # El enum admite nombre o valor entero.
       requested_status = ClinicalCase.statuses.key(attrs[:status]) || attrs[:status].to_s
-      if requested_status == "pending" && !@clinical_case.rejected?
+      if requested_status == "pending" && !@clinical_case.rejected? && !@clinical_case.pending?
         reopen_invalid = true
         raise ActiveRecord::Rollback
       end

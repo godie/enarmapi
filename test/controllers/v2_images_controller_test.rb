@@ -149,4 +149,100 @@ class V2ImagesControllerTest < ActionDispatch::IntegrationTest
     get "/v2/images/bank"
     assert_response :unauthorized
   end
+
+  test "bank executes a constant number of SQL queries regardless of page size" do
+    suffix = SecureRandom.hex(3)
+    categories = 4.times.map { |i| Category.create!(name: "Preload Cat #{i} #{suffix}") }
+
+    20.times do |i|
+      clinical_case = ClinicalCase.create!(
+        name: "Caso Imagen #{i} #{suffix}",
+        category: categories[i % categories.length],
+        status: :published
+      )
+      attach_png(clinical_case)
+    end
+
+    queries_for_1 = count_sql_queries do
+      get "/v2/images/bank", params: { per_page: 1 }, headers: @headers
+    end
+    assert_response :success
+    body_1 = JSON.parse(response.body)
+    assert_equal 1, body_1["images"].length
+
+    queries_for_20 = count_sql_queries do
+      get "/v2/images/bank", params: { per_page: 20 }, headers: @headers
+    end
+    assert_response :success
+    body_20 = JSON.parse(response.body)
+    assert_equal 20, body_20["images"].length
+    assert body_20["images"].all? { |img| img["url"].present? && img["category"].present? }
+
+    assert_equal queries_for_1, queries_for_20,
+      "SQL query count should stay constant as per_page grows (per_page=1: #{queries_for_1}, per_page=20: #{queries_for_20})"
+    assert_operator queries_for_20, :<=, 7,
+      "Expected at most 7 SQL queries for per_page=20, got #{queries_for_20}"
+  end
+
+  test "bank with category filter keeps pagination total_count accurate and avoids per-row queries" do
+    suffix = SecureRandom.hex(3)
+    target_category = Category.create!(name: "Filtro Cardio #{suffix}")
+    other_category = Category.create!(name: "Filtro Neumo #{suffix}")
+
+    10.times do |i|
+      clinical_case = ClinicalCase.create!(
+        name: "Cardio Caso #{i} #{suffix}",
+        category: target_category,
+        status: :published
+      )
+      attach_png(clinical_case)
+    end
+
+    3.times do |i|
+      clinical_case = ClinicalCase.create!(
+        name: "Neumo Caso #{i} #{suffix}",
+        category: other_category,
+        status: :published
+      )
+      attach_png(clinical_case)
+    end
+
+    queries_for_1 = count_sql_queries do
+      get "/v2/images/bank", params: { category: target_category.name, per_page: 1 }, headers: @headers
+    end
+    assert_response :success
+    body_1 = JSON.parse(response.body)
+    assert_equal 1, body_1["images"].length
+    assert_equal 10, body_1.dig("pagination", "total_count")
+
+    queries_for_10 = count_sql_queries do
+      get "/v2/images/bank", params: { category: target_category.name, per_page: 10 }, headers: @headers
+    end
+    assert_response :success
+    body_10 = JSON.parse(response.body)
+    assert_equal 10, body_10["images"].length
+    assert_equal 10, body_10.dig("pagination", "total_count")
+    assert body_10["images"].all? { |img| img["category"] == target_category.name && img["url"].present? }
+
+    assert_equal queries_for_1, queries_for_10,
+      "SQL query count with category filter should stay constant (per_page=1: #{queries_for_1}, per_page=10: #{queries_for_10})"
+    assert_operator queries_for_10, :<=, 7,
+      "Expected at most 7 SQL queries with category filter, got #{queries_for_10}"
+  end
+
+  private
+
+  def count_sql_queries(&block)
+    queries = 0
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+      next if payload[:name] == "SCHEMA"
+      next if payload[:sql].to_s.match?(/\A\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i)
+
+      queries += 1
+    end
+    block.call
+    queries
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+  end
 end

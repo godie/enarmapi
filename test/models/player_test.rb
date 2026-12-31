@@ -125,20 +125,123 @@ class PlayerTest < ActiveSupport::TestCase
     assert_nil stats[:last_activity]
   end
 
-  test "#calculate_accuracy returns correct percentage" do
+  test "#stats preserves Time type for last_activity, handles nullable is_correct, and supports include_progress_by_specialty: false" do
     setup_for_instance_methods
-    UserAnswer.create!(user: @player_for_methods, question: @q1_methods, answer: @ans_q1_correct) # Correct
-    UserAnswer.create!(user: @player_for_methods, question: @q2_methods, answer: @ans_q2_incorrect) # Incorrect
-    @player_for_methods.reload
+    standalone_cat = Category.create!(name: "Standalone Stats #{SecureRandom.hex(3)}")
+    standalone_q = Question.create!(text: "Standalone Q", category: standalone_cat)
+    standalone_right = standalone_q.answers.create!(text: "Right", is_correct: true)
 
-    assert_equal 2, @player_for_methods.user_answers.count
-    assert_equal 1, @player_for_methods.user_answers.correct.count
-    assert_equal 50.0, @player_for_methods.calculate_accuracy
+    ua1 = UserAnswer.create!(user: @player_for_methods, question: @q1_methods, answer: @ans_q1_correct)
+    ua2 = UserAnswer.create!(user: @player_for_methods, question: @q2_methods, answer: @ans_q2_incorrect)
+    ua3 = UserAnswer.create!(user: @player_for_methods, question: standalone_q, answer: standalone_right)
+    # Simula una fila historica con is_correct = NULL: no debe contarse en correct ni en incorrect.
+    ua_null = UserAnswer.create!(user: @player_for_methods, question: @q3_methods, answer: @ans_q3_correct)
+    ua_null.update_column(:is_correct, nil)
+
+    full_stats = @player_for_methods.stats
+    assert_equal 4, full_stats[:total_answers]
+    assert_equal 2, full_stats[:correct_answers]
+    assert_equal 1, full_stats[:incorrect_answers]
+    assert_equal 50.0, full_stats[:accuracy_percentage]
+    assert_equal 4, full_stats[:questions_answered]
+    assert_equal 1, full_stats[:cases_solved]
+    assert_kind_of Time, full_stats[:last_activity]
+    assert_in_delta [ ua1, ua2, ua3, ua_null ].map(&:created_at).max.to_f, full_stats[:last_activity].to_f, 0.01
+    assert_equal 2, full_stats[:progress_by_specialty].size
+
+    queries = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+      next if payload[:name] == "SCHEMA"
+      queries << payload[:sql]
+    end
+    begin
+      compact_stats = @player_for_methods.stats(include_progress_by_specialty: false)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_not compact_stats.key?(:progress_by_specialty)
+    assert_equal full_stats.except(:progress_by_specialty), compact_stats
+    assert_equal 1, queries.size, "stats(include_progress_by_specialty: false) must execute a single SQL query"
   end
 
-  test "#calculate_accuracy returns 0 if no answers" do
-    new_player_no_accuracy = User.create!(facebook_id: "fb_calc_acc_no_ans_#{SecureRandom.hex(4)}", email: "noacc@example.com", role: :player)
-    assert_equal 0, new_player_no_accuracy.calculate_accuracy
+  test "#stats and #progress_by_specialty with zero answers skip Question count query" do
+    empty_player = User.create!(facebook_id: "fb_empty_#{SecureRandom.hex(4)}", email: "empty_stats@example.com", role: :player)
+
+    queries = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+      next if payload[:name] == "SCHEMA"
+      queries << payload[:sql]
+    end
+    begin
+      stats = empty_player.stats
+      direct_progress = empty_player.progress_by_specialty
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_equal [], stats[:progress_by_specialty]
+    assert_equal [], direct_progress
+    assert_nil stats[:last_activity]
+    assert_equal 0, stats[:accuracy_percentage]
+    assert_not queries.any? { |sql| sql.include?("`questions`.`status`") },
+               "Zero-answer user must not run the grouped Question visible_counts_by_category query"
+  end
+
+  test "#progress_by_specialty breaks equal created_at ties by id DESC, excludes nil effective category, and clamps progress" do
+    player = User.create!(facebook_id: "fb_tie_#{SecureRandom.hex(4)}", email: "tie_stats@example.com", role: :player)
+    cat_a = Category.create!(name: "Cat Tie A #{SecureRandom.hex(3)}")
+    cat_b = Category.create!(name: "Cat Tie B #{SecureRandom.hex(3)}")
+
+    cc_a = ClinicalCase.create!(name: "CC Tie A", description: "desc", category: cat_a)
+    q_case = Question.create!(text: "Case Q", clinical_case: cc_a)
+    q_case_right = q_case.answers.create!(text: "Right", is_correct: true)
+    q_case_wrong = q_case.answers.create!(text: "Wrong", is_correct: false)
+
+    q_standalone = Question.create!(text: "Standalone Q", category: cat_a)
+    q_standalone_right = q_standalone.answers.create!(text: "Right", is_correct: true)
+
+    # Mismo created_at: el ultimo intento por id DESC es el correcto.
+    same_time = Time.current.change(usec: 0)
+    ua_first = UserAnswer.create!(user: player, question: q_case, answer: q_case_wrong)
+    ua_second = UserAnswer.create!(user: player, question: q_case, answer: q_case_right)
+    UserAnswer.where(id: [ ua_first.id, ua_second.id ]).update_all(created_at: same_time)
+
+    UserAnswer.create!(user: player, question: q_standalone, answer: q_standalone_right)
+
+    # Pregunta en cat_b cuya unica pregunta pasa a status :rejected (total_questions = 0 => progress = 0.0)
+    q_unpublished = Question.create!(text: "Unpublished Q", category: cat_b)
+    q_unpub_right = q_unpublished.answers.create!(text: "Right", is_correct: true)
+    UserAnswer.create!(user: player, question: q_unpublished, answer: q_unpub_right)
+    q_unpublished.update_column(:status, Question.statuses[:rejected])
+
+    # Pregunta sin categoria efectiva (huerfana en BD): debe excluirse de progress_by_specialty.
+    q_no_cat = Question.create!(text: "Orphan Q", category: cat_a)
+    q_no_cat_right = q_no_cat.answers.create!(text: "Right", is_correct: true)
+    UserAnswer.create!(user: player, question: q_no_cat, answer: q_no_cat_right)
+    q_no_cat.update_column(:category_id, nil)
+
+    # Ocultar q_standalone tras responder para probar clamp en 100.0 (answered=2 > total_questions=1).
+    q_standalone.update_column(:status, Question.statuses[:pending])
+
+    progress = player.progress_by_specialty
+    assert_equal [ cat_a.id, cat_b.id ], progress.map { |entry| entry[:category_id] }
+
+    entry_a = progress.first
+    assert_equal cat_a.name, entry_a[:name]
+    assert_equal 2, entry_a[:answered]
+    assert_equal 2, entry_a[:correct]
+    assert_equal 1, entry_a[:total_questions]
+    assert_equal 100.0, entry_a[:accuracy]
+    assert_equal 100.0, entry_a[:progress]
+
+    entry_b = progress.second
+    assert_equal cat_b.name, entry_b[:name]
+    assert_equal 1, entry_b[:answered]
+    assert_equal 1, entry_b[:correct]
+    assert_equal 0, entry_b[:total_questions]
+    assert_equal 100.0, entry_b[:accuracy]
+    assert_equal 0.0, entry_b[:progress]
   end
 
   # General validity test

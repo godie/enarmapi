@@ -220,4 +220,197 @@ class V2ErrorsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 50, json["recentFailedQuestions"].length
     assert_equal true, json["hasMoreQuestions"]
   end
+
+  test "breaks ties on equal created_at using highest id" do
+    same_time = Time.current.change(usec: 0)
+
+    # First question: wrong then right at identical timestamp => latest by id is right (excluded)
+    ua_wrong = UserAnswer.create!(user: @user, question: @question, answer: @wrong, created_at: same_time)
+    ua_right = UserAnswer.create!(user: @user, question: @question, answer: @right, created_at: same_time)
+    assert_operator ua_right.id, :>, ua_wrong.id
+
+    # Second question: two wrong answers at identical timestamp => latest by id wins
+    q2 = Question.create!(text: "q empate", category: @category)
+    w1 = q2.answers.create!(text: "mal primero", is_correct: false)
+    w2 = q2.answers.create!(text: "mal segundo", is_correct: false)
+    q2.answers.create!(text: "bien", is_correct: true)
+    ua1 = UserAnswer.create!(user: @user, question: q2, answer: w1, created_at: same_time)
+    ua2 = UserAnswer.create!(user: @user, question: q2, answer: w2, created_at: same_time)
+    assert_operator ua2.id, :>, ua1.id
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal 1, json["totalFailedCount"]
+    assert_equal 1, json["recentFailedQuestions"].length
+    entry = json["recentFailedQuestions"].first
+    assert_equal "q#{q2.id}", entry["id"]
+    assert_equal "mal segundo", entry["userAnswer"]
+  end
+
+  test "excludes attempts where latest is_correct is nil" do
+    # Attempt with is_correct: nil only
+    ua_nil = UserAnswer.create!(user: @user, question: @question, answer: @wrong)
+    ua_nil.update_column(:is_correct, nil)
+
+    # Earlier wrong attempt superseded by a newer is_correct: nil attempt
+    q2 = Question.create!(text: "q nil despues de fallo", category: @category)
+    w2 = q2.answers.create!(text: "mal", is_correct: false)
+    q2.answers.create!(text: "bien", is_correct: true)
+    UserAnswer.create!(user: @user, question: q2, answer: w2, created_at: 2.minutes.ago)
+    ua_latest_nil = UserAnswer.create!(user: @user, question: q2, answer: w2, created_at: 1.minute.ago)
+    ua_latest_nil.update_column(:is_correct, nil)
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal 0, json["totalFailedCount"]
+    assert_equal 0, json["totalSpecialtiesCount"]
+    assert_empty json["mostFailedSpecialties"]
+    assert_empty json["recentFailedQuestions"]
+    assert_equal false, json["hasMoreQuestions"]
+  end
+
+  test "out-of-range offset returns empty questions without hydrating UserAnswer records" do
+    3.times do |i|
+      q = Question.create!(text: "q rango #{i}", category: @category)
+      w = q.answers.create!(text: "mal", is_correct: false)
+      q.answers.create!(text: "bien", is_correct: true)
+      UserAnswer.create!(user: @user, question: q, answer: w)
+    end
+
+    hydrated = Hash.new(0)
+    subscriber = ActiveSupport::Notifications.subscribe("instantiation.active_record") do |*, payload|
+      hydrated[payload[:class_name]] += payload[:record_count]
+    end
+
+    begin
+      get "/v2/errors/summary", params: { offset: 10, limit: 10 }, headers: @headers
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 3, json["totalFailedCount"]
+    assert_equal 1, json["totalSpecialtiesCount"]
+    assert_equal 1, json["mostFailedSpecialties"].length
+    assert_empty json["recentFailedQuestions"]
+    assert_equal false, json["hasMoreQuestions"]
+    assert_equal 0, hydrated["UserAnswer"]
+    assert_equal 0, hydrated["Answer"]
+  end
+
+  test "zero failed questions returns empty summary without hydrating UserAnswer records" do
+    UserAnswer.create!(user: @user, question: @question, answer: @right)
+
+    hydrated = Hash.new(0)
+    subscriber = ActiveSupport::Notifications.subscribe("instantiation.active_record") do |*, payload|
+      hydrated[payload[:class_name]] += payload[:record_count]
+    end
+
+    begin
+      get "/v2/errors/summary", headers: @headers
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 0, json["totalFailedCount"]
+    assert_equal 0, json["totalSpecialtiesCount"]
+    assert_empty json["mostFailedSpecialties"]
+    assert_empty json["recentFailedQuestions"]
+    assert_equal false, json["hasMoreQuestions"]
+    assert_equal 0, hydrated["UserAnswer"]
+  end
+
+  test "aggregates clinical_case category fallback in mostFailedSpecialties and excludes uncategorized questions from specialty counts" do
+    case_category = Category.create!(name: "Neurología #{SecureRandom.hex(2)}")
+    clinical_case = ClinicalCase.create!(name: "Caso EVC", description: "Déficit focal agudo", category: case_category)
+
+    2.times do |i|
+      cq = Question.create!(text: "Caso pregunta #{i}", clinical_case: clinical_case)
+      cw = cq.answers.create!(text: "Mal #{i}", is_correct: false)
+      cq.answers.create!(text: "Bien #{i}", is_correct: true)
+      UserAnswer.create!(user: @user, question: cq, answer: cw)
+    end
+
+    # Standalone categorized question
+    UserAnswer.create!(user: @user, question: @question, answer: @wrong)
+
+    # Uncategorized question (no direct category and no clinical_case)
+    uncat_q = Question.create!(text: "Pregunta sin categoría", category: @category)
+    uncat_w = uncat_q.answers.create!(text: "Mal", is_correct: false)
+    uncat_q.answers.create!(text: "Bien", is_correct: true)
+    uncat_q.update_column(:category_id, nil)
+    UserAnswer.create!(user: @user, question: uncat_q, answer: uncat_w)
+
+    get "/v2/errors/summary", headers: @headers
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    assert_equal 4, json["totalFailedCount"]
+    assert_equal 2, json["totalSpecialtiesCount"]
+    assert_equal [
+      { "id" => "esp#{case_category.id}", "name" => case_category.name, "count" => 2 },
+      { "id" => "esp#{@category.id}", "name" => @category.name, "count" => 1 }
+    ], json["mostFailedSpecialties"]
+
+    uncat_entry = json["recentFailedQuestions"].find { |item| item["id"] == "q#{uncat_q.id}" }
+    assert_not_nil uncat_entry
+    assert_nil uncat_entry["specialty"]
+    assert_nil uncat_entry["category_id"]
+  end
+
+  test "hydrates only the requested page slice rather than full UserAnswer history" do
+    # 20 correct-only questions (20 UserAnswers)
+    20.times do |i|
+      q = Question.create!(text: "Correcta #{i}", category: @category)
+      q.answers.create!(text: "Mal", is_correct: false)
+      r = q.answers.create!(text: "Bien", is_correct: true)
+      UserAnswer.create!(user: @user, question: q, answer: r)
+    end
+
+    # 10 retried-and-recovered questions (20 UserAnswers)
+    10.times do |i|
+      q = Question.create!(text: "Recuperada #{i}", category: @category)
+      w = q.answers.create!(text: "Mal", is_correct: false)
+      r = q.answers.create!(text: "Bien", is_correct: true)
+      UserAnswer.create!(user: @user, question: q, answer: w, created_at: 2.minutes.ago)
+      UserAnswer.create!(user: @user, question: q, answer: r, created_at: 1.minute.ago)
+    end
+
+    # 15 failed-twice questions (30 UserAnswers, 15 unique failed)
+    15.times do |i|
+      q = Question.create!(text: "Fallada #{i}", category: @category)
+      w = q.answers.create!(text: "Mal", is_correct: false)
+      q.answers.create!(text: "Bien", is_correct: true)
+      UserAnswer.create!(user: @user, question: q, answer: w, created_at: 2.minutes.ago)
+      UserAnswer.create!(user: @user, question: q, answer: w, created_at: 1.minute.ago)
+    end
+
+    assert_equal 70, @user.user_answers.count
+
+    hydrated = Hash.new(0)
+    subscriber = ActiveSupport::Notifications.subscribe("instantiation.active_record") do |*, payload|
+      hydrated[payload[:class_name]] += payload[:record_count]
+    end
+
+    begin
+      get "/v2/errors/summary", params: { offset: 0, limit: 5 }, headers: @headers
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_equal 15, json["totalFailedCount"]
+    assert_equal 5, json["recentFailedQuestions"].length
+    assert_equal true, json["hasMoreQuestions"]
+    assert_equal 5, hydrated["UserAnswer"], "expected only the 5 paginated UserAnswer records to be hydrated"
+    assert_equal 5, hydrated["Question"], "expected only the 5 paginated Question records to be hydrated"
+  end
 end

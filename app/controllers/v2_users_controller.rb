@@ -56,14 +56,16 @@ class V2UsersController < ApplicationController
   end
 
   def public_profile_json(user)
-    stats = user.stats
+    stats = user.stats(include_progress_by_specialty: false)
     preferences = user.preferences_hash
+    specialist_verified = FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user) &&
+                          user.specialist_profile&.is_verified? == true
     json = {
       id: user.id,
       nickname: user.username || user.name,
       name: user.name,
       specialty: user.display_specialty,
-      verified: user.achievements.any?,
+      verified: specialist_verified,
       avatar: preferences["avatar"],
       stats: {
         totalPoints: user.total_points,
@@ -80,10 +82,7 @@ class V2UsersController < ApplicationController
         }
       }
     }
-    if FeatureFlags.enabled?(FeatureFlags::SPECIALISTS, user: Current.user) &&
-       user.specialist_profile&.is_verified?
-      json["specialistVerified"] = true
-    end
+    json["specialistVerified"] = true if specialist_verified
     json
   end
 end

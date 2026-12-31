@@ -30,6 +30,7 @@ class User < ApplicationRecord
   has_many :coupons, through: :user_coupons
   has_many :subscriptions, dependent: :destroy
   has_many :password_reset_tokens, dependent: :destroy
+  has_many :ai_jobs, dependent: :destroy
 
   # Validaciones
   validates :email, presence: true, uniqueness: { case_sensitive: false }, format: { with: VALID_EMAIL_REGEX }
@@ -99,17 +100,38 @@ class User < ApplicationRecord
   end
 
   # Métodos de estadísticas
-  def stats
-    {
-      total_answers: user_answers.count,
-      correct_answers: user_answers.correct.count,
-      incorrect_answers: user_answers.incorrect.count,
-      accuracy_percentage: calculate_accuracy,
-      questions_answered: answered_questions.distinct.count,
-      cases_solved: answered_questions.where.not(clinical_case_id: nil).distinct.count(:clinical_case_id),
-      last_activity: user_answers.maximum(:created_at),
-      progress_by_specialty: progress_by_specialty
+  def stats(include_progress_by_specialty: true)
+    total_answers, correct_answers, incorrect_answers, questions_answered, cases_solved, raw_last_activity =
+      user_answers
+        .left_joins(:question)
+        .pick(
+          Arel.sql("COUNT(*)"),
+          Arel.sql("COALESCE(SUM(CASE WHEN user_answers.is_correct = TRUE THEN 1 ELSE 0 END), 0)"),
+          Arel.sql("COALESCE(SUM(CASE WHEN user_answers.is_correct = FALSE THEN 1 ELSE 0 END), 0)"),
+          Arel.sql("COUNT(DISTINCT questions.id)"),
+          Arel.sql("COUNT(DISTINCT questions.clinical_case_id)"),
+          Arel.sql("MAX(user_answers.created_at)")
+        )
+
+    total_answers = total_answers.to_i
+    correct_answers = correct_answers.to_i
+    incorrect_answers = incorrect_answers.to_i
+    accuracy_percentage = total_answers.zero? ? 0 : ((correct_answers.to_f / total_answers) * 100).round(2)
+    last_activity = UserAnswer.type_for_attribute(:created_at).cast(raw_last_activity)
+
+    result = {
+      total_answers: total_answers,
+      correct_answers: correct_answers,
+      incorrect_answers: incorrect_answers,
+      accuracy_percentage: accuracy_percentage,
+      questions_answered: questions_answered.to_i,
+      cases_solved: cases_solved.to_i,
+      last_activity: last_activity
     }
+    if include_progress_by_specialty
+      result[:progress_by_specialty] = total_answers.zero? ? [] : progress_by_specialty
+    end
+    result
   end
 
   # Avance por especialidad para el dashboard. Usa la especialidad efectiva de
@@ -117,32 +139,55 @@ class User < ApplicationRecord
   # PREGUNTAS DISTINTAS: responder la misma pregunta varias veces no infla el
   # avance. accuracy se calcula sobre el ULTIMO intento de cada pregunta.
   def progress_by_specialty
-    latest_attempt = user_answers
-      .includes(question: { clinical_case: :category })
-      .order(:created_at, :id)
-      .each_with_object({}) { |ua, acc| acc[ua.question_id] = ua if ua.question }
+    sql = ActiveRecord::Base.sanitize_sql_array([
+      <<~SQL.squish,
+        SELECT
+          categories.id AS category_id,
+          categories.name AS name,
+          COUNT(*) AS answered,
+          COALESCE(SUM(CASE WHEN latest_answers.is_correct = TRUE THEN 1 ELSE 0 END), 0) AS correct
+        FROM (
+          SELECT
+            user_answers.question_id,
+            user_answers.is_correct,
+            ROW_NUMBER() OVER (
+              PARTITION BY user_answers.question_id
+              ORDER BY user_answers.created_at DESC, user_answers.id DESC
+            ) AS rn
+          FROM user_answers
+          WHERE user_answers.user_id = ?
+        ) AS latest_answers
+        INNER JOIN questions ON questions.id = latest_answers.question_id
+        LEFT JOIN clinical_cases ON clinical_cases.id = questions.clinical_case_id
+        INNER JOIN categories ON categories.id = COALESCE(questions.category_id, clinical_cases.category_id)
+        WHERE latest_answers.rn = 1
+        GROUP BY categories.id, categories.name
+        ORDER BY answered DESC
+      SQL
+      id
+    ])
 
-    latest_attempt.values.group_by { |ua| ua.question.effective_category }.filter_map do |category, answers|
-      next if category.nil?
+    rows = self.class.connection.select_all(sql).to_a
+    return [] if rows.empty?
 
-      total_questions = Question.by_category(category.id).count
-      answered = answers.size
-      correct = answers.count(&:is_correct?)
+    category_ids = rows.map { |row| row["category_id"].to_i }
+    totals_by_category = Question.visible_counts_by_category(category_ids)
+
+    rows.map do |row|
+      category_id = row["category_id"].to_i
+      answered = row["answered"].to_i
+      correct = row["correct"].to_i
+      total_questions = totals_by_category.fetch(category_id, 0)
       {
-        category_id: category.id,
-        name: category.name,
+        category_id: category_id,
+        name: row["name"],
         answered: answered,
         correct: correct,
         total_questions: total_questions,
         accuracy: (correct.to_f / answered * 100).round(2),
         progress: total_questions.zero? ? 0.0 : [ (answered.to_f / total_questions * 100).round(1), 100.0 ].min
       }
-    end.sort_by { |entry| -entry[:answered] }
-  end
-
-  def calculate_accuracy
-    return 0 if user_answers.count.zero?
-    ((user_answers.correct.count.to_f / user_answers.count) * 100).round(2)
+    end
   end
 
   def total_points
@@ -193,10 +238,6 @@ class User < ApplicationRecord
     priority_id = positive_integer_id(prefs["priority_category_id"])
     first_specialty_id = prefs["specialties"].is_a?(Array) ? positive_integer_id(prefs["specialties"].first) : nil
     [ priority_id, first_specialty_id ].compact.uniq
-  end
-
-  def answered_questions
-    Question.joins(:user_answers).where(user_answers: { user_id: id })
   end
 
   private

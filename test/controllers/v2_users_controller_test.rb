@@ -20,7 +20,7 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, json["stats"]["accuracy"]
   end
 
-  test "public profile includes achievements once unlocked" do
+  test "public profile includes achievements once unlocked without marking students as verified" do
     achievement = Achievement.create!(name: "Puntos", description: "d", criteria: { "any" => true }, points: 30)
     UserAchievement.create!(user: @user, achievement: achievement, progress: { "p" => 1 })
 
@@ -31,7 +31,61 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 30, json["stats"]["totalPoints"]
     assert_equal 1, json["achievements"].size
     assert_equal "Puntos", json["achievements"].first["name"]
-    assert_equal true, json["verified"]
+    assert_equal false, json["verified"]
+    assert_not json.key?("specialistVerified")
+  end
+
+  test "public profile marks verified true only for verified specialists when SPECIALISTS flag is enabled" do
+    previous_flag = ENV["FEATURE_SPECIALISTS"]
+    achievement = Achievement.create!(name: "Logro", description: "d", criteria: { "any" => true }, points: 10)
+    UserAchievement.create!(user: @user, achievement: achievement, progress: { "p" => 1 })
+
+    specialist = User.create!(
+      email: "spec-verified@example.com",
+      password: "password123",
+      username: "spec_verified",
+      role: :specialist
+    )
+    specialist.create_specialist_profile!(specialty: "Cardiología", bio: "Bio", is_verified: true)
+    unverified_specialist = User.create!(
+      email: "spec-unverified@example.com",
+      password: "password123",
+      username: "spec_unverified",
+      role: :specialist
+    )
+    unverified_specialist.create_specialist_profile!(specialty: "Cardiología", bio: "Bio", is_verified: false)
+
+    ENV["FEATURE_SPECIALISTS"] = "false"
+    get "/v2/users/#{specialist.id}/public-profile", headers: @headers
+    assert_response :success
+    json_flag_off = JSON.parse(response.body)
+    assert_equal false, json_flag_off["verified"]
+    assert_not json_flag_off.key?("specialistVerified")
+
+    ENV["FEATURE_SPECIALISTS"] = "true"
+    get "/v2/users/#{@user.id}/public-profile", headers: @headers
+    assert_response :success
+    student_json = JSON.parse(response.body)
+    assert_equal false, student_json["verified"]
+    assert_not student_json.key?("specialistVerified")
+
+    get "/v2/users/#{unverified_specialist.id}/public-profile", headers: @headers
+    assert_response :success
+    unverified_json = JSON.parse(response.body)
+    assert_equal false, unverified_json["verified"]
+    assert_not unverified_json.key?("specialistVerified")
+
+    get "/v2/users/#{specialist.id}/public-profile", headers: @headers
+    assert_response :success
+    verified_json = JSON.parse(response.body)
+    assert_equal true, verified_json["verified"]
+    assert_equal true, verified_json["specialistVerified"]
+  ensure
+    if previous_flag.nil?
+      ENV.delete("FEATURE_SPECIALISTS")
+    else
+      ENV["FEATURE_SPECIALISTS"] = previous_flag
+    end
   end
 
   test "public profile tolerates preferences stored as a JSON string" do
@@ -108,6 +162,56 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
 
     json = JSON.parse(response.body)
     assert_equal 1, json["stats"]["casesSolved"]
+  end
+
+  test "public profile skips progress_by_specialty and keeps constant SQL query count as specialties grow" do
+    seed_specialty = lambda do |idx|
+      cat = Category.create!(name: "Perfil Esp #{idx} #{SecureRandom.hex(2)}")
+      cc = ClinicalCase.create!(name: "Caso Perfil #{idx}", description: "desc", category: cat)
+      q_case = Question.create!(text: "Q perfil caso #{idx}", clinical_case: cc)
+      q_standalone = Question.create!(text: "Q perfil libre #{idx}", category: cat)
+      [ q_case, q_standalone ].each do |q|
+        right = q.answers.create!(text: "right", is_correct: true)
+        wrong = q.answers.create!(text: "wrong", is_correct: false)
+        UserAnswer.create!(user: @user, question: q, answer: wrong)
+        UserAnswer.create!(user: @user, question: q, answer: right)
+      end
+    end
+
+    capture_queries = lambda do
+      sqls = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+        next if payload[:name] == "SCHEMA"
+        sqls << payload[:sql]
+      end
+      begin
+        get "/v2/users/#{@user.id}/public-profile", headers: @headers
+        assert_response :success
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+      sqls
+    end
+
+    seed_specialty.call(1)
+    # Warm up schema cache
+    get "/v2/users/#{@user.id}/public-profile", headers: @headers
+    assert_response :success
+
+    sqls_with_1_specialty = capture_queries.call
+
+    4.times { |i| seed_specialty.call(i + 2) }
+    sqls_with_5_specialties = capture_queries.call
+
+    assert_equal sqls_with_1_specialty.size, sqls_with_5_specialties.size,
+                 "GET /v2/users/:id/public-profile must execute a constant number of SQL queries"
+    assert_not sqls_with_5_specialties.any? { |sql| sql.include?("ROW_NUMBER()") },
+               "public profile must skip progress_by_specialty aggregation"
+
+    json = JSON.parse(response.body)
+    assert_equal 5, json["stats"]["casesSolved"]
+    assert_equal 50.0, json["stats"]["accuracy"]
+    assert_equal 10, json["stats"]["totalPoints"]
   end
 
   test "public profile requires authentication" do

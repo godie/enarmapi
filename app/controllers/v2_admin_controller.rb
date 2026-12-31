@@ -8,6 +8,9 @@ class V2AdminController < ApplicationController
 
   INVALID_AI_SETTINGS_MESSAGE = "Configuración de IA inválida".freeze
   AI_TEST_PROMPT = 'Responde solo {"ok":true}'.freeze
+  AI_TEST_OPEN_TIMEOUT = 5
+  AI_TEST_READ_TIMEOUT = 8
+  AI_TEST_MAX_RETRIES = 0
 
   # GET /v2/admin/clinical_cases/review_summary
   def clinical_cases_review_summary
@@ -83,9 +86,14 @@ class V2AdminController < ApplicationController
     render json: { error: INVALID_AI_SETTINGS_MESSAGE }, status: :unprocessable_content
   end
 
-  # POST /v2/admin/ai_settings/test — una completion minima, sin ecos del proveedor.
+  # POST /v2/admin/ai_settings/test — una completion minima fail-fast, sin reintentos ni ecos del proveedor.
   def test_ai_settings
-    provider = AiProvider.from_active
+    provider = AiProvider.from_active(
+      open_timeout: AI_TEST_OPEN_TIMEOUT,
+      read_timeout: AI_TEST_READ_TIMEOUT,
+      max_retries: AI_TEST_MAX_RETRIES,
+      total_timeout: AI_TEST_OPEN_TIMEOUT + AI_TEST_READ_TIMEOUT
+    )
     AiProvider.parse_json(provider.generate_text(AI_TEST_PROMPT))
     render json: { ok: true, message: "Conexión con el proveedor de IA verificada" }
   rescue AiProvider::NotConfigured
@@ -263,44 +271,40 @@ class V2AdminController < ApplicationController
       correct_answer_id: params[:correct_answer_id], rejection_reason: params[:rejection_reason]
     )
 
-    case result.outcome
-    when :not_found
-      render json: { error: "Contribución no encontrada" }, status: :not_found
-    when :invalid_key
-      render json: { error: "La contribución no tiene una clave de respuesta válida", error_code: "invalid_key" },
-             status: :unprocessable_content
-    when :invalid
-      render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
-    else
-      render json: { id: result.question.id, status: result.question.status }
-    end
+    render_moderation_outcome(result.outcome, result.question)
   end
 
   def moderate_contribution(status)
-    result = nil
+    outcome = nil
+    record = nil
     ClinicalCase.transaction do
       # Bloqueo de fila: una segunda moderacion concurrente ya no ve pending.
       clinical_case = ClinicalCase.lock.find_by(id: params[:id], status: :pending)
       if clinical_case.nil?
-        result = :not_found
+        outcome = :not_found
         next
       end
 
-      if status == "published" && !publishable_contribution?(clinical_case)
-        result = :invalid_key
+      if status == "published" && !clinical_case.publishable?
+        outcome = :invalid_key
         raise ActiveRecord::Rollback
       end
 
       attrs = { status: status }
       attrs[:rejection_reason] = params[:rejection_reason].to_s.strip if status == "rejected"
       if clinical_case.update(attrs)
-        result = { id: clinical_case.id, status: clinical_case.status }
+        outcome = :ok
+        record = clinical_case
       else
-        result = :invalid
+        outcome = :invalid
       end
     end
 
-    case result
+    render_moderation_outcome(outcome, record)
+  end
+
+  def render_moderation_outcome(outcome, record = nil)
+    case outcome
     when :not_found
       render json: { error: "Contribución no encontrada" }, status: :not_found
     when :invalid_key
@@ -309,14 +313,8 @@ class V2AdminController < ApplicationController
     when :invalid
       render json: { errors: [ "No se pudo completar la moderación" ] }, status: :unprocessable_content
     else
-      render json: result
+      render json: { id: record.id, status: record.status }
     end
-  end
-
-  # No se publica nada sin claves confirmadas; la regla vive en ClinicalCase
-  # para compartirla con la edicion de casos. Ver enarmapi#145.
-  def publishable_contribution?(clinical_case)
-    clinical_case.publishable?
   end
 
   # La tabla subscriptions no guarda importe; se toma del plan en StripeService.

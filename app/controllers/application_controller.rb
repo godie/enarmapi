@@ -1,6 +1,4 @@
 class ApplicationController < ActionController::API
-  include SetCurrentRequestDetails
-
   class RateLimitStoreProxy
     def initialize(controller_class)
       @controller_class = controller_class
@@ -148,6 +146,16 @@ class ApplicationController < ActionController::API
   def pagination_params(default_per_page: nil)
     per_page = normalized_per_page(default: default_per_page)
     per_page ? { page: normalized_page, per_page: per_page } : { page: normalized_page }
+  end
+
+  # Sobre estandar de paginacion para colecciones de will_paginate.
+  def paginated_json(collection, key, items)
+    {
+      current_page: collection.current_page,
+      per_page: collection.per_page,
+      total_entries: collection.total_entries,
+      key => items
+    }
   end
 
   def decoded_token
