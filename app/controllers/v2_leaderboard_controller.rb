@@ -1,7 +1,8 @@
 class V2LeaderboardController < ApplicationController
   TOP_LIMIT = 100
-  TOP_PLAYERS_CACHE_KEY = "v2_leaderboard/national/top_100/v2".freeze
+  LEADERBOARD_SNAPSHOT_CACHE_KEY = "v2_leaderboard/national/snapshot/v3".freeze
   TOP_PLAYERS_CACHE_TTL = 60.seconds
+  SNAPSHOT_RACE_CONDITION_TTL = 5.seconds
   RATE_LIMIT_REQUESTS = 30
   RATE_LIMIT_WINDOW = 1.minute
 
@@ -20,24 +21,18 @@ class V2LeaderboardController < ApplicationController
     ) AS correct_answers ON correct_answers.user_id = users.id
   SQL
 
+  TOTAL_POINTS_SQL = "(COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0))".freeze
+
   TOP_PLAYERS_SELECT = <<~SQL.squish.freeze
     users.id,
     users.username,
     users.name,
-    (COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0)) AS total_points
+    #{TOTAL_POINTS_SQL} AS total_points
   SQL
 
   TOP_PLAYERS_ORDER = <<~SQL.squish.freeze
-    (COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0)) DESC,
+    #{TOTAL_POINTS_SQL} DESC,
     users.id ASC
-  SQL
-
-  RANK_AHEAD_CONDITION = <<~SQL.squish.freeze
-    (COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0)) > :points
-    OR (
-      (COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0)) = :points
-      AND users.id < :user_id
-    )
   SQL
 
   before_action :authenticate_user!
@@ -51,12 +46,16 @@ class V2LeaderboardController < ApplicationController
     with: RATE_LIMIT_RESPONSE
 
   def national
-    top_players = Rails.cache.fetch(TOP_PLAYERS_CACHE_KEY, expires_in: TOP_PLAYERS_CACHE_TTL) do
-      fetch_top_players
+    snapshot = Rails.cache.fetch(
+      LEADERBOARD_SNAPSHOT_CACHE_KEY,
+      expires_in: TOP_PLAYERS_CACHE_TTL,
+      race_condition_ttl: SNAPSHOT_RACE_CONDITION_TTL
+    ) do
+      fetch_leaderboard_snapshot
     end
 
     current_points = Current.user.total_points.to_i
-    current_user_rank = fetch_user_rank(Current.user.id, current_points)
+    current_user_rank = rank_from_snapshot(snapshot, Current.user.id, current_points)
 
     render json: {
       currentUser: {
@@ -65,11 +64,73 @@ class V2LeaderboardController < ApplicationController
         avatar: nil,
         nickname: nickname_for(Current.user.username, Current.user.name)
       },
-      topPlayers: top_players
+      topPlayers: snapshot[:top_players]
     }
   end
 
   private
+
+  def fetch_leaderboard_snapshot
+    rows = User
+      .joins(SCORED_USERS_JOINS)
+      .order(Arel.sql(TOP_PLAYERS_ORDER))
+      .pluck(Arel.sql("users.id"), Arel.sql(TOTAL_POINTS_SQL))
+
+    user_ids = Array.new(rows.length)
+    points = Array.new(rows.length)
+    points_by_user_id = {}
+
+    rows.each_with_index do |(id, total_points), index|
+      uid = id.to_i
+      pts = total_points.to_i
+      user_ids[index] = uid
+      points[index] = pts
+      points_by_user_id[uid] = pts
+    end
+
+    top_ids = user_ids.first(TOP_LIMIT)
+    identities_by_id = if top_ids.empty?
+      {}
+    else
+      User.where(id: top_ids).pluck(:id, :username, :name).each_with_object({}) do |(id, username, name), map|
+        map[id] = [ username, name ]
+      end
+    end
+
+    top_players = top_ids.each_with_index.map do |id, index|
+      username, name = identities_by_id[id]
+      {
+        id: id,
+        rank: index + 1,
+        nickname: nickname_for(username, name),
+        points: points[index],
+        # User no tiene avatar; el front pinta un fallback. Ver enarmapi#158.
+        avatar: nil
+      }
+    end
+
+    {
+      user_ids: user_ids,
+      points: points,
+      points_by_user_id: points_by_user_id,
+      top_players: top_players
+    }
+  end
+
+  def rank_from_snapshot(snapshot, user_id, current_points)
+    points = snapshot[:points]
+    user_ids = snapshot[:user_ids]
+    points_by_user_id = snapshot[:points_by_user_id]
+
+    ahead_count = (0...points.length).bsearch do |index|
+      points[index] < current_points || (points[index] == current_points && user_ids[index] >= user_id)
+    end || points.length
+
+    snapshot_points = points_by_user_id[user_id]
+    ahead_count -= 1 if snapshot_points && snapshot_points > current_points
+
+    ahead_count + 1
+  end
 
   def fetch_top_players
     User
@@ -90,13 +151,6 @@ class V2LeaderboardController < ApplicationController
           avatar: nil
         }
       end
-  end
-
-  def fetch_user_rank(user_id, points)
-    User
-      .joins(SCORED_USERS_JOINS)
-      .where(RANK_AHEAD_CONDITION, points: points, user_id: user_id)
-      .count + 1
   end
 
   def nickname_for(username, name)
