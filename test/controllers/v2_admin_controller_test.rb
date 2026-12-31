@@ -63,14 +63,37 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
 
     put "/v2/admin/flashcards/#{card.id}",
-        params: { flashcard: { front: "Nuevo frente", status: "not_approved", tags: "a,b" } },
+        params: { flashcard: { front: "Nuevo frente", status: "not_approved", rejection_reason: "  Contenido obsoleto  ", tags: "a,b" } },
         headers: @admin_headers, as: :json
 
     assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal "Contenido obsoleto", body["rejection_reason"]
     card.reload
     assert_equal "Nuevo frente", card.front
     assert_equal "not_approved", card.status
+    assert_equal "Contenido obsoleto", card.rejection_reason
     assert_equal "a,b", card.tags
+  end
+
+  test "admin update transitioning flashcard to not_approved requires a non-empty text rejection_reason" do
+    card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
+
+    [
+      { front: "Nuevo", status: "not_approved" },
+      { front: "Nuevo", status: "not_approved", rejection_reason: "   " },
+      { front: "Nuevo", status: "not_approved", rejection_reason: 123 },
+      { front: "Nuevo", status: "not_approved", rejection_reason: true },
+      { front: "Nuevo", status: "not_approved", rejection_reason: [ "Motivo" ] },
+      { front: "Nuevo", status: "not_approved", rejection_reason: { text: "Motivo" } }
+    ].each do |payload|
+      put "/v2/admin/flashcards/#{card.id}",
+          params: { flashcard: payload },
+          headers: @admin_headers, as: :json
+      assert_response :unprocessable_content
+      assert_equal "published", card.reload.status
+      assert_nil card.rejection_reason
+    end
   end
 
   test "admin can delete a flashcard" do
@@ -194,28 +217,41 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Contenido inexacto", other.rejection_reason
   end
 
-  test "rejecting a flashcard without a non-empty reason returns 422 without changing status" do
+  test "rejecting a flashcard without a non-empty text reason returns 422 without changing status" do
     card = Flashcard.create!(front: "Q3", back: "A", status: "waiting_approval", user: @player)
 
-    post "/v2/admin/flashcards/#{card.id}/reject", headers: @admin_headers, as: :json
-    assert_response :unprocessable_content
-    assert_equal "waiting_approval", card.reload.status
-    assert_nil card.rejection_reason
-
-    post "/v2/admin/flashcards/#{card.id}/reject",
-         params: { rejection_reason: "   " }, headers: @admin_headers, as: :json
-    assert_response :unprocessable_content
-    assert_equal "waiting_approval", card.reload.status
-    assert_nil card.rejection_reason
+    [
+      {},
+      { rejection_reason: "   " },
+      { rejection_reason: 123 },
+      { rejection_reason: true },
+      { rejection_reason: [ "Motivo" ] },
+      { rejection_reason: { text: "Motivo" } }
+    ].each do |payload|
+      post "/v2/admin/flashcards/#{card.id}/reject",
+           params: payload, headers: @admin_headers, as: :json
+      assert_response :unprocessable_content
+      assert_equal "waiting_approval", card.reload.status
+      assert_nil card.rejection_reason
+    end
   end
 
   test "previously rejected flashcards with nil rejection_reason remain editable" do
-    card = Flashcard.create!(front: "Old Q", back: "Old A", status: "not_approved", rejection_reason: nil, user: @player)
+    card = Flashcard.create!(front: "Old Q", back: "Old A", status: "waiting_approval", user: @player)
+    card.update_columns(status: "not_approved", rejection_reason: nil)
 
     put "/v2/admin/flashcards/#{card.id}",
         params: { flashcard: { front: "Edited Q" } }, headers: @admin_headers, as: :json
     assert_response :success
     assert_equal "Edited Q", card.reload.front
+    assert_equal "not_approved", card.status
+    assert_nil card.rejection_reason
+
+    put "/v2/admin/flashcards/#{card.id}",
+        params: { flashcard: { back: "Edited A", status: "not_approved" } }, headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "Edited A", card.reload.back
+    assert_equal "not_approved", card.status
     assert_nil card.rejection_reason
   end
 

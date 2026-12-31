@@ -15,6 +15,11 @@ class Flashcard < ApplicationRecord
   class PendingCapExceeded < StandardError; end
 
   validates :status, inclusion: { in: STATUSES }, allow_nil: true
+  before_validation :strip_rejection_reason
+  # Rechazar exige motivo de texto no vacio, pero solo al cambiar a not_approved:
+  # asi las flashcards ya rechazadas antes de esta columna (motivo NULL) se pueden
+  # seguir editando.
+  validate :rejection_reason_must_be_valid
 
   # Moderation-state visibility policy:
   # - Admins can access flashcards in any moderation state.
@@ -56,6 +61,27 @@ class Flashcard < ApplicationRecord
         user.user_flashcards.create!(flashcard: flashcard)
         flashcard
       end
+    end
+  end
+
+  private
+
+  def strip_rejection_reason
+    raw = rejection_reason_before_type_cast
+    self.rejection_reason = raw.strip if raw.is_a?(String)
+  end
+
+  def rejection_reason_must_be_valid
+    raw = rejection_reason_before_type_cast
+    if !raw.nil? && !raw.is_a?(String)
+      errors.add(:rejection_reason, "debe ser texto")
+      return
+    end
+
+    return unless status == "not_approved" && will_save_change_to_status?
+
+    if !raw.is_a?(String) || raw.strip.blank?
+      errors.add(:rejection_reason, "es obligatorio")
     end
   end
 end
