@@ -1,9 +1,18 @@
 class FlashcardsController < ApplicationController
   DECK_ENROLL_BATCH_SIZE = 500
   DECK_ENROLL_MAX_CARDS = 2000
+  # Inscripción por mazo: operación de escritura pesada (hasta 2000 tarjetas por
+  # petición). Límite por usuario autenticado para contener carga sostenida, usando
+  # el store compartido (RATE_LIMIT_STORE_PROXY). Se declara tras authenticate_user!
+  # para que Current.user ya esté disponible.
+  DECK_ENROLL_RATE_LIMIT = 5
+  DECK_ENROLL_WINDOW = 1.minute
 
   before_action :authenticate_user!
   before_action :set_flashcard, only: [ :show, :review, :enroll ]
+
+  rate_limit to: DECK_ENROLL_RATE_LIMIT, within: DECK_ENROLL_WINDOW, only: :enroll_deck,
+    store: RATE_LIMIT_STORE_PROXY, by: -> { Current.user&.id }, with: RATE_LIMIT_RESPONSE
 
   # GET /flashcards
   def index

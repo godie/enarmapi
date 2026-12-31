@@ -823,4 +823,58 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Front 1", entry.dig("flashcard", "front")
     assert_equal "Back 1", entry.dig("flashcard", "back")
   end
+
+  test "enroll_deck enforces per-user rate limit and returns 429 with Retry-After" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+    limit = FlashcardsController::DECK_ENROLL_RATE_LIMIT
+    # Otro usuario autenticado (aún sin peticiones de inscripción) no debe ser
+    # throttled por el límite del primer usuario.
+    other_headers = player_auth_headers(@author)
+
+    # `limit` tarjetas publicadas en la categoría para que cada petición inscribe algo.
+    limit.times do |i|
+      Flashcard.create!(front: "Rate #{i}", back: "A #{i}", category_id: @category.id,
+                        status: "published", user: @author)
+    end
+
+    begin
+      limit.times do |i|
+        post "/flashcards/enroll_deck",
+          params: { category_id: @category.id },
+          headers: player_auth_headers(@other_player),
+          as: :json
+        assert_response :success, "Request #{i} should succeed before hitting the limit"
+      end
+
+      assert_no_difference("UserFlashcard.count") do
+        post "/flashcards/enroll_deck",
+          params: { category_id: @category.id },
+          headers: player_auth_headers(@other_player),
+          as: :json
+      end
+      assert_response :too_many_requests
+      assert_equal "60", response.headers["Retry-After"]
+
+      # Otro usuario autenticado no es throttled por el límite del primero
+      post "/flashcards/enroll_deck",
+        params: { category_id: @category.id },
+        headers: other_headers,
+        as: :json
+      assert_response :success
+
+      # Límite se reajusta tras la ventana: la misma petición que antes era 429
+      # ahora vuelve a tener éxito.
+      travel 61.seconds do
+        post "/flashcards/enroll_deck",
+          params: { category_id: @category.id },
+          headers: player_auth_headers(@other_player),
+          as: :json
+        assert_response :success
+      end
+    ensure
+      store.clear
+      ApplicationController.rate_limit_store = nil
+    end
+  end
 end
