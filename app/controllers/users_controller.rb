@@ -175,8 +175,10 @@ class UsersController < ApplicationController
           category_name: c.category&.name,
           image_url: c.image.attached? ? api_blob_url(c.image) : nil,
           # El autor ve sus preguntas, respuestas y perlas para poder corregir
-          # y reenviar casos rechazados sin perder su trabajo.
-          questions: c.questions.sort_by(&:id).map { |q|
+          # y reenviar casos rechazados sin perder su trabajo. Las preguntas
+          # aportadas por otros usuarios al caso no se exponen aqui; las
+          # preguntas originales sin autor registrado (casos antiguos) sí.
+          questions: c.questions.sort_by(&:id).select { |q| q.user_id == Current.user.id || q.user_id.nil? }.map { |q|
             {
               id: q.id,
               text: q.text,
@@ -200,7 +202,9 @@ class UsersController < ApplicationController
           id: q.id,
           question_text: q.text,
           clinical_case_id: q.clinical_case_id,
-          clinical_case_name: q.clinical_case&.name,
+          # La propiedad de una pregunta no autoriza leer el titulo del caso
+          # padre: solo cuando el caso es visible (publicado o propio).
+          clinical_case_name: q.clinical_case && visible_to_current_user?(q.clinical_case) ? q.clinical_case.name : nil,
           answers: q.answers.sort_by(&:id).map(&:text),
           status: q.status,
           rejection_reason: q.rejection_reason,
@@ -375,6 +379,13 @@ class UsersController < ApplicationController
       username_changed_at: Current.user.username_changed_at&.iso8601,
       username_changeable_at: Current.user.username_changeable_at&.iso8601
     }
+  end
+
+  # El jugador solo ve un caso si esta publicado o es el autor; el admin ve todos.
+  def visible_to_current_user?(clinical_case)
+    return true if Current.user.admin?
+
+    clinical_case.published? || clinical_case.user_id == Current.user.id
   end
 
   # Carga Current.user solo si el token es valido; nunca corta la peticion

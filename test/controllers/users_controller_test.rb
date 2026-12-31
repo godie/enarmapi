@@ -1078,6 +1078,64 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Agregar mas contexto clinico.", question_row["rejection_reason"]
   end
 
+  test "GET me/contributions excludes foreign-authored questions nested under the author's case" do
+    author = users(:user_one)
+    foreign = users(:user_two)
+    category = Category.create!(name: "Nested #{SecureRandom.hex(3)}")
+
+    owned_case = ClinicalCase.create!(
+      name: "Caso del autor",
+      description: "Viñeta propia",
+      category: category,
+      status: :published,
+      user: author
+    )
+    own_question = owned_case.questions.create!(text: "Pregunta propia", status: :published)
+    legacy_question = owned_case.questions.create!(text: "Pregunta sin autor", status: :published)
+    legacy_question.update_column(:user_id, nil)
+    foreign_question = owned_case.questions.create!(
+      text: "Pregunta ajena",
+      user: foreign,
+      status: :published
+    )
+    foreign_question.answers.create!(text: "Respuesta ajena", is_correct: true, description: "Perla ajena")
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    row = body["contributions"].find { |c| c["id"] == owned_case.id }
+    assert_not_nil row
+
+    texts = row["questions"].map { |q| q["text"] }
+    assert_includes texts, "Pregunta propia"
+    assert_includes texts, "Pregunta sin autor"
+    assert_not_includes texts, "Pregunta ajena"
+  end
+
+  test "GET me/contributions hides the parent case title when the case is no longer visible" do
+    author = users(:user_one)
+    owner = users(:user_two)
+    category = Category.create!(name: "Padre #{SecureRandom.hex(3)}")
+
+    parent = ClinicalCase.create!(name: "Caso padre", description: "d", category: category, status: :published, user: owner)
+    contribution = parent.questions.create!(text: "Pregunta aportada", user: author, status: :published)
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+    assert_equal "Caso padre", JSON.parse(response.body)["question_contributions"].find { |q| q["id"] == contribution.id }["clinical_case_name"]
+
+    # El dueño rechaza el caso: quien aportó la pregunta deja de ver el titulo.
+    parent.update!(status: :rejected, rejection_reason: "Ya no corresponde")
+
+    get me_contributions_users_url, headers: admin_auth_headers(author), as: :json
+    assert_response :success
+    row = JSON.parse(response.body)["question_contributions"].find { |q| q["id"] == contribution.id }
+    assert_not_nil row
+    assert_equal parent.id, row["clinical_case_id"]
+    assert_nil row["clinical_case_name"]
+  end
+
   test "a password user with unverified email recovers via password reset and then links OAuth" do
     user = User.create!(username: "recover217", email: "recover217@example.com",
                         password: "password123", password_confirmation: "password123")
