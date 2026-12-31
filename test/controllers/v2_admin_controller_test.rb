@@ -91,6 +91,32 @@ class V2AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal "deleted", card.reload.status
   end
 
+  test "admin can moderate and soft-delete legacy flashcards exceeding text max length" do
+    legacy_front = "f" * (Flashcard::MAX_TEXT_LENGTH + 100)
+    legacy_back = "b" * (Flashcard::MAX_TEXT_LENGTH + 100)
+    card = Flashcard.new(
+      front: legacy_front,
+      back: legacy_back,
+      status: "waiting_approval",
+      user: @player
+    )
+    card.save!(validate: false)
+
+    post "/v2/admin/flashcards/#{card.id}/approve", headers: @admin_headers
+    assert_response :success
+    assert_equal "published", card.reload.status
+
+    delete "/v2/admin/flashcards/#{card.id}?soft=true", headers: @admin_headers, as: :json
+    assert_response :success
+    assert_equal "deleted", card.reload.status
+
+    put "/v2/admin/flashcards/#{card.id}",
+        params: { flashcard: { front: "x" * (Flashcard::MAX_TEXT_LENGTH + 1) } },
+        headers: @admin_headers, as: :json
+    assert_response :unprocessable_content
+    assert_equal legacy_front, card.reload.front
+  end
+
   test "flashcard update requires admin" do
     card = Flashcard.create!(front: "F", back: "B", status: "published", user: @player)
 
