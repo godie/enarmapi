@@ -459,6 +459,34 @@ class UserExamsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "player does not see another author's pending or rejected clinical_case in user_exam show" do
+    player = users(:player_one)
+    other = users(:admin)
+    category = categories(:one)
+
+    [ :pending, :rejected ].each do |status|
+      clinical_case = ClinicalCase.create!(
+        name: "Caso ajeno #{status}",
+        description: "Viñeta de otro autor no visible",
+        category: category,
+        status: status,
+        user: other,
+        rejection_reason: status == :rejected ? "No cumple criterios" : nil
+      )
+      question = Question.create!(text: "Pregunta del caso #{status}", clinical_case: clinical_case, status: :published)
+      Answer.create!(question: question, text: "Respuesta", is_correct: true)
+      exam = Exam.create!(name: "Examen caso ajeno #{status}", category: category, active: true)
+      ExamQuestion.create!(exam: exam, question: question, points: 1, position: 1)
+      user_exam = UserExam.create!(user: player, exam: exam, status: "in_progress", started_at: Time.current)
+
+      get "/user_exams/#{user_exam.id}", headers: player_auth_headers(player), as: :json
+      assert_response :success, "fallo para caso #{status}"
+
+      assert_nil json_response.dig("exam", "exam_questions", 0, "question", "clinical_case"),
+                 "el caso #{status} de otro autor no debe exponerse en el intento del jugador"
+    end
+  end
+
   test "GET /user_exams/:id executes constant SQL queries when questions include clinical_cases with attached images" do
     player = users(:player_one)
     headers = player_auth_headers(player)

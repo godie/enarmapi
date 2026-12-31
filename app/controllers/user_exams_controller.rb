@@ -184,7 +184,7 @@ class UserExamsController < ApplicationController
   end
 
   def clinical_case_payload(clinical_case)
-    return nil unless clinical_case
+    return nil unless clinical_case && visible_to_current_user?(clinical_case)
 
     {
       "id" => clinical_case.id,
@@ -192,6 +192,14 @@ class UserExamsController < ApplicationController
       "description" => clinical_case.description,
       "image_url" => clinical_case.image.attached? ? api_blob_url(clinical_case.image) : nil
     }
+  end
+
+  # El jugador solo ve el caso si esta publicado o es el autor; el admin ve todos.
+  # El examen solo filtra visibilidad de preguntas, no de casos vinculados.
+  def visible_to_current_user?(clinical_case)
+    return true if Current.user.admin?
+
+    clinical_case.published? || clinical_case.user_id == Current.user.id
   end
 
   def answers_params
