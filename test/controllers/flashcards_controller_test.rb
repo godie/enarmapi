@@ -310,7 +310,7 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "due_summary returns exact total_due and by_category respecting visible_to and due predicate without card bodies" do
+  test "due_summary returns exact total_due and by_category respecting user scope, visible_to, and due predicate without card bodies" do
     other_category = categories(:two)
     other_cat_card = Flashcard.create!(
       front: "Cat 2 Q",
@@ -340,6 +340,13 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
       status: "waiting_approval",
       user: @other_player
     )
+    other_user_due_card = Flashcard.create!(
+      front: "Other User Due Q",
+      back: "Other User Due A",
+      category_id: other_category.id,
+      status: "published",
+      user: @other_player
+    )
     future_card = Flashcard.create!(
       front: "Future Q",
       back: "Future A",
@@ -354,6 +361,7 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     UserFlashcard.create!(user: @author, flashcard: uncategorized_card, next_review: nil)
     UserFlashcard.create!(user: @author, flashcard: other_player_pending_card, next_review: nil)
     UserFlashcard.create!(user: @author, flashcard: future_card, next_review: 2.days.from_now)
+    UserFlashcard.create!(user: @other_player, flashcard: other_user_due_card, next_review: nil)
 
     get "/flashcards/due_summary", headers: player_auth_headers(@author)
     assert_response :success
