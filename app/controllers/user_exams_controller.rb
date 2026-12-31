@@ -30,6 +30,7 @@ class UserExamsController < ApplicationController
       user_exam_answers: {}
     })
 
+    attach_clinical_cases!(json)
     render json: json
   end
 
@@ -151,11 +152,46 @@ class UserExamsController < ApplicationController
   def set_user_exam
     scope = Current.user.user_exams
     if action_name == "show"
-      scope = scope.includes(:user_exam_answers, exam: { exam_questions: { question: :answers } })
+      scope = scope.includes(
+        :user_exam_answers,
+        exam: {
+          exam_questions: {
+            question: [ :answers, { clinical_case: { image_attachment: :blob } } ]
+          }
+        }
+      )
     end
     @user_exam = scope.find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: { error: "Examen de usuario no encontrado" }, status: :not_found
+  end
+
+  def attach_clinical_cases!(json)
+    exam_questions_json = json.dig("exam", "exam_questions")
+    return unless exam_questions_json.is_a?(Array)
+
+    questions_by_id = @user_exam.exam.exam_questions.each_with_object({}) do |exam_question, map|
+      map[exam_question.question_id] = exam_question.question if exam_question.question
+    end
+
+    exam_questions_json.each do |exam_question_json|
+      question_json = exam_question_json["question"]
+      next unless question_json.is_a?(Hash)
+
+      question = questions_by_id[question_json["id"]]
+      question_json["clinical_case"] = clinical_case_payload(question&.clinical_case)
+    end
+  end
+
+  def clinical_case_payload(clinical_case)
+    return nil unless clinical_case
+
+    {
+      "id" => clinical_case.id,
+      "name" => clinical_case.name,
+      "description" => clinical_case.description,
+      "image_url" => clinical_case.image.attached? ? api_blob_url(clinical_case.image) : nil
+    }
   end
 
   def answers_params
