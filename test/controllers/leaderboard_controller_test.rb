@@ -321,4 +321,159 @@ class LeaderboardControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil entry
     assert_equal user.total_points, entry[:points]
   end
+
+  test "v2 national leaderboard avoids SCORED_USERS_JOINS queries on warm cache hits for top-100 and outside-top-100 users" do
+    memory_store = ActiveSupport::Cache::MemoryStore.new
+    Rails.stubs(:cache).returns(memory_store)
+
+    now = Time.current
+    password_digest = BCrypt::Password.create("password123", cost: 4)
+    bulk_rows = 105.times.map do |i|
+      {
+        email: "warm_lb_#{i}_#{SecureRandom.hex(3)}@example.com",
+        username: "warm_lb_#{i}_#{SecureRandom.hex(3)}",
+        password_digest: password_digest,
+        role: 0,
+        created_at: now,
+        updated_at: now
+      }
+    end
+    User.insert_all!(bulk_rows)
+
+    top_user = User.create!(
+      email: "warm_top_#{SecureRandom.hex(4)}@example.com",
+      username: "warm_top_#{SecureRandom.hex(3)}",
+      password: "password123",
+      role: :player
+    )
+    high_achievement = Achievement.create!(
+      name: "Warm Top #{SecureRandom.hex(3)}",
+      description: "Warm top user achievement",
+      criteria: { type: "manual" },
+      points: 9000
+    )
+    UserAchievement.create!(user: top_user, achievement: high_achievement)
+
+    outside_user = User.create!(
+      email: "warm_out_#{SecureRandom.hex(4)}@example.com",
+      username: "warm_out_#{SecureRandom.hex(3)}",
+      password: "password123",
+      role: :player
+    )
+
+    # Cold request warms the snapshot cache
+    get "/v2/leaderboard/national", headers: player_auth_headers(top_user)
+    assert_response :success
+
+    [
+      [ top_user, 1 ],
+      [ outside_user, User.count ]
+    ].each do |target_user, expected_rank|
+      scored_join_queries = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+        next if payload[:name] == "SCHEMA"
+
+        if payload[:sql].include?("achievement_points") || payload[:sql].include?("correct_answers")
+          scored_join_queries << payload[:sql]
+        end
+      end
+
+      begin
+        get "/v2/leaderboard/national", headers: player_auth_headers(target_user)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+
+      assert_response :success
+      json = JSON.parse(response.body)
+      assert_equal expected_rank, json["currentUser"]["rank"]
+      assert_empty scored_join_queries, "Expected zero SCORED_USERS_JOINS queries on warm cache hit, got: #{scored_join_queries}"
+    end
+  end
+
+  test "v2 national leaderboard handles score decreases, ties, and new users within cached snapshot TTL" do
+    memory_store = ActiveSupport::Cache::MemoryStore.new
+    Rails.stubs(:cache).returns(memory_store)
+
+    big_achievement = Achievement.create!(
+      name: "Snapshot Big #{SecureRandom.hex(3)}",
+      description: "High points achievement",
+      criteria: { type: "manual" },
+      points: 8000
+    )
+    mid_achievement = Achievement.create!(
+      name: "Snapshot Mid #{SecureRandom.hex(3)}",
+      description: "Mid points achievement",
+      criteria: { type: "manual" },
+      points: 5000
+    )
+
+    user_a = User.create!(
+      email: "snap_a_#{SecureRandom.hex(4)}@example.com",
+      username: "snap_a_#{SecureRandom.hex(3)}",
+      password: "password123",
+      role: :player
+    )
+    user_b = User.create!(
+      email: "snap_b_#{SecureRandom.hex(4)}@example.com",
+      username: "snap_b_#{SecureRandom.hex(3)}",
+      password: "password123",
+      role: :player
+    )
+    user_c = User.create!(
+      email: "snap_c_#{SecureRandom.hex(4)}@example.com",
+      username: "snap_c_#{SecureRandom.hex(3)}",
+      password: "password123",
+      role: :player
+    )
+
+    ua_a = UserAchievement.create!(user: user_a, achievement: big_achievement)
+    UserAchievement.create!(user: user_b, achievement: mid_achievement)
+    UserAchievement.create!(user: user_c, achievement: mid_achievement)
+
+    # Warm the snapshot: user_a (8000, rank 1), user_b (5000, rank 2), user_c (5000, rank 3)
+    get "/v2/leaderboard/national", headers: player_auth_headers(user_a)
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body)["currentUser"]["rank"]
+
+    # Ties broken by user id ascending on warm cache hits
+    get "/v2/leaderboard/national", headers: player_auth_headers(user_b)
+    assert_response :success
+    assert_equal 2, JSON.parse(response.body)["currentUser"]["rank"]
+
+    get "/v2/leaderboard/national", headers: player_auth_headers(user_c)
+    assert_response :success
+    assert_equal 3, JSON.parse(response.body)["currentUser"]["rank"]
+
+    # Score decrease within TTL: remove user_a's 8000-point achievement so user_a drops to 0.
+    # user_a must not count their stale 8000-point snapshot entry ahead of themselves.
+    ua_a.destroy!
+    get "/v2/leaderboard/national", headers: player_auth_headers(user_a)
+    assert_response :success
+    decreased_json = JSON.parse(response.body)
+    assert_equal 0, decreased_json["currentUser"]["points"]
+    expected_rank_after_drop = User.joins(V2LeaderboardController::SCORED_USERS_JOINS)
+      .where(
+        "(COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0)) > 0 OR " \
+        "((COALESCE(achievement_points.points, 0) + COALESCE(correct_answers.points, 0)) = 0 AND users.id < ?)",
+        user_a.id
+      ).count + 1
+    assert_equal expected_rank_after_drop, decreased_json["currentUser"]["rank"]
+
+    # Newly created user absent from the cached snapshot is ranked by (points, id) without error
+    new_user = User.create!(
+      email: "snap_new_#{SecureRandom.hex(4)}@example.com",
+      username: "snap_new_#{SecureRandom.hex(3)}",
+      password: "password123",
+      role: :player
+    )
+    UserAchievement.create!(user: new_user, achievement: mid_achievement)
+
+    get "/v2/leaderboard/national", headers: player_auth_headers(new_user)
+    assert_response :success
+    new_user_json = JSON.parse(response.body)
+    assert_equal 5000, new_user_json["currentUser"]["points"]
+    # Ahead in snapshot: user_a (stale 8000), user_b (5000, smaller id), user_c (5000, smaller id) => rank 4
+    assert_equal 4, new_user_json["currentUser"]["rank"]
+  end
 end

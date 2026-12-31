@@ -94,6 +94,7 @@ Rails.application.routes.draw do
   resources :user_exams, only: [ :index, :show, :create, :update ]
 
   get "flashcards/due", to: "flashcards#due"
+  get "flashcards/due_summary", to: "flashcards#due_summary"
   post "flashcards/enroll_deck", to: "flashcards#enroll_deck"
   post "flashcards/:id/enroll", to: "flashcards#enroll"
   post "flashcards/:id/review", to: "flashcards#review"
