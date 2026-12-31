@@ -20,7 +20,7 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, json["stats"]["accuracy"]
   end
 
-  test "public profile includes achievements once unlocked" do
+  test "public profile includes achievements once unlocked without marking students as verified" do
     achievement = Achievement.create!(name: "Puntos", description: "d", criteria: { "any" => true }, points: 30)
     UserAchievement.create!(user: @user, achievement: achievement, progress: { "p" => 1 })
 
@@ -31,7 +31,51 @@ class V2UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 30, json["stats"]["totalPoints"]
     assert_equal 1, json["achievements"].size
     assert_equal "Puntos", json["achievements"].first["name"]
-    assert_equal true, json["verified"]
+    assert_equal false, json["verified"]
+    assert_not json.key?("specialistVerified")
+  end
+
+  test "public profile marks verified true only for verified specialists when SPECIALISTS flag is enabled" do
+    previous_flag = ENV["FEATURE_SPECIALISTS"]
+    achievement = Achievement.create!(name: "Logro", description: "d", criteria: { "any" => true }, points: 10)
+    UserAchievement.create!(user: @user, achievement: achievement, progress: { "p" => 1 })
+
+    specialist = User.create!(email: "spec-verified@example.com", password: "password123", username: "spec_verified")
+    specialist.create_specialist_profile!(specialty: "Cardiología", bio: "Bio", is_verified: true)
+    unverified_specialist = User.create!(email: "spec-unverified@example.com", password: "password123", username: "spec_unverified")
+    unverified_specialist.create_specialist_profile!(specialty: "Cardiología", bio: "Bio", is_verified: false)
+
+    ENV["FEATURE_SPECIALISTS"] = "false"
+    get "/v2/users/#{specialist.id}/public-profile", headers: @headers
+    assert_response :success
+    json_flag_off = JSON.parse(response.body)
+    assert_equal false, json_flag_off["verified"]
+    assert_not json_flag_off.key?("specialistVerified")
+
+    ENV["FEATURE_SPECIALISTS"] = "true"
+    get "/v2/users/#{@user.id}/public-profile", headers: @headers
+    assert_response :success
+    student_json = JSON.parse(response.body)
+    assert_equal false, student_json["verified"]
+    assert_not student_json.key?("specialistVerified")
+
+    get "/v2/users/#{unverified_specialist.id}/public-profile", headers: @headers
+    assert_response :success
+    unverified_json = JSON.parse(response.body)
+    assert_equal false, unverified_json["verified"]
+    assert_not unverified_json.key?("specialistVerified")
+
+    get "/v2/users/#{specialist.id}/public-profile", headers: @headers
+    assert_response :success
+    verified_json = JSON.parse(response.body)
+    assert_equal true, verified_json["verified"]
+    assert_equal true, verified_json["specialistVerified"]
+  ensure
+    if previous_flag.nil?
+      ENV.delete("FEATURE_SPECIALISTS")
+    else
+      ENV["FEATURE_SPECIALISTS"] = previous_flag
+    end
   end
 
   test "public profile tolerates preferences stored as a JSON string" do
