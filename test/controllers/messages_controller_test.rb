@@ -371,4 +371,35 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, refreshed["unread_conversations_count"]
     assert_equal latest_time.iso8601, Time.zone.parse(refreshed["latest_message_at"]).iso8601
   end
+
+  test "unread_summary enforces per-user rate limit and returns 429 with Retry-After" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    ApplicationController.rate_limit_store = store
+    limit = MessagesController::UNREAD_SUMMARY_RATE_LIMIT
+    other_headers = admin_auth_headers(@other_user)
+
+    begin
+      limit.times do |i|
+        get unread_summary_messages_url, headers: @auth_headers, as: :json
+        assert_response :success, "Request #{i} should succeed before hitting the limit"
+      end
+
+      get unread_summary_messages_url, headers: @auth_headers, as: :json
+      assert_response :too_many_requests
+      assert_equal "60", response.headers["Retry-After"]
+
+      # Otro usuario autenticado no es throttled por el límite del primero
+      get unread_summary_messages_url, headers: other_headers, as: :json
+      assert_response :success
+
+      # Límite se reajusta tras la ventana
+      travel 61.seconds do
+        get unread_summary_messages_url, headers: @auth_headers, as: :json
+        assert_response :success
+      end
+    ensure
+      store.clear
+      ApplicationController.rate_limit_store = nil
+    end
+  end
 end
