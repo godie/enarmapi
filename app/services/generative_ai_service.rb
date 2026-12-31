@@ -1,6 +1,4 @@
 require "gemini-ai"
-require "base64"
-require_relative "ai_provider"
 
 # Fachada unica de generacion con IA: el proveedor activo se resuelve desde
 # AiSettings (BD) o ENV en AiProvider (google, openai_compatible, anthropic_compatible).

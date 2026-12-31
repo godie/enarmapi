@@ -5,12 +5,17 @@ class Flashcard < ApplicationRecord
   has_many :user_flashcards, dependent: :destroy
   has_many :users, through: :user_flashcards
 
-  validates :front, :back, presence: true
-
   # status: pending, published, deleted, waiting_approval, not_approved
   STATUSES = %w[pending published deleted waiting_approval not_approved].freeze
   AUTHOR_VISIBLE_STATUSES = %w[published waiting_approval pending].freeze
   MAX_PENDING_PER_USER = 50
+  MAX_TEXT_LENGTH = 2000
+  MAX_TAGS_LENGTH = 255
+
+  validates :front, :back, presence: true
+  validates :front, length: { maximum: MAX_TEXT_LENGTH }, if: -> { new_record? || will_save_change_to_front? }
+  validates :back, length: { maximum: MAX_TEXT_LENGTH }, if: -> { new_record? || will_save_change_to_back? }
+  validates :tags, length: { maximum: MAX_TAGS_LENGTH }, allow_nil: true, if: -> { new_record? || will_save_change_to_tags? }
 
   class PendingCapExceeded < StandardError; end
 

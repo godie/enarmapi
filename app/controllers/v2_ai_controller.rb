@@ -3,8 +3,6 @@ class V2AiController < ApplicationController
 
   MAX_FLASHCARDS = 20
   MAX_TOPIC_LENGTH = 200
-  MAX_FLASHCARD_TEXT_LENGTH = 2000
-  MAX_PENDING_FLASHCARDS_PER_USER = Flashcard::MAX_PENDING_PER_USER
   RATE_LIMIT_REQUESTS = 10
   RATE_LIMIT_WINDOW = 1.minute
 
@@ -16,11 +14,7 @@ class V2AiController < ApplicationController
     "difícil" => "difícil"
   }.freeze
 
-  PendingCapExceeded = Flashcard::PendingCapExceeded
-  class InvalidGeneratedFlashcards < StandardError; end
-
   before_action :authenticate_user!
-  rescue_from AiJobAcceptance::EnqueueUnavailable, with: :render_enqueue_unavailable
 
   rate_limit to: RATE_LIMIT_REQUESTS,
     within: RATE_LIMIT_WINDOW,
@@ -77,18 +71,10 @@ class V2AiController < ApplicationController
       },
       job_class: AiGenerateFlashcardsJob
     )
-    if ai_job.nil?
-      return render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-    end
-
-    render json: { job_id: ai_job.id, status: ai_job.status }, status: :accepted
+    render_ai_acceptance(ai_job)
   end
 
   private
-
-  def render_enqueue_unavailable
-    render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-  end
 
   def normalized_difficulty
     raw = params[:difficulty].to_s.strip

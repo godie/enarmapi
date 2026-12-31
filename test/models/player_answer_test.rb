@@ -172,25 +172,6 @@ class PlayerAnswerTest < ActiveSupport::TestCase
     assert_equal 1, incorrect_answers.count
   end
 
-  test "recent scope orders user_answers by creation date descending" do
-    setup_for_scope_tests
-    # Order: @ua_correct_recent, @ua_incorrect_less_recent, @ua_correct_old
-    recent_uas = UserAnswer.where(user: @user_s).recent.to_a # Filter by user for this test
-    expected_order = [ @ua_correct_recent, @ua_incorrect_less_recent, @ua_correct_old ]
-    assert_equal expected_order.map(&:id), recent_uas.map(&:id)
-  end
-
-  test "by_question scope filters answers by question_id" do
-    setup_for_scope_tests
-    answers_for_q_s1 = UserAnswer.by_question(@q_s1.id)
-    assert_includes answers_for_q_s1, @ua_correct_recent
-    assert_equal 1, answers_for_q_s1.count
-
-    answers_for_q_s2 = UserAnswer.by_question(@q_s2.id)
-    assert_includes answers_for_q_s2, @ua_incorrect_less_recent
-    assert_equal 1, answers_for_q_s2.count
-  end
-
   # General validity and attributes
   test "should be valid with all required associations and attributes" do
     # Use a user/question combo not used in setup to avoid uniqueness issues

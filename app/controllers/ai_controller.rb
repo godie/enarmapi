@@ -1,18 +1,10 @@
-require "base64"
 require "digest"
-require_relative "../services/generative_ai_service"
 
 class AiController < ApplicationController
     include AiJobAcceptance
 
-    MAX_PDF_SIZE = GenerativeAiService::MAX_PDF_SIZE
-    ALLOWED_PDF_TYPE = GenerativeAiService::ALLOWED_PDF_TYPE
-
     before_action :authenticate_admin!
     before_action :ensure_ai_available
-
-    rescue_from GenerativeAiService::NotConfigured, with: :render_not_configured
-    rescue_from AiJobAcceptance::EnqueueUnavailable, with: :render_enqueue_unavailable
 
     def generate_question
         render_ai_acceptance(
@@ -61,28 +53,12 @@ class AiController < ApplicationController
             kind: "bulk_create_exam",
             input_payload: { "category_id" => category_id.to_i, "file_digest" => file_digest },
             job_class: AiBulkCreateExamJob,
-            file: file, filename: filename, content_type: ALLOWED_PDF_TYPE
+            file: file, filename: filename, content_type: GenerativeAiService::ALLOWED_PDF_TYPE
         )
         render_ai_acceptance(ai_job)
     end
 
     private
-
-    def render_ai_acceptance(ai_job)
-        if ai_job.nil?
-            return render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-        end
-
-        render json: { job_id: ai_job.id, status: ai_job.status }, status: :accepted
-    end
-
-    def render_enqueue_unavailable
-      render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-    end
-
-    def render_not_configured
-        render json: { error: GenerativeAiService::MESSAGE, available: false }, status: :service_unavailable
-    end
 
     # Sin proveedor configurado la IA no esta disponible: 503 generico (#137/#223).
     def ensure_ai_available
