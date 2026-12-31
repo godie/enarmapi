@@ -6,8 +6,6 @@ class AiController < ApplicationController
     before_action :authenticate_admin!
     before_action :ensure_ai_available
 
-    rescue_from AiJobAcceptance::EnqueueUnavailable, with: :render_enqueue_unavailable
-
     def generate_question
         render_ai_acceptance(
             accept_ai_job(kind: "generate_question",
@@ -61,18 +59,6 @@ class AiController < ApplicationController
     end
 
     private
-
-    def render_ai_acceptance(ai_job)
-        if ai_job.nil?
-            return render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-        end
-
-        render json: { job_id: ai_job.id, status: ai_job.status }, status: :accepted
-    end
-
-    def render_enqueue_unavailable
-      render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
-    end
 
     # Sin proveedor configurado la IA no esta disponible: 503 generico (#137/#223).
     def ensure_ai_available

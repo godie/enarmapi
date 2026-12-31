@@ -8,6 +8,10 @@ module AiJobAcceptance
   COMPLETED_DEDUPE_WINDOW = 5.minutes
   class EnqueueUnavailable < StandardError; end
 
+  included do
+    rescue_from EnqueueUnavailable, with: :render_enqueue_unavailable
+  end
+
   private
 
   def accept_ai_job(kind:, input_payload:, job_class:, file: nil, filename: nil, content_type: nil)
@@ -48,5 +52,15 @@ module AiJobAcceptance
       raise EnqueueUnavailable if response_body.nil?
       nil
     end
+  end
+
+  def render_ai_acceptance(ai_job)
+    return render_enqueue_unavailable if ai_job.nil?
+
+    render json: { job_id: ai_job.id, status: ai_job.status }, status: :accepted
+  end
+
+  def render_enqueue_unavailable
+    render json: { error: "No se pudo iniciar la generación" }, status: :bad_gateway
   end
 end
