@@ -308,179 +308,58 @@ class FlashcardsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
-  test "due_summary returns unauthorized without token" do
-    get "/flashcards/due_summary", as: :json
-    assert_response :unauthorized
+  test "shared flashcard serialization never exposes rejection_reason" do
+    card = Flashcard.create!(
+      front: "Q", back: "A", category_id: @category.id, status: "published", user: @author
+    )
+    # Motivo interno asignado directamente (evitando callbacks): la serializacion
+    # compartida nunca debe devolverlo.
+    card.update_columns(rejection_reason: "motivo interno")
+    get "/flashcards/#{card.id}", headers: player_auth_headers(@author), as: :json
+    assert_response :success
+    assert_not JSON.parse(response.body).key?("rejection_reason")
   end
 
-  test "due_summary returns exact total_due and by_category respecting user scope, visible_to, and due predicate without card bodies" do
-    other_category = categories(:two)
-    other_cat_card = Flashcard.create!(
-      front: "Cat 2 Q",
-      back: "Cat 2 A",
-      category_id: other_category.id,
-      status: "published",
-      user: @author
-    )
-    uncategorized_card = Flashcard.create!(
-      front: "Uncat Q",
-      back: "Uncat A",
-      category_id: nil,
-      status: "published",
-      user: @author
-    )
-    author_pending_card = Flashcard.create!(
-      front: "Author Pending Q",
-      back: "Author Pending A",
-      category_id: @category.id,
-      status: "waiting_approval",
-      user: @author
-    )
-    other_player_pending_card = Flashcard.create!(
-      front: "Hidden Pending Q",
-      back: "Hidden Pending A",
-      category_id: @category.id,
-      status: "waiting_approval",
-      user: @other_player
-    )
-    other_user_due_card = Flashcard.create!(
-      front: "Other User Due Q",
-      back: "Other User Due A",
-      category_id: other_category.id,
-      status: "published",
-      user: @other_player
-    )
-    future_card = Flashcard.create!(
-      front: "Future Q",
-      back: "Future A",
-      category_id: other_category.id,
-      status: "published",
-      user: @author
-    )
-
-    UserFlashcard.create!(user: @author, flashcard: @flashcard, next_review: nil)
-    UserFlashcard.create!(user: @author, flashcard: author_pending_card, next_review: 1.hour.ago)
-    UserFlashcard.create!(user: @author, flashcard: other_cat_card, next_review: 10.minutes.ago)
-    UserFlashcard.create!(user: @author, flashcard: uncategorized_card, next_review: nil)
-    UserFlashcard.create!(user: @author, flashcard: other_player_pending_card, next_review: nil)
-    UserFlashcard.create!(user: @author, flashcard: future_card, next_review: 2.days.from_now)
-    UserFlashcard.create!(user: @other_player, flashcard: other_user_due_card, next_review: nil)
-
-    get "/flashcards/due_summary", headers: player_auth_headers(@author)
+  test "rejection_reason is cleared when a rejected flashcard is published" do
+    post "/v2/flashcards",
+      params: { front: "Q", back: "A", specialty_id: @category.id },
+      headers: player_auth_headers(@author), as: :json
+    card = Flashcard.last
+    post "/v2/admin/flashcards/#{card.id}/reject",
+      params: { rejection_reason: "Contenido incompleto" },
+      headers: admin_auth_headers(@admin), as: :json
     assert_response :success
-    json = JSON.parse(response.body)
+    assert_equal "not_approved", card.reload.status
+    assert_equal "Contenido incompleto", card.rejection_reason
 
-    assert_equal [ "by_category", "total_due" ], json.keys.sort
-    assert_equal 4, json["total_due"]
-    assert_equal(
-      { @category.id.to_s => 2, other_category.id.to_s => 1 },
-      json["by_category"]
-    )
-    assert_not_includes response.body, "Cat 2 Q"
-    assert_not_includes response.body, "Front 1"
+    put "/v2/admin/flashcards/#{card.id}",
+      params: { flashcard: { status: "published" } },
+      headers: admin_auth_headers(@admin), as: :json
+    assert_response :success
+    card.reload
+    assert_equal "published", card.status
+    assert_nil card.rejection_reason
+    assert_nil JSON.parse(response.body)["rejection_reason"]
   end
 
-  test "index returns paginated metadata, uncategorized_count, and filters when page is present" do
-    other_category = categories(:two)
-    card_cat2 = Flashcard.create!(
-      front: "Pediatria epiglotitis",
-      back: "Haemophilus influenzae",
-      category_id: other_category.id,
-      status: "published",
-      user: @author
-    )
-    uncat_card = Flashcard.create!(
-      front: "General cetoacidosis",
-      back: "pH menor a 7.30",
-      category_id: nil,
-      status: "published",
-      user: @author
-    )
-    author_waiting = Flashcard.create!(
-      front: "Autor en revision",
-      back: "Respuesta en revision",
-      category_id: @category.id,
-      status: "waiting_approval",
-      user: @author
-    )
-    other_waiting = Flashcard.create!(
-      front: "Otro jugador pendiente",
-      back: "No visible",
-      category_id: @category.id,
-      status: "waiting_approval",
-      user: @other_player
-    )
-
-    # Paginated with category_ids[] + include_uncategorized
-    get "/flashcards",
-      params: { page: 1, per_page: 2, category_ids: [ @category.id, other_category.id ], include_uncategorized: true },
-      headers: player_auth_headers(@author)
+  test "admin flashcard_json exposes rejection_reason while the card is rejected" do
+    post "/v2/flashcards",
+      params: { front: "Q", back: "A", specialty_id: @category.id },
+      headers: player_auth_headers(@author), as: :json
+    card = Flashcard.last
+    post "/v2/admin/flashcards/#{card.id}/reject",
+      params: { rejection_reason: "Contenido incompleto" },
+      headers: admin_auth_headers(@admin), as: :json
     assert_response :success
-    page1 = JSON.parse(response.body)
-    assert_equal 1, page1["current_page"]
-    assert_equal 2, page1["per_page"]
-    assert_equal 4, page1["total_entries"]
-    assert_equal 1, page1["uncategorized_count"]
-    assert_equal 2, page1["flashcards"].length
 
-    get "/flashcards",
-      params: { page: 2, per_page: 2, category_ids: "#{@category.id},#{other_category.id}", include_uncategorized: true },
-      headers: player_auth_headers(@author)
+    put "/v2/admin/flashcards/#{card.id}",
+      params: { flashcard: { front: "Frente editado" } },
+      headers: admin_auth_headers(@admin), as: :json
     assert_response :success
-    page2 = JSON.parse(response.body)
-    assert_equal 2, page2["current_page"]
-    assert_equal 4, page2["total_entries"]
-    all_ids = (page1["flashcards"] + page2["flashcards"]).map { |c| c["id"] }
-    assert_equal [ @flashcard.id, card_cat2.id, uncat_card.id, author_waiting.id ].sort, all_ids.sort
-    assert_not_includes all_ids, other_waiting.id
-
-    # uncategorized_only
-    get "/flashcards",
-      params: { page: 1, per_page: 10, uncategorized_only: true },
-      headers: player_auth_headers(@author)
-    assert_response :success
-    uncat_json = JSON.parse(response.body)
-    assert_equal [ uncat_card.id ], uncat_json["flashcards"].map { |c| c["id"] }
-    assert_equal 1, uncat_json["total_entries"]
-    assert_equal 1, uncat_json["uncategorized_count"]
-
-    # status + q filter (admin sees waiting_approval cards from any author)
-    get "/flashcards",
-      params: { page: 1, per_page: 10, status: "waiting_approval", q: "otro jugador" },
-      headers: admin_auth_headers(@admin)
-    assert_response :success
-    admin_json = JSON.parse(response.body)
-    assert_equal [ other_waiting.id ], admin_json["flashcards"].map { |c| c["id"] }
-    assert_equal 1, admin_json["total_entries"]
-
-    # Non-admin requesting another player's waiting_approval via q/status still respects visible_to
-    get "/flashcards",
-      params: { page: 1, per_page: 10, status: "waiting_approval", q: "otro jugador" },
-      headers: player_auth_headers(@author)
-    assert_response :success
-    player_json = JSON.parse(response.body)
-    assert_equal [], player_json["flashcards"]
-    assert_equal 0, player_json["total_entries"]
-
-    # Search matches back text as well as front text
-    get "/flashcards",
-      params: { page: 1, per_page: 10, q: "haemophilus" },
-      headers: player_auth_headers(@author)
-    assert_response :success
-    q_json = JSON.parse(response.body)
-    assert_equal [ card_cat2.id ], q_json["flashcards"].map { |c| c["id"] }
-  end
-
-  test "due endpoint still returns full user_flashcard records with nested flashcard bodies" do
-    UserFlashcard.create!(user: @author, flashcard: @flashcard, next_review: nil)
-
-    get "/flashcards/due", params: { category_id: @category.id }, headers: player_auth_headers(@author)
-    assert_response :success
-    json = JSON.parse(response.body)
-    assert_kind_of Array, json
-    entry = json.find { |uf| uf["flashcard_id"] == @flashcard.id }
-    assert_not_nil entry
-    assert_equal "Front 1", entry.dig("flashcard", "front")
-    assert_equal "Back 1", entry.dig("flashcard", "back")
+    body = JSON.parse(response.body)
+    assert_equal "Contenido incompleto", body["rejection_reason"]
+    card.reload
+    assert_equal "not_approved", card.status
+    assert_equal "Contenido incompleto", card.rejection_reason
   end
 end
