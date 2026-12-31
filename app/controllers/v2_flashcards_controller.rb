@@ -60,6 +60,8 @@ class V2FlashcardsController < ApplicationController
     render json: created, status: :created
   rescue Flashcard::PendingCapExceeded => e
     render json: { error: e.message, error_code: "pending_flashcard_cap_exceeded" }, status: :unprocessable_content
+  rescue ActiveRecord::InvalidForeignKey
+    render json: { error: INVALID_CATEGORY_MESSAGE }, status: :unprocessable_content
   rescue ActiveRecord::RecordInvalid => e
     render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
@@ -114,9 +116,13 @@ class V2FlashcardsController < ApplicationController
   end
 
   def build_batch_attributes(raw_flashcards, status:)
-    raw_default_category_id = params[:specialtyId].presence || params[:specialty_id].presence
-    default_category_id = parse_category_id(raw_default_category_id)
-    return nil if raw_default_category_id.present? && default_category_id.nil?
+    default_provided, raw_default_category_id = extract_raw_category_id(params)
+    default_category_id = if default_provided
+      parsed = parse_category_id(raw_default_category_id)
+      return nil if parsed.nil?
+
+      parsed
+    end
 
     requested_category_ids = []
     requested_category_ids << default_category_id if default_category_id
@@ -139,10 +145,9 @@ class V2FlashcardsController < ApplicationController
   end
 
   def batch_flashcard_params(item, default_category_id: nil)
-    permitted_source = item.is_a?(ActionController::Parameters) ? item : ActionController::Parameters.new(item)
-    p = permitted_source.permit(:front, :back, :specialtyId, :specialty_id, :tags)
-    raw_item_category_id = p[:specialtyId].presence || p[:specialty_id].presence
-    category_id = if raw_item_category_id.present?
+    raw_source = item.is_a?(ActionController::Parameters) ? item : ActionController::Parameters.new(item)
+    item_category_provided, raw_item_category_id = extract_raw_category_id(raw_source)
+    category_id = if item_category_provided
       parsed = parse_category_id(raw_item_category_id)
       return nil if parsed.nil?
 
@@ -151,6 +156,7 @@ class V2FlashcardsController < ApplicationController
       default_category_id
     end
 
+    p = raw_source.permit(:front, :back, :tags)
     {
       front: p[:front],
       back: p[:back],
@@ -159,12 +165,30 @@ class V2FlashcardsController < ApplicationController
     }
   end
 
-  def parse_category_id(raw_value)
-    return nil if raw_value.blank?
+  def extract_raw_category_id(source)
+    raw_source = source.is_a?(ActionController::Parameters) ? source : ActionController::Parameters.new(source)
+    %i[specialtyId specialty_id].each do |key|
+      next unless raw_source.key?(key)
 
-    category_id = Integer(raw_value.to_s, 10)
-    category_id.positive? ? category_id : nil
-  rescue ArgumentError, TypeError
-    nil
+      value = raw_source[key]
+      next if value.nil? || value == ""
+
+      return [ true, value ]
+    end
+
+    [ false, nil ]
+  end
+
+  def parse_category_id(raw_value)
+    case raw_value
+    when Integer
+      raw_value.positive? ? raw_value : nil
+    when String
+      return nil unless raw_value.match?(/\A[1-9]\d*\z/)
+
+      raw_value.to_i
+    else
+      nil
+    end
   end
 end

@@ -472,7 +472,7 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "batch rejects malformed specialty_id without persisting any flashcards" do
-    [ "invalid", 0, -1 ].each do |bad_id|
+    [ "invalid", 0, -1, false, "   ", [ @category.id ], { id: @category.id } ].each do |bad_id|
       assert_no_difference("Flashcard.count") do
         assert_no_difference("UserFlashcard.count") do
           post "/v2/flashcards/batch",
@@ -488,6 +488,55 @@ class V2FlashcardsControllerTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_content
       assert_equal V2FlashcardsController::INVALID_CATEGORY_MESSAGE, JSON.parse(response.body)["error"]
     end
+  end
+
+  test "batch rejects malformed per-card specialty_id instead of falling back to default category" do
+    [ "invalid", 0, -1, false, "   ", [ @category.id ], { id: @category.id } ].each do |bad_id|
+      assert_no_difference("Flashcard.count") do
+        assert_no_difference("UserFlashcard.count") do
+          post "/v2/flashcards/batch",
+            params: {
+              specialty_id: @category.id,
+              flashcards: [
+                { front: "Valid Q1", back: "Valid A1" },
+                { front: "Valid Q2", back: "Valid A2", specialty_id: bad_id }
+              ]
+            },
+            headers: player_auth_headers(@user),
+            as: :json
+        end
+      end
+
+      assert_response :unprocessable_content
+      assert_equal V2FlashcardsController::INVALID_CATEGORY_MESSAGE, JSON.parse(response.body)["error"]
+    end
+  end
+
+  test "batch returns 422 and rolls back all cards if category disappears during save" do
+    ephemeral_category = Category.create!(name: "Ephemeral Category")
+    original_create_for_user = Flashcard.method(:create_for_user!)
+
+    Flashcard.stub(:create_for_user!, lambda { |**kwargs|
+      ephemeral_category.destroy!
+      original_create_for_user.call(**kwargs)
+    }) do
+      assert_no_difference("Flashcard.count") do
+        assert_no_difference("UserFlashcard.count") do
+          post "/v2/flashcards/batch",
+            params: {
+              flashcards: [
+                { front: "Valid Q1", back: "Valid A1", specialty_id: @category.id },
+                { front: "Valid Q2", back: "Valid A2", specialty_id: ephemeral_category.id }
+              ]
+            },
+            headers: player_auth_headers(@user),
+            as: :json
+        end
+      end
+    end
+
+    assert_response :unprocessable_content
+    assert_equal V2FlashcardsController::INVALID_CATEGORY_MESSAGE, JSON.parse(response.body)["error"]
   end
 
   test "batch accepts front, back, and tags at exact maximum lengths" do

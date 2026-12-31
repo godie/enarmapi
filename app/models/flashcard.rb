@@ -12,8 +12,10 @@ class Flashcard < ApplicationRecord
   MAX_TEXT_LENGTH = 2000
   MAX_TAGS_LENGTH = 255
 
-  validates :front, :back, presence: true, length: { maximum: MAX_TEXT_LENGTH }
-  validates :tags, length: { maximum: MAX_TAGS_LENGTH }, allow_nil: true
+  validates :front, :back, presence: true
+  validates :front, length: { maximum: MAX_TEXT_LENGTH }, if: -> { new_record? || will_save_change_to_front? }
+  validates :back, length: { maximum: MAX_TEXT_LENGTH }, if: -> { new_record? || will_save_change_to_back? }
+  validates :tags, length: { maximum: MAX_TAGS_LENGTH }, allow_nil: true, if: -> { new_record? || will_save_change_to_tags? }
 
   class PendingCapExceeded < StandardError; end
 
