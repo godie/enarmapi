@@ -54,7 +54,6 @@ El pipeline completo del CI se ejecuta con `bin/run-ci` (Brakeman, RuboCop y tes
 
 ```bash
 git config core.hooksPath .githooks
-# o con el framework Python: pip install pre-commit && pre-commit install
 ```
 
 Sin MySQL para tests, `SKIP_TESTS=1 bin/run-ci` omite únicamente los tests.
