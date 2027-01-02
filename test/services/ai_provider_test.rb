@@ -148,7 +148,7 @@ class AiProviderTest < ActiveSupport::TestCase
     fake_client.define_singleton_method(:generate_content) do |_payload|
       Struct.new(:content).new("x" * (AiProvider::MAX_RESPONSE_BYTES + 1))
     end
-    GenerativeAiService.stubs(:client).returns(fake_client)
+    AiProvider.stubs(:client).returns(fake_client)
 
     provider = AiProvider.from_env({ "GOOGLE_API_KEY" => "synthetic-google-key" }, sleeper: @sleeper)
     error = assert_raises(AiProvider::ProviderError) { provider.generate_text("Q") }
@@ -287,7 +287,7 @@ class AiProviderTest < ActiveSupport::TestCase
       raise Faraday::TimeoutError, "execution expired"
     end
 
-    GenerativeAiService.stubs(:client).with do |kwargs|
+    AiProvider.stubs(:client).with do |kwargs|
       captured_timeouts = kwargs.slice(:open_timeout, :read_timeout)
       true
     end.returns(fake_client)
@@ -332,7 +332,7 @@ class AiProviderTest < ActiveSupport::TestCase
       sleep 0.4
       Struct.new(:content).new("{\"ok\":true}")
     end
-    GenerativeAiService.stubs(:client).returns(fake_client)
+    AiProvider.stubs(:client).returns(fake_client)
 
     provider = AiProvider.from_env({ "GOOGLE_API_KEY" => "synthetic-google-key" },
                                    sleeper: @sleeper, open_timeout: 5, read_timeout: 8,

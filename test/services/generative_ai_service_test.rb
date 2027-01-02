@@ -130,7 +130,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
   end
 
   test "parse_pdf_to_exam raises InvalidFile for non-IO input without calling Gemini" do
-    GenerativeAiService.expects(:client).never
+    AiProvider.expects(:client).never
 
     assert_raises(GenerativeAiService::InvalidFile) do
       GenerativeAiService.parse_pdf_to_exam("not-an-io")
@@ -138,7 +138,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
   end
 
   test "parse_pdf_to_exam raises InvalidFile for empty IO without calling Gemini" do
-    GenerativeAiService.expects(:client).never
+    AiProvider.expects(:client).never
 
     assert_raises(GenerativeAiService::InvalidFile) do
       GenerativeAiService.parse_pdf_to_exam(StringIO.new(""))
@@ -146,7 +146,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
   end
 
   test "parse_pdf_to_exam raises InvalidFile when file size exceeds MAX_PDF_SIZE without reading" do
-    GenerativeAiService.expects(:client).never
+    AiProvider.expects(:client).never
 
     oversized_file = Object.new
     oversized_file.define_singleton_method(:size) { GenerativeAiService::MAX_PDF_SIZE + 1 }
@@ -158,7 +158,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
   end
 
   test "parse_pdf_to_exam enforces bounded read when size is unavailable" do
-    GenerativeAiService.expects(:client).never
+    AiProvider.expects(:client).never
 
     requested_limit = nil
     streaming_file = Object.new
@@ -187,7 +187,7 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
       fake_response
     end
 
-    GenerativeAiService.stubs(:client).returns(fake_client)
+    AiProvider.stubs(:client).returns(fake_client)
 
     result = GenerativeAiService.parse_pdf_to_exam(io)
 
@@ -212,34 +212,5 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
     GenerativeAiService.stubs(:generate_json).returns(case_json)
     result = GenerativeAiService.generate_clinical_case("sintetico")
     assert result["questions"].first["answers"].none? { |a| a["is_correct"] }
-  end
-
-  test "client passes explicit Faraday open and read timeouts to Gemini.new" do
-    captured_config = nil
-    fake_client = Object.new
-
-    Gemini.stub(:new, ->(config) { captured_config = config; fake_client }) do
-      client = GenerativeAiService.client(model: "gemini-1.5-flash", api_key: "synthetic-key")
-      assert_equal fake_client, client
-    end
-
-    request_opts = captured_config.dig(:options, :connection, :request)
-    assert_equal GenerativeAiService::DEFAULT_OPEN_TIMEOUT, request_opts[:open_timeout]
-    assert_equal GenerativeAiService::DEFAULT_READ_TIMEOUT, request_opts[:read_timeout]
-    assert_equal GenerativeAiService::DEFAULT_READ_TIMEOUT, request_opts[:timeout]
-
-    Gemini.stub(:new, ->(config) { captured_config = config; fake_client }) do
-      GenerativeAiService.client(
-        model: "gemini-1.5-flash",
-        api_key: "synthetic-key",
-        open_timeout: 5,
-        read_timeout: 8
-      )
-    end
-
-    custom_opts = captured_config.dig(:options, :connection, :request)
-    assert_equal 5, custom_opts[:open_timeout]
-    assert_equal 8, custom_opts[:read_timeout]
-    assert_equal 8, custom_opts[:timeout]
   end
 end

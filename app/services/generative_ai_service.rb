@@ -23,34 +23,6 @@ class GenerativeAiService
         AiProvider.configured?
     end
 
-    DEFAULT_OPEN_TIMEOUT = AiProvider::OPEN_TIMEOUT
-    DEFAULT_READ_TIMEOUT = AiProvider::READ_TIMEOUT
-
-    # Cliente Gemini legacy (se conserva por compatibilidad de tests y para el
-    # proveedor google; los demas proveedores usan AiProvider directamente).
-    def self.client(model: "gemini-1.5-flash", api_key: ENV["GOOGLE_API_KEY"],
-                    open_timeout: DEFAULT_OPEN_TIMEOUT, read_timeout: DEFAULT_READ_TIMEOUT)
-        raise NotConfigured, MESSAGE unless api_key.present?
-
-        Gemini.new(
-            credentials: {
-                service: "generative-language-api",
-                api_key: api_key
-            },
-            options: {
-                model: model,
-                server_sent_events: true,
-                connection: {
-                    request: {
-                        open_timeout: open_timeout,
-                        read_timeout: read_timeout,
-                        timeout: read_timeout
-                    }
-                }
-            }
-        )
-    end
-
     def self.generate_question(prompt)
         normalize_generated_answers(
             generate_json("Generate a multiple choice question with 4 answers based on the following prompt: #{prompt}. The response should be a JSON object with the following structure: {\"question\": \"...\", \"answers\": [{\"text\": \"...\", \"is_correct\": false}, ...]}")

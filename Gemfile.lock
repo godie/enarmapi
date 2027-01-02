@@ -409,7 +409,6 @@ DEPENDENCIES
   simplecov
   solid_queue
   stripe (~> 22.0)
-  tzinfo-data
   webmock
   will_paginate
 

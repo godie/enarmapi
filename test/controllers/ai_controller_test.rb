@@ -347,7 +347,7 @@ class AiControllerTest < ActionDispatch::IntegrationTest
     fake_client.define_singleton_method(:generate_content) do |_args|
       raise StandardError, "provider said: #{marker}"
     end
-    GenerativeAiService.stubs(:client).returns(fake_client)
+    AiProvider.stubs(:client).returns(fake_client)
     logged = []
     Rails.logger.stubs(:error).with { |message| logged << message.to_s; true }
     file = fixture_file_upload("test/fixtures/files/test.pdf", "application/pdf")

@@ -6,6 +6,7 @@ require "base64"
 require "ipaddr"
 require "resolv"
 require "uri"
+require "gemini-ai"
 
 # Unico punto de seleccion y llamada de proveedores de IA por configuracion.
 # - google (default): conserva la integracion Gemini actual y GOOGLE_API_KEY.
@@ -207,6 +208,31 @@ class AiProvider
     BLOCKED_NETWORKS.none? { |net| net.ipv4? == ip.ipv4? && net.include?(ip) }
   end
 
+  # Construye el cliente Gemini para el proveedor google (migra la
+  # responsabilidad de GenerativeAiService.client).
+  def self.client(model: "gemini-1.5-flash", api_key: ENV["GOOGLE_API_KEY"],
+                  open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT)
+    raise NotConfigured, NOT_CONFIGURED_MESSAGE unless api_key.present?
+
+    Gemini.new(
+      credentials: {
+        service: "generative-language-api",
+        api_key: api_key
+      },
+      options: {
+        model: model,
+        server_sent_events: true,
+        connection: {
+          request: {
+            open_timeout: open_timeout,
+            read_timeout: read_timeout,
+            timeout: read_timeout
+          }
+        }
+      }
+    )
+  end
+
   # Google conserva la gema y el contrato de client.generate_content.
   def google_text(prompt, pdf_bytes)
     parts = pdf_bytes ? [ { text: prompt },
@@ -214,7 +240,7 @@ class AiProvider
                                            data: Base64.strict_encode64(pdf_bytes) } } ]
                       : { text: prompt }
     with_retries do |remaining|
-      client = GenerativeAiService.client(
+      client = AiProvider.client(
         model: model,
         api_key: api_key,
         open_timeout: [ @open_timeout, remaining ].min,
