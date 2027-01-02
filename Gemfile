@@ -45,7 +45,7 @@ gem "posthog-ruby"
 # Facebook API Client
 gem "koala"
 
-# MySQL para development, test y production. Ver docs/archive/POSTGRESQL_MIGRATION.md para volver a PostgreSQL.
+# MySQL para development, test y production.
 gem "mysql2", "~> 0.5"
 
 # Almacenamiento de archivos (Active Storage) en Cloudflare R2 (S3-compatible).
@@ -62,7 +62,7 @@ group :development, :test do
   # Omakase Ruby styling [https://github.com/rails/rubocop-rails-omakase/]
   gem "rubocop-rails-omakase", require: false
 
-  # Solo necesario si se vuelve a PostgreSQL (ver docs/archive/POSTGRESQL_MIGRATION.md)
+  # Solo necesario si se vuelve a PostgreSQL
   # gem "pg"
 end
 

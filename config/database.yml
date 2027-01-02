@@ -1,5 +1,4 @@
 # Configuración actual: MySQL para development, test y production.
-# Para volver a PostgreSQL, ver docs/archive/POSTGRESQL_MIGRATION.md
 #
 default: &default
   adapter: mysql2
