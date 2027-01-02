@@ -1,5 +1,3 @@
-require "gemini-ai"
-
 # Fachada unica de generacion con IA: el proveedor activo se resuelve desde
 # AiSettings (BD) o ENV en AiProvider (google, openai_compatible, anthropic_compatible).
 # Nunca fija is_correct: las sugerencias van a los campos de revision (#232).
@@ -21,34 +19,6 @@ class GenerativeAiService
 
     def self.configured?
         AiProvider.configured?
-    end
-
-    DEFAULT_OPEN_TIMEOUT = AiProvider::OPEN_TIMEOUT
-    DEFAULT_READ_TIMEOUT = AiProvider::READ_TIMEOUT
-
-    # Cliente Gemini legacy (se conserva por compatibilidad de tests y para el
-    # proveedor google; los demas proveedores usan AiProvider directamente).
-    def self.client(model: "gemini-1.5-flash", api_key: ENV["GOOGLE_API_KEY"],
-                    open_timeout: DEFAULT_OPEN_TIMEOUT, read_timeout: DEFAULT_READ_TIMEOUT)
-        raise NotConfigured, MESSAGE unless api_key.present?
-
-        Gemini.new(
-            credentials: {
-                service: "generative-language-api",
-                api_key: api_key
-            },
-            options: {
-                model: model,
-                server_sent_events: true,
-                connection: {
-                    request: {
-                        open_timeout: open_timeout,
-                        read_timeout: read_timeout,
-                        timeout: read_timeout
-                    }
-                }
-            }
-        )
     end
 
     def self.generate_question(prompt)
