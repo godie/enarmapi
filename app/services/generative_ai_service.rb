@@ -1,5 +1,3 @@
-require "gemini-ai"
-
 # Fachada unica de generacion con IA: el proveedor activo se resuelve desde
 # AiSettings (BD) o ENV en AiProvider (google, openai_compatible, anthropic_compatible).
 # Nunca fija is_correct: las sugerencias van a los campos de revision (#232).

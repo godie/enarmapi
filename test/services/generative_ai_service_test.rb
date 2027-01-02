@@ -19,17 +19,6 @@ class GenerativeAiServiceTest < ActiveSupport::TestCase
 
     # Define a mock response object that responds to .content
     @mock_response = Minitest::Mock.new
-
-    # Stub Gemini.new to return our mock client
-    # This ensures that whenever GenerativeAiService calls Gemini.new,
-    # it gets our controlled mock object instead of a real Gemini client.
-    Gemini.stub(:new, @mock_gemini_client) do
-      # This block is where the actual test code will run,
-      # with Gemini.new effectively stubbed.
-      # However, we need to pass the stub into a block to ensure it's active.
-      # For testing class methods that instantiate a client internally,
-      # we structure the stub call around the method call itself or the setup.
-    end
   end
 
   # Test for `generate_question`
