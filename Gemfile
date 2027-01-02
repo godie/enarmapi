@@ -19,7 +19,7 @@ gem "solid_queue"
 # Use Active Model has_secure_password [https://guides.rubyonrails.org/active_model_basics.html#securepassword]
 
 gem "bcrypt", "~> 3.1.22"
-gem "jwt", "~> 3.5.0"
+gem "jwt", "~> 3.6.0"
 
 
 # Reduces boot times through caching; required in config/boot.rb
